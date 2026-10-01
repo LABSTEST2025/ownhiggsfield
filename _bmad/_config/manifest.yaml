@@ -1,0 +1,22 @@
+installation:
+  version: 6.12.0
+  installDate: 2026-10-01T08:24:30.330Z
+  lastUpdated: 2026-10-01T08:24:30.330Z
+  installShims: false
+modules:
+  - name: core
+    version: 6.12.0
+    installDate: 2026-10-01T08:24:30.066Z
+    lastUpdated: 2026-10-01T08:24:30.329Z
+    source: built-in
+    npmPackage: null
+    repoUrl: null
+  - name: bmm
+    version: 6.12.0
+    installDate: 2026-10-01T08:24:30.229Z
+    lastUpdated: 2026-10-01T08:24:30.330Z
+    source: built-in
+    npmPackage: null
+    repoUrl: null
+ides:
+  - pi
