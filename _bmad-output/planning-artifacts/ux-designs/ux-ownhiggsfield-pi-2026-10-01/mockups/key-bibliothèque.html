@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Nova Studio — Bibliothèque</title>
+<style>
+  /*
+    GOUVERNANCE (spines) :
+    EXPERIENCE.md §4.3 (carte de génération : états persistants, actions, échec avec cause + Relancer + « remboursé »),
+    §5.4 (bibliothèque : filtres image/vidéo/modèle, recherche par prompt, favoris, projets un niveau, suppression annulable),
+    §4.6 (toasts : suppression avec « Annuler ») ;
+    DESIGN.md §Components (carte, toast, état vide).
+    Tokens : direction A verrouillée. Texte tertiaire #84848E (fix de validation ; #6B6B74 réservé aux
+    bordures d'éléments interactifs au repos). Décisions de composition locales :
+    - grille bibliothèque 3 colonnes, gouttière 14px, ratios mixtes ; les 9:16 sont rendus à ratio natif
+      plafonné (360px) centrés dans leur cellule — pas de recadrage ;
+    - filtre row : segmented (Tout/Image/Vidéo) + 2 selects + recherche + favoris, hauteur ≈ 36px ;
+    - la variante « bibliothèque vide » est montrée sous l'écran principal dans un second cadre,
+      étiquetée par une légende mono 12px.
+  */
+</style>
+<!-- RATIONALE : la bibliothèque est la surface climax — chaque artefact y porte son coût réel, sa durée et ses paramètres, et rien ne disparaît : la carte échouée reste à sa place avec sa cause lisible et son drapeau « remboursé ». La suppression est annulable via un toast discret en bas à droite, l'action de rattrapage (Annuler) portée par l'accent. -->
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --app:#0B0B0D; --sf:#131316; --sf2:#1B1B20; --bd:#26262C;
+    --tx1:#EDEDEF; --tx2:#A0A0A8; --tx3:#84848E;
+    --ac:#D1FE17; --acc:#0B0B0D; --ib:#6B6B74;
+    --run:#58C4DD; --ok:#3DDC97; --warn:#F5B54A; --err:#F16A6A;
+    --sans:"Inter","Geist",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  body { font-family:var(--sans); background:#060607; color:var(--tx1); font-size:13px; padding:40px 32px 72px; -webkit-font-smoothing:antialiased; }
+  .mono { font-family:var(--mono); }
+
+  .frame { max-width:1264px; margin:0 auto; border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; position:relative; }
+  .chrome { display:flex; align-items:center; gap:6px; padding:9px 14px; background:var(--sf); border-bottom:1px solid var(--bd); }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background:var(--bd); }
+  .chrome .url { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-left:10px; }
+
+  .appbar { display:flex; align-items:center; gap:20px; padding:12px 24px; border-bottom:1px solid var(--bd); }
+  .brand { font-size:14px; font-weight:600; letter-spacing:.02em; }
+  .brand span { color:var(--ac); }
+  .nav { display:flex; gap:4px; flex:1; }
+  .nav a { font-size:13px; color:var(--tx3); text-decoration:none; padding:5px 10px; border-radius:8px; transition:color .16s, background .16s; }
+  .nav a:hover { color:var(--tx2); }
+  .nav a.on { color:var(--tx1); background:var(--sf2); }
+  .pill { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:12px; color:var(--tx1); background:var(--sf); border:1px solid var(--bd); border-radius:8px; padding:5px 10px; transition:border-color .16s; }
+  .pill:hover { border-color:var(--ib); }
+  .pill i { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+
+  .main { max-width:1200px; margin:0 auto; padding:16px 24px 96px; }
+
+  /* ===== filtres ===== */
+  .filters { display:flex; align-items:center; gap:8px; margin-bottom:16px; flex-wrap:wrap; }
+  .seg { display:flex; border:1px solid var(--ib); border-radius:8px; overflow:hidden; }
+  .seg a { padding:6px 12px; font-size:12px; color:var(--tx2); text-decoration:none; border-left:1px solid var(--ib); transition:background .16s, color .16s; }
+  .seg a:first-child { border-left:none; }
+  .seg a:hover { color:var(--tx1); }
+  .seg a.on { background:var(--sf2); color:var(--tx1); }
+  .sel { display:flex; align-items:center; gap:6px; border:1px solid var(--ib); border-radius:8px; padding:6px 10px; font-size:12px; color:var(--tx2); background:var(--sf); cursor:pointer; transition:border-color .16s; }
+  .sel:hover { border-color:var(--tx2); }
+  .sel b { color:var(--tx1); font-weight:500; }
+  .sel svg { flex:none; }
+  .search { flex:1; min-width:220px; }
+  .search input { width:100%; font-family:var(--sans); font-size:12px; color:var(--tx1); background:var(--sf); border:1px solid var(--ib); border-radius:8px; padding:6px 10px; outline:none; transition:border-color .16s; }
+  .search input::placeholder { color:var(--tx3); }
+  .search input:hover { border-color:var(--tx2); }
+  .search input:focus-visible { outline:2px solid var(--ac); outline-offset:2px; border-color:transparent; }
+
+  /* ===== grille ===== */
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  .card { border-radius:12px; border:1px solid var(--bd); overflow:hidden; background:var(--sf); position:relative; }
+  .card:focus-within { outline:2px solid var(--ac); outline-offset:2px; }
+  .media { position:relative; width:100%; display:flex; align-items:center; justify-content:center; background:var(--sf2); }
+  .r169 { aspect-ratio:16/9; }
+  .r11 { aspect-ratio:1/1; }
+  .tall { height:360px; background:var(--sf); }
+  .native { position:relative; height:100%; aspect-ratio:9/16; display:flex; align-items:center; justify-content:center; }
+  .m1 { background:linear-gradient(160deg,#141419 0%,#23232c 55%,#101013 100%); }
+  .m2 { background:linear-gradient(200deg,#1a1720 0%,#2a2431 60%,#121016 100%); }
+  .m3 { background:linear-gradient(140deg,#101417 0%,#1e2a30 60%,#0d1013 100%); }
+  .m4 { background:linear-gradient(180deg,#17131a 0%,#292031 50%,#131017 100%); }
+  .ratio-tag { position:absolute; right:10px; bottom:10px; font-family:var(--mono); font-size:12px; color:var(--tx3); }
+  .dur { position:absolute; right:10px; bottom:10px; font-family:var(--mono); font-size:12px; color:#EDEDEF; background:rgba(6,6,8,.62); border-radius:8px; padding:2px 6px; }
+  .play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .play .tri { width:0; height:0; border-left:12px solid rgba(237,237,239,.85); border-top:8px solid transparent; border-bottom:8px solid transparent; }
+
+  .hoverrow { position:absolute; left:0; right:0; bottom:0; display:flex; flex-wrap:wrap; gap:6px; padding:8px; background:rgba(6,6,8,.78); }
+  .hoverrow span { font-size:12px; color:var(--tx1); background:var(--sf2); border:1px solid var(--bd); border-radius:8px; padding:4px 8px; white-space:nowrap; transition:border-color .16s; }
+  .hoverrow span:hover { border-color:var(--ib); }
+
+  .meta { display:flex; align-items:center; gap:8px; padding:9px 12px; border-top:1px solid var(--bd); font-family:var(--mono); font-size:12px; color:var(--tx2); flex-wrap:wrap; }
+  .meta .cost { margin-left:auto; color:var(--tx1); }
+  .meta .star { color:var(--tx3); }
+  .meta .star.on { color:var(--tx1); }
+
+  /* carte échouée (persistante) */
+  .card.failed .media { background:var(--sf2); flex-direction:column; align-items:flex-start; justify-content:flex-start; padding:12px; }
+  .failhead { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500; color:var(--err); font-family:var(--sans); }
+  .failcause { margin-top:8px; font-size:12px; color:var(--tx2); line-height:1.5; font-family:var(--sans); }
+  .failactions { position:absolute; left:12px; right:12px; bottom:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .btn-retry { font-size:12px; font-weight:500; color:var(--acc); background:var(--ac); border:none; border-radius:8px; padding:5px 10px; cursor:pointer; transition:filter .16s; }
+  .btn-retry:hover { filter:brightness(1.06); }
+  .billed { font-family:var(--mono); font-size:12px; color:var(--tx3); }
+
+  /* ===== toast (§4.6) ===== */
+  .toast { position:absolute; right:24px; bottom:24px; display:flex; align-items:center; gap:12px; background:var(--sf2); border:1px solid var(--bd); border-radius:12px; padding:10px 14px; font-size:13px; color:var(--tx1); z-index:5; }
+  .toast svg { flex:none; }
+  .toast .undo { color:var(--ac); font-weight:500; cursor:pointer; transition:filter .16s; }
+  .toast .undo:hover { filter:brightness(1.1); }
+
+  /* ===== variante : bibliothèque vide ===== */
+  .variant { max-width:1264px; margin:24px auto 0; }
+  .vcaption { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-bottom:8px; }
+  .vframe { border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; }
+  .empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:72px 24px 80px; text-align:center; }
+  .etitle { font-size:16px; font-weight:600; }
+  .esub { font-size:13px; color:var(--tx2); max-width:460px; line-height:1.55; }
+  .btn-accent { margin-top:12px; font-size:13px; font-weight:600; color:var(--acc); background:var(--ac); border:none; border-radius:8px; padding:8px 16px; cursor:pointer; transition:filter .16s; }
+  .btn-accent:hover { filter:brightness(1.06); }
+  .btn-accent:focus-visible { outline:2px solid var(--ac); outline-offset:2px; }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — bibliothèque</span></div>
+
+  <div class="appbar">
+    <div class="brand">NO<span>VA</span></div>
+    <div class="nav"><a href="#">Créer</a><a class="on" href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+    <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+  </div>
+
+  <div class="main">
+    <div class="filters">
+      <div class="seg"><a class="on" href="#">Tout</a><a href="#">Image</a><a href="#">Vidéo</a></div>
+      <div class="sel">Modèle · <b>Tous</b><svg width="8" height="5" viewBox="0 0 8 5"><path d="M1 1l3 3 3-3" fill="none" stroke="#84848E" stroke-width="1.4"/></svg></div>
+      <div class="search"><input type="text" placeholder="Rechercher un prompt…"></div>
+      <div class="sel"><svg width="11" height="11" viewBox="0 0 11 11"><path d="M5.5 1l1.35 2.9 3.15.4-2.3 2.2.6 3.1L5.5 8.1 2.7 9.6l.6-3.1L1 4.3l3.15-.4z" fill="none" stroke="#84848E" stroke-width="1.1" stroke-linejoin="round"/></svg>Favoris</div>
+      <div class="sel">Projet · <b>Tous les projets</b><svg width="8" height="5" viewBox="0 0 8 5"><path d="M1 1l3 3 3-3" fill="none" stroke="#84848E" stroke-width="1.4"/></svg></div>
+    </div>
+
+    <div class="grid">
+
+      <div class="card">
+        <div class="media r169 m4"><div class="play"><div class="tri"></div></div><span class="dur">0:05</span></div>
+        <div class="meta"><span>Kling 2.1</span><span>16:9</span><span class="cost">0,042&nbsp;$</span><span class="star on">★</span></div>
+      </div>
+
+      <div class="card">
+        <div class="media tall"><div class="native m1"><span class="ratio-tag">9:16</span></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019&nbsp;$</span><span class="star on">★</span></div>
+      </div>
+
+      <div class="card">
+        <div class="media r11 m2"><span class="ratio-tag">1:1</span></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>1:1</span><span class="cost">0,019&nbsp;$</span></div>
+      </div>
+
+      <div class="card">
+        <div class="media r169 m3"><div class="play"><div class="tri"></div></div><span class="dur">0:05</span></div>
+        <div class="meta"><span>Kling 2.1</span><span>16:9</span><span class="cost">0,042&nbsp;$</span></div>
+      </div>
+
+      <div class="card">
+        <div class="media tall"><div class="native m2"><span class="ratio-tag">9:16</span>
+          <div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>⧉ Utiliser comme référence</span><span>⤢ Voir</span></div>
+        </div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019&nbsp;$</span></div>
+      </div>
+
+      <div class="card failed">
+        <div class="media r11">
+          <div class="failhead"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="#F16A6A" stroke-width="1.6"/><path d="M7 3.8v4" stroke="#F16A6A" stroke-width="1.6"/><circle cx="7" cy="10" r=".9" fill="#F16A6A"/></svg>Échec · timeout</div>
+          <div class="failcause">Le fournisseur n'a pas répondu à temps (timeout).</div>
+          <div class="failactions"><button class="btn-retry">Relancer</button><span class="billed">remboursé</span></div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">0,00&nbsp;$</span></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="toast">
+    <svg width="13" height="13" viewBox="0 0 13 13"><path d="M2.5 3.5h8M5 3.5V2.2h3V3.5M3.5 3.5l.6 7h4.8l.6-7" fill="none" stroke="#A0A0A8" stroke-width="1.2"/></svg>
+    <span>Génération supprimée</span>
+    <span class="undo">Annuler</span>
+  </div>
+</div>
+
+<div class="variant">
+  <div class="vcaption">Variante : bibliothèque vide</div>
+  <div class="vframe">
+    <div class="appbar">
+      <div class="brand">NO<span>VA</span></div>
+      <div class="nav"><a href="#">Créer</a><a class="on" href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+      <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+    </div>
+    <div class="empty">
+      <div class="etitle">Bibliothèque vide</div>
+      <div class="esub">Chaque génération atterrira ici avec son coût réel, sa durée et ses paramètres — prête à être téléchargée ou relancée.</div>
+      <button class="btn-accent">Créer</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

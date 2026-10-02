@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Nova Studio — Dépenses</title>
+<style>
+  /*
+    GOUVERNANCE (spines) :
+    EXPERIENCE.md §5.5 (dépenses par jour, modèle, fournisseur — dérivées des lignes de génération,
+      compartimentage par jour étiqueté, aucune comptabilité séparée, chiffres = enregistrements de la galerie),
+    §2 (navigation + pastille de solde), §4.7 (état vide défini dès la v1) ;
+    DESIGN.md §Components (balance pill, état vide), Do's & Don'ts (mono pour tout chiffre, accent rare).
+    Tokens : direction A verrouillée. Texte tertiaire #84848E (fix de validation ; #6B6B74 réservé aux
+    bordures d'éléments interactifs au repos). Décisions de composition locales :
+    - total de période en mono 28px, sélecteur de période en segmented (7/30/90 jours, 30 actif) ;
+    - répartitions « Par fournisseur » / « Par modèle » : deux panneaux côte à côte, lignes avec
+      barre de remplissage en surface élevée #1B1B20 (NEUTRE — jamais accent) ; l'accent marque
+      uniquement la ligne sélectionnée (ici Flux 1.1 Pro, modèle favori) ;
+    - tableau par jour : Date / Générations / Images / Vidéos / Coût — tous les chiffres en mono,
+      la soirée du journey (01 oct. · 0,057 $) en dernière ligne ;
+    - la variante « état vide » est montrée sous l'écran principal dans un second cadre étiqueté.
+    Cohérence des chiffres : 1,84 $ = 1,62 + 0,22 (fournisseurs) = 0,95 + 0,72 + 0,17 (modèles).
+  */
+</style>
+<!-- RATIONALE : le tableau de dépenses est un instrument de confiance, pas un dashboard — il dérive exactement des enregistrements de la galerie, sans comptabilité parallèle, et la dépense de soirée du journey (0,057 $ le 01 oct.) y est retracée ligne par ligne. Les barres de répartition restent neutres ; seul l'accent distingue la ligne sélectionnée, conformément à la règle « accent rare ». -->
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --app:#0B0B0D; --sf:#131316; --sf2:#1B1B20; --bd:#26262C;
+    --tx1:#EDEDEF; --tx2:#A0A0A8; --tx3:#84848E;
+    --ac:#D1FE17; --acc:#0B0B0D; --ib:#6B6B74;
+    --run:#58C4DD; --ok:#3DDC97; --warn:#F5B54A; --err:#F16A6A;
+    --sans:"Inter","Geist",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  body { font-family:var(--sans); background:#060607; color:var(--tx1); font-size:13px; padding:40px 32px 72px; -webkit-font-smoothing:antialiased; }
+  .mono { font-family:var(--mono); }
+
+  .frame { max-width:1264px; margin:0 auto; border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; }
+  .chrome { display:flex; align-items:center; gap:6px; padding:9px 14px; background:var(--sf); border-bottom:1px solid var(--bd); }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background:var(--bd); }
+  .chrome .url { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-left:10px; }
+
+  .appbar { display:flex; align-items:center; gap:20px; padding:12px 24px; border-bottom:1px solid var(--bd); }
+  .brand { font-size:14px; font-weight:600; letter-spacing:.02em; }
+  .brand span { color:var(--ac); }
+  .nav { display:flex; gap:4px; flex:1; }
+  .nav a { font-size:13px; color:var(--tx3); text-decoration:none; padding:5px 10px; border-radius:8px; transition:color .16s, background .16s; }
+  .nav a:hover { color:var(--tx2); }
+  .nav a.on { color:var(--tx1); background:var(--sf2); }
+  .pill { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:12px; color:var(--tx1); background:var(--sf); border:1px solid var(--bd); border-radius:8px; padding:5px 10px; transition:border-color .16s; }
+  .pill:hover { border-color:var(--ib); }
+  .pill i { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+
+  .main { max-width:1200px; margin:0 auto; padding:20px 24px 32px; }
+
+  /* ===== en-tête période + total ===== */
+  .sphead { display:flex; align-items:center; gap:16px; }
+  .sphead h1 { font-size:20px; font-weight:600; letter-spacing:-.01em; }
+  .seg { display:flex; border:1px solid var(--ib); border-radius:8px; overflow:hidden; margin-left:auto; }
+  .seg a { padding:6px 12px; font-size:12px; color:var(--tx2); text-decoration:none; border-left:1px solid var(--ib); transition:background .16s, color .16s; }
+  .seg a:first-child { border-left:none; }
+  .seg a:hover { color:var(--tx1); }
+  .seg a.on { background:var(--sf2); color:var(--tx1); }
+  .total { display:flex; align-items:baseline; gap:12px; margin:20px 0 24px; }
+  .total .big { font-family:var(--mono); font-size:28px; font-weight:600; letter-spacing:-.01em; color:var(--tx1); }
+  .total .tlabel { font-size:13px; color:var(--tx2); }
+  .total .evening { margin-left:auto; font-family:var(--mono); font-size:12px; color:var(--tx3); }
+
+  /* ===== répartitions ===== */
+  .breakdown { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px; }
+  .bcard { border:1px solid var(--bd); border-radius:12px; background:var(--sf); padding:16px; }
+  .bcap { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-bottom:12px; }
+  .brow { display:flex; align-items:center; gap:12px; padding:8px 0 8px 10px; position:relative; border-radius:8px; }
+  .brow + .brow { border-top:1px solid var(--bd); border-top-left-radius:0; border-top-right-radius:0; }
+  .bname { width:150px; flex:none; font-size:13px; color:var(--tx2); }
+  .btrack { flex:1; height:6px; border-radius:3px; background:var(--app); border:1px solid var(--bd); overflow:hidden; }
+  .btrack i { display:block; height:100%; background:var(--sf2); }
+  .bval { font-family:var(--mono); font-size:13px; color:var(--tx1); width:64px; text-align:right; }
+  .bshare { font-family:var(--mono); font-size:12px; color:var(--tx3); width:48px; text-align:right; }
+  .brow.sel-row::before { content:""; position:absolute; left:0; top:6px; bottom:6px; width:2px; border-radius:1px; background:var(--ac); }
+  .brow.sel-row .bname { color:var(--tx1); font-weight:500; }
+
+  /* ===== tableau par jour ===== */
+  .daycard { border:1px solid var(--bd); border-radius:12px; background:var(--sf); padding:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th { font-size:12px; font-weight:500; color:var(--tx3); text-align:left; padding:6px 12px; border-bottom:1px solid var(--bd); }
+  td { font-size:13px; color:var(--tx2); padding:9px 12px; border-bottom:1px solid var(--bd); }
+  tr:last-child td { border-bottom:none; }
+  td.num, th.num { font-family:var(--mono); text-align:right; }
+  td.date { color:var(--tx1); }
+  td.cost { color:var(--tx1); }
+  tr.today td { color:var(--tx1); }
+
+  /* ===== variante : état vide ===== */
+  .variant { max-width:1264px; margin:24px auto 0; }
+  .vcaption { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-bottom:8px; }
+  .vframe { border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; }
+  .empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:64px 24px 72px; text-align:center; }
+  .etitle { font-size:16px; font-weight:600; }
+  .esub { font-size:13px; color:var(--tx2); max-width:460px; line-height:1.55; }
+  .btn-accent { margin-top:12px; font-size:13px; font-weight:600; color:var(--acc); background:var(--ac); border:none; border-radius:8px; padding:8px 16px; cursor:pointer; transition:filter .16s; }
+  .btn-accent:hover { filter:brightness(1.06); }
+  .btn-accent:focus-visible { outline:2px solid var(--ac); outline-offset:2px; }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — dépenses</span></div>
+
+  <div class="appbar">
+    <div class="brand">NO<span>VA</span></div>
+    <div class="nav"><a href="#">Créer</a><a href="#">Bibliothèque</a><a class="on" href="#">Dépenses</a></div>
+    <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+  </div>
+
+  <div class="main">
+    <div class="sphead">
+      <h1>Dépenses</h1>
+      <div class="seg"><a href="#">7 jours</a><a class="on" href="#">30 jours</a><a href="#">90 jours</a></div>
+    </div>
+
+    <div class="total">
+      <span class="big">1,84&nbsp;$</span>
+      <span class="tlabel">cette période</span>
+      <span class="evening">soirée du 01 oct. · 0,057&nbsp;$</span>
+    </div>
+
+    <div class="breakdown">
+      <div class="bcard">
+        <div class="bcap">Par fournisseur</div>
+        <div class="brow">
+          <span class="bname">OpenRouter</span>
+          <span class="btrack"><i style="width:88%"></i></span>
+          <span class="bval">1,62&nbsp;$</span><span class="bshare">88&nbsp;%</span>
+        </div>
+        <div class="brow">
+          <span class="bname">WaveSpeedAI</span>
+          <span class="btrack"><i style="width:12%"></i></span>
+          <span class="bval">0,22&nbsp;$</span><span class="bshare">12&nbsp;%</span>
+        </div>
+      </div>
+
+      <div class="bcard">
+        <div class="bcap">Par modèle</div>
+        <div class="brow sel-row">
+          <span class="bname">Flux 1.1 Pro</span>
+          <span class="btrack"><i style="width:52%"></i></span>
+          <span class="bval">0,95&nbsp;$</span><span class="bshare">52&nbsp;%</span>
+        </div>
+        <div class="brow">
+          <span class="bname">Kling 2.1</span>
+          <span class="btrack"><i style="width:39%"></i></span>
+          <span class="bval">0,72&nbsp;$</span><span class="bshare">39&nbsp;%</span>
+        </div>
+        <div class="brow">
+          <span class="bname">Flux 1.1 [dev]</span>
+          <span class="btrack"><i style="width:9%"></i></span>
+          <span class="bval">0,17&nbsp;$</span><span class="bshare">9&nbsp;%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="daycard">
+      <div class="bcap">Par jour</div>
+      <table>
+        <thead>
+          <tr><th>Date</th><th class="num">Générations</th><th class="num">Images</th><th class="num">Vidéos</th><th class="num">Coût</th></tr>
+        </thead>
+        <tbody>
+          <tr class="today"><td class="date">01 oct.</td><td class="num">3</td><td class="num">3</td><td class="num">0</td><td class="num cost">0,057&nbsp;$</td></tr>
+          <tr><td class="date">30 sept.</td><td class="num">9</td><td class="num">6</td><td class="num">3</td><td class="num cost">0,240&nbsp;$</td></tr>
+          <tr><td class="date">29 sept.</td><td class="num">12</td><td class="num">9</td><td class="num">3</td><td class="num cost">0,297&nbsp;$</td></tr>
+          <tr><td class="date">28 sept.</td><td class="num">14</td><td class="num">8</td><td class="num">6</td><td class="num cost">0,404&nbsp;$</td></tr>
+          <tr><td class="date">27 sept.</td><td class="num">7</td><td class="num">5</td><td class="num">2</td><td class="num cost">0,179&nbsp;$</td></tr>
+          <tr><td class="date">26 sept.</td><td class="num">16</td><td class="num">10</td><td class="num">6</td><td class="num cost">0,442&nbsp;$</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="variant">
+  <div class="vcaption">Variante : état vide</div>
+  <div class="vframe">
+    <div class="appbar">
+      <div class="brand">NO<span>VA</span></div>
+      <div class="nav"><a href="#">Créer</a><a href="#">Bibliothèque</a><a class="on" href="#">Dépenses</a></div>
+      <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+    </div>
+    <div class="empty">
+      <div class="etitle">Aucune génération pour l'instant</div>
+      <div class="esub">Les dépenses apparaîtront ici, dérivées exactement de vos enregistrements de galerie — par jour, modèle et fournisseur.</div>
+      <button class="btn-accent">Créer</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

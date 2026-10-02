@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Nova Studio — 3 directions visuelles</title>
+<!--
+  INVARIANTS FIGÉS (identiques dans les 3 directions) :
+  fonds app #0B0B0D · surface #131316 · surface élevée #1B1B20 (A: neutres)
+  bordures 1px, aucune ombre · texte #EDEDEF/#A0A0A8/#6B6B74
+  typo: sans-serif interface 400/500/600 + mono pour tout chiffre
+  échelle 12/13/14/16/20/28 · espacement base 4 · gouttières médias 12-16px
+  rayons 8 (contrôles/médias) / 12 (cartes/panneaux) · transitions 150-200ms · shimmer jobs
+  AXES VARIANTS UNIQUEMENT : température des gris + couleur d'accent (+ dérivés d'état)
+  A  gris neutres      accent lime  #D1FE17   (outil, référence Higgsfield)
+  B  gris chauds       accent ambre #FF8A3D   (studio/atelier)
+  C  gris froids       accent violet #8B7CFF  (produit tech)
+  Écran montré (identique) : barre de prompt ancrée, grille mixte image/vidéo,
+  un job en cours (shimmer), un job échoué (cause + relancer + non débité),
+  pastille de solde, hover-actions visibles sur une carte.
+-->
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --sans: -apple-system, "Segoe UI", Roboto, Inter, "Helvetica Neue", sans-serif;
+    --mono: "JetBrains Mono", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  body {
+    font-family: var(--sans);
+    background: #060607;
+    color: #EDEDEF;
+    padding: 40px 32px 64px;
+    min-width: 1440px;
+  }
+  .page-head { max-width: 1420px; margin: 0 auto 36px; }
+  .page-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+  .page-head p { font-size: 14px; color: #A0A0A8; margin-top: 8px; line-height: 1.6; max-width: 860px; }
+  .page-head .mono-note { font-family: var(--mono); font-size: 12px; color: #6B6B74; margin-top: 10px; }
+
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; max-width: 1420px; margin: 0 auto; }
+
+  /* ====== colonne de direction ====== */
+  .dir { border-radius: 12px; padding: 20px 18px 24px; border: 1px solid; }
+  .dir-head h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; display:flex; align-items:center; gap:10px; }
+  .dir-head .tag { font-family: var(--mono); font-size: 12px; font-weight: 400; padding: 2px 8px; border-radius: 8px; border: 1px solid; }
+  .dir-head .register { font-size: 13px; margin-top: 6px; color: var(--tx2); line-height: 1.5; }
+  .dir-head .rationale { font-size: 13px; margin-top: 10px; color: var(--tx2); line-height: 1.6; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 6px; }
+  .chip { font-family: var(--mono); font-size: 12px; padding: 3px 9px; border-radius: 8px; border: 1px solid var(--bd); color: var(--tx2); background: var(--sf); }
+  .chip b { color: var(--tx1); font-weight: 500; }
+  .chip.accent-chip { border-color: var(--ac); color: var(--ac); }
+  .chip.st { border: none; padding-left: 8px; }
+  .chip.st i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; font-style:normal; }
+
+  /* ====== mock navigateur ====== */
+  .browser { margin-top: 16px; border-radius: 12px; border: 1px solid var(--bd); background: var(--app); overflow: hidden; }
+  .chrome { display:flex; align-items:center; gap:6px; padding: 8px 12px; background: var(--sf); border-bottom: 1px solid var(--bd); }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background: var(--bd); }
+  .chrome .url { font-family: var(--mono); font-size: 12px; color: var(--tx3); margin-left: 8px; }
+
+  .appbar { display:flex; align-items:center; gap:20px; padding: 12px 16px; border-bottom: 1px solid var(--bd); }
+  .brand { font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
+  .brand span { color: var(--ac); }
+  .nav { display:flex; gap: 4px; flex: 1; }
+  .nav a { font-size: 13px; color: var(--tx3); text-decoration:none; padding: 5px 10px; border-radius: 8px; }
+  .nav a.on { color: var(--tx1); background: var(--sf2); }
+  .balance { display:flex; align-items:center; gap:8px; font-family: var(--mono); font-size: 12px; color: var(--tx1); background: var(--sf); border: 1px solid var(--bd); border-radius: 8px; padding: 5px 10px; }
+  .balance i { width:7px; height:7px; border-radius:50%; background: var(--ok); font-style:normal; }
+
+  /* grille médias */
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; }
+  .card { border-radius: 12px; border: 1px solid var(--bd); overflow:hidden; background: var(--sf); position:relative; }
+  .media { position:relative; width:100%; display:flex; align-items:center; justify-content:center; }
+  .media .glyph { font-family: var(--mono); font-size: 12px; color: var(--tx3); letter-spacing: 0.14em; }
+  .r169 { aspect-ratio: 16/9; }
+  .r916 { aspect-ratio: 9/14; }
+  .r11  { aspect-ratio: 1/1; }
+  .m-img1 { background: linear-gradient(160deg, #141419 0%, #23232c 55%, #101013 100%); }
+  .m-img2 { background: linear-gradient(200deg, #1a1720 0%, #2a2431 60%, #121016 100%); }
+  .m-img3 { background: linear-gradient(140deg, #101417 0%, #1e2a30 60%, #0d1013 100%); }
+  .m-vid1 { background: linear-gradient(180deg, #17131a 0%, #292031 50%, #131017 100%); }
+  .play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .play .tri { width:0; height:0; border-left: 14px solid rgba(237,237,239,.85); border-top: 9px solid transparent; border-bottom: 9px solid transparent; }
+  .timeline { position:absolute; left:0; right:0; bottom:0; height:22px; display:flex; align-items:center; gap:8px; padding: 0 10px; background: rgba(6,6,8,.62); font-family: var(--mono); font-size: 12px; color: #EDEDEF; }
+  .timeline .bar { flex:1; height:2px; background: var(--bd); position:relative; }
+  .timeline .bar i { position:absolute; left:0; top:0; bottom:0; width:62%; background: var(--tx1); }
+
+  .meta { display:flex; align-items:center; gap:10px; padding: 8px 12px; border-top: 1px solid var(--bd); font-family: var(--mono); font-size: 12px; color: var(--tx2); }
+  .meta .cost { margin-left:auto; color: var(--tx1); }
+  .meta .star { color: var(--tx3); }
+
+  .hoverrow { position:absolute; left:0; right:0; bottom:0; display:flex; gap:6px; padding:8px; background: rgba(6,6,8,.78); }
+  .hoverrow span { font-size: 12px; color: var(--tx1); background: var(--sf2); border: 1px solid var(--bd); border-radius: 8px; padding: 4px 8px; }
+
+  /* job en cours */
+  .card.running .media { background: var(--sf2); }
+  .card.running .media::before { content:""; position:absolute; inset:0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,0.045) 50%, transparent 70%); background-size: 220% 100%; animation: shimmer 1.8s linear infinite; }
+  @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+  .runrow { position:absolute; left:0; right:0; top:10px; display:flex; align-items:center; gap:8px; padding: 0 12px; font-size: 12px; color: var(--tx2); }
+  .runrow .spin { width:10px; height:10px; border-radius:50%; border:2px solid var(--run); border-top-color: transparent; animation: rot 0.9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .prog { position:absolute; left:12px; right:12px; bottom:12px; height:2px; background: var(--bd); }
+  .prog i { display:block; height:100%; width:34%; background: var(--run); }
+
+  /* job échoué */
+  .card.failed .media { background: var(--sf2); flex-direction: column; gap: 8px; align-items: flex-start; justify-content: flex-end; padding: 12px; }
+  .failhead { display:flex; align-items:center; gap:8px; font-size: 13px; font-weight: 500; color: var(--err); position:absolute; top:12px; left:12px; }
+  .failhead svg { flex:none; }
+  .failcause { position:absolute; top:34px; left:12px; right:12px; font-size: 12px; color: var(--tx2); line-height:1.5; }
+  .failactions { position:absolute; left:12px; bottom:12px; display:flex; gap:8px; align-items:center; }
+  .btn-retry { font-size: 12px; font-weight: 500; color: var(--app); background: var(--ac); border:none; border-radius: 8px; padding: 5px 10px; }
+  .billed { font-family: var(--mono); font-size: 12px; color: var(--tx3); }
+
+  /* barre de prompt ancrée */
+  .promptbar { border-top: 1px solid var(--bd); background: var(--sf); padding: 12px 16px 14px; }
+  .refs { display:flex; gap:8px; margin-bottom: 10px; }
+  .ref { flex:1; border: 1px dashed var(--bd); border-radius: 8px; padding: 6px 8px; font-size: 12px; color: var(--tx3); display:flex; gap:6px; align-items:center; }
+  .ref.filled { border-style: solid; color: var(--tx1); background: var(--sf2); }
+  .ref b { font-weight: 500; }
+  .ref .plus { margin-left:auto; font-family: var(--mono); color: var(--tx3); }
+  .prompttext { font-size: 13px; color: var(--tx1); line-height: 1.5; padding: 2px 0 10px; }
+  .prompttext .cursor { display:inline-block; width:7px; height:14px; background: var(--ac); vertical-align: -2px; margin-left: 2px; }
+  .controls { display:flex; align-items:center; gap:8px; }
+  .pchip { font-size: 12px; color: var(--tx2); background: var(--sf2); border: 1px solid var(--bd); border-radius: 8px; padding: 5px 10px; display:flex; gap:6px; }
+  .pchip b { color: var(--tx1); font-weight: 500; }
+  .pchip .mono { font-family: var(--mono); color: var(--tx1); }
+  .gen { margin-left:auto; display:flex; align-items:center; gap:8px; background: var(--ac); color: var(--ac-contrast); font-size: 13px; font-weight: 600; border:none; border-radius: 8px; padding: 8px 14px; }
+  .gen .mono { font-family: var(--mono); font-weight: 400; opacity: 0.82; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card.running .media::before { animation: none; }
+    .runrow .spin { animation: none; border-top-color: var(--run); }
+  }
+
+  /* ================= DIRECTION A — gris neutres + lime ================= */
+  .dir-a {
+    --app:#0B0B0D; --sf:#131316; --sf2:#1B1B20; --bd:#26262C;
+    --tx1:#EDEDEF; --tx2:#A0A0A8; --tx3:#6B6B74;
+    --ac:#D1FE17; --ac-contrast:#0B0B0D;
+    --run:#58C4DD; --ok:#3DDC97; --warn:#F5B54A; --err:#F16A6A;
+    background: #0E0E10; border-color:#26262C;
+  }
+  /* ================= DIRECTION B — gris chauds + ambre ================= */
+  .dir-b {
+    --app:#0D0B09; --sf:#161310; --sf2:#1E1A16; --bd:#2C2620;
+    --tx1:#F0EDE9; --tx2:#A8A19A; --tx3:#6F6862;
+    --ac:#FF8A3D; --ac-contrast:#1A0F06;
+    --run:#6FB3D2; --ok:#5FBF9F; --warn:#E8C547; --err:#F16A6A;
+    background: #100D0A; border-color:#2C2620;
+  }
+  /* ================= DIRECTION C — gris froids + violet ================= */
+  .dir-c {
+    --app:#0A0B0D; --sf:#121317; --sf2:#191B21; --bd:#252932;
+    --tx1:#ECEDF1; --tx2:#9FA3AF; --tx3:#686D7A;
+    --ac:#8B7CFF; --ac-contrast:#0A0B0D;
+    --run:#4CC3E8; --ok:#43D9A3; --warn:#E8B84B; --err:#F26D7D;
+    background: #0C0D10; border-color:#252932;
+  }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>Nova Studio — 3 directions visuelles</h1>
+  <p>Un seul écran réel, affiché trois fois. Invariants fixes (fonds, bordures 1 px, typo, espacements, rayons, mouvement). Seuls deux axes varient : la <b>température des gris</b> et la <b>couleur d'accent</b> — avec les couleurs d'état dérivées, toujours distinctes de l'accent et doublées d'une icône ou d'un libellé.</p>
+  <p class="mono-note">défaut si rien ne ressort → A · écran : Créer (grille mixte + barre de prompt ancrée + solde)</p>
+</div>
+
+<div class="row">
+
+<!-- ============ A ============ -->
+<section class="dir dir-a">
+  <div class="dir-head">
+    <h2>A · Neutre + lime <span class="tag">#D1FE17</span></h2>
+    <p class="register">Registre « outil » : froid, précis, sans émotion superflue. La lime agit comme un marqueur d'action unique — la plus proche de la référence Higgsfield.</p>
+    <p class="rationale">Gris strictement neutres (aucune dominante) : le média est jugé sans filtre. La lime acide porte toute la tension chromatique — elle tire l'œil vers Générer et la sélection, rien qu'elle.</p>
+  </div>
+  <div class="chips">
+    <span class="chip accent-chip">accent <b>#D1FE17</b></span>
+    <span class="chip">app <b>#0B0B0D</b></span>
+    <span class="chip">surface <b>#131316</b></span>
+    <span class="chip">élevée <b>#1B1B20</b></span>
+    <span class="chip">bordure <b>#26262C</b></span>
+    <span class="chip st"><i style="background:#58C4DD"></i>en cours</span>
+    <span class="chip st"><i style="background:#3DDC97"></i>succès</span>
+    <span class="chip st"><i style="background:#F5B54A"></i>avert.</span>
+    <span class="chip st"><i style="background:#F16A6A"></i>erreur</span>
+  </div>
+  <div class="browser">
+    <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — créer</span></div>
+    <div class="appbar">
+      <div class="brand">NO<span>VA</span></div>
+      <div class="nav"><a class="on" href="#">Créer</a><a href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+      <div class="balance"><i></i>Solde · 24,18 $</div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="media r169 m-vid1"><div class="play"><div class="tri"></div></div><div class="timeline"><span>0:04</span><span class="bar"><i></i></span><span>0:05</span></div></div>
+        <div class="meta"><span>vidéo · Kling 2.1</span><span class="cost">0,042 $</span><span class="star">★</span></div>
+      </div>
+      <div class="card">
+        <div class="media r916 m-img1"><span class="glyph">IMG</span><div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>◎ Voir</span></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019 $</span></div>
+      </div>
+      <div class="card running">
+        <div class="media r916"><div class="runrow"><span class="spin"></span><span>En cours · 42 s</span></div><div class="prog"><i></i></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">~0,019 $</span></div>
+      </div>
+      <div class="card failed">
+        <div class="media r11">
+          <div class="failhead"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="#F16A6A" stroke-width="1.6"/><path d="M7 3.8v4" stroke="#F16A6A" stroke-width="1.6"/><circle cx="7" cy="10" r="0.9" fill="#F16A6A"/></svg>Échec · modération</div>
+          <div class="failcause">Le prompt a été refusé par le fournisseur (politique de contenu).</div>
+          <div class="failactions"><button class="btn-retry">Relancer</button><span class="billed">non débité</span></div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">0,00 $</span></div>
+      </div>
+    </div>
+    <div class="promptbar">
+      <div class="refs">
+        <div class="ref filled"><b>Départ</b> ref_01.jpg</div>
+        <div class="ref"><b>Fin</b><span class="plus">+</span></div>
+        <div class="ref"><b>Personnage</b><span class="plus">+</span></div>
+        <div class="ref"><b>Style</b><span class="plus">+</span></div>
+      </div>
+      <div class="prompttext">thumbnail cinématique, personnage de dos face aux néons, contre-plongée, 9:16<span class="cursor"></span></div>
+      <div class="controls">
+        <span class="pchip">Modèle <b>Flux 1.1 Pro</b></span>
+        <span class="pchip">Ratio <span class="mono">9:16</span></span>
+        <span class="pchip">Durée <span class="mono">5 s</span></span>
+        <span class="pchip">Sorties <span class="mono">3</span></span>
+        <button class="gen">Générer <span class="mono">· 0,057 $</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ B ============ -->
+<section class="dir dir-b">
+  <div class="dir-head">
+    <h2>B · Chaud + ambre <span class="tag">#FF8A3D</span></h2>
+    <p class="register">Registre « studio / atelier » : la chaleur des gris rapproche l'outil d'une table de montage en fin de soirée. L'ambre éclaire sans crier.</p>
+    <p class="rationale">Une dominante chaude très légère dans les gris — l'écran respire la lampe d'atelier plutôt que la salle serveur. L'ambre porte l'action ; les états restent dans une famille froide/verte pour ne pas entrer en collision avec lui.</p>
+  </div>
+  <div class="chips">
+    <span class="chip accent-chip">accent <b>#FF8A3D</b></span>
+    <span class="chip">app <b>#0D0B09</b></span>
+    <span class="chip">surface <b>#161310</b></span>
+    <span class="chip">élevée <b>#1E1A16</b></span>
+    <span class="chip">bordure <b>#2C2620</b></span>
+    <span class="chip st"><i style="background:#6FB3D2"></i>en cours</span>
+    <span class="chip st"><i style="background:#5FBF9F"></i>succès</span>
+    <span class="chip st"><i style="background:#E8C547"></i>avert.</span>
+    <span class="chip st"><i style="background:#F16A6A"></i>erreur</span>
+  </div>
+  <div class="browser">
+    <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — créer</span></div>
+    <div class="appbar">
+      <div class="brand">NO<span>VA</span></div>
+      <div class="nav"><a class="on" href="#">Créer</a><a href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+      <div class="balance"><i></i>Solde · 24,18 $</div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="media r169 m-vid1"><div class="play"><div class="tri"></div></div><div class="timeline"><span>0:04</span><span class="bar"><i></i></span><span>0:05</span></div></div>
+        <div class="meta"><span>vidéo · Kling 2.1</span><span class="cost">0,042 $</span><span class="star">★</span></div>
+      </div>
+      <div class="card">
+        <div class="media r916 m-img1"><span class="glyph">IMG</span><div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>◎ Voir</span></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019 $</span></div>
+      </div>
+      <div class="card running">
+        <div class="media r916"><div class="runrow"><span class="spin"></span><span>En cours · 42 s</span></div><div class="prog"><i></i></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">~0,019 $</span></div>
+      </div>
+      <div class="card failed">
+        <div class="media r11">
+          <div class="failhead"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="#F16A6A" stroke-width="1.6"/><path d="M7 3.8v4" stroke="#F16A6A" stroke-width="1.6"/><circle cx="7" cy="10" r="0.9" fill="#F16A6A"/></svg>Échec · modération</div>
+          <div class="failcause">Le prompt a été refusé par le fournisseur (politique de contenu).</div>
+          <div class="failactions"><button class="btn-retry">Relancer</button><span class="billed">non débité</span></div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">0,00 $</span></div>
+      </div>
+    </div>
+    <div class="promptbar">
+      <div class="refs">
+        <div class="ref filled"><b>Départ</b> ref_01.jpg</div>
+        <div class="ref"><b>Fin</b><span class="plus">+</span></div>
+        <div class="ref"><b>Personnage</b><span class="plus">+</span></div>
+        <div class="ref"><b>Style</b><span class="plus">+</span></div>
+      </div>
+      <div class="prompttext">thumbnail cinématique, personnage de dos face aux néons, contre-plongée, 9:16<span class="cursor"></span></div>
+      <div class="controls">
+        <span class="pchip">Modèle <b>Flux 1.1 Pro</b></span>
+        <span class="pchip">Ratio <span class="mono">9:16</span></span>
+        <span class="pchip">Durée <span class="mono">5 s</span></span>
+        <span class="pchip">Sorties <span class="mono">3</span></span>
+        <button class="gen">Générer <span class="mono">· 0,057 $</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ C ============ -->
+<section class="dir dir-c">
+  <div class="dir-head">
+    <h2>C · Froid + violet <span class="tag">#8B7CFF</span></h2>
+    <p class="register">Registre « produit tech » : une pointe de bleu dans les gris, un violet électrique posé et calme. Plus proche des studios SaaS contemporains.</p>
+    <p class="rationale">Les gris légèrement bleutés donnent une sensation de fraîcheur maîtrisée. Le violet, plus doux que la lime, se fait plus discret sur Générer — l'outil semble plus sage, moins « arme ».</p>
+  </div>
+  <div class="chips">
+    <span class="chip accent-chip">accent <b>#8B7CFF</b></span>
+    <span class="chip">app <b>#0A0B0D</b></span>
+    <span class="chip">surface <b>#121317</b></span>
+    <span class="chip">élevée <b>#191B21</b></span>
+    <span class="chip">bordure <b>#252932</b></span>
+    <span class="chip st"><i style="background:#4CC3E8"></i>en cours</span>
+    <span class="chip st"><i style="background:#43D9A3"></i>succès</span>
+    <span class="chip st"><i style="background:#E8B84B"></i>avert.</span>
+    <span class="chip st"><i style="background:#F26D7D"></i>erreur</span>
+  </div>
+  <div class="browser">
+    <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — créer</span></div>
+    <div class="appbar">
+      <div class="brand">NO<span>VA</span></div>
+      <div class="nav"><a class="on" href="#">Créer</a><a href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+      <div class="balance"><i></i>Solde · 24,18 $</div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <div class="media r169 m-vid1"><div class="play"><div class="tri"></div></div><div class="timeline"><span>0:04</span><span class="bar"><i></i></span><span>0:05</span></div></div>
+        <div class="meta"><span>vidéo · Kling 2.1</span><span class="cost">0,042 $</span><span class="star">★</span></div>
+      </div>
+      <div class="card">
+        <div class="media r916 m-img1"><span class="glyph">IMG</span><div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>◎ Voir</span></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019 $</span></div>
+      </div>
+      <div class="card running">
+        <div class="media r916"><div class="runrow"><span class="spin"></span><span>En cours · 42 s</span></div><div class="prog"><i></i></div></div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">~0,019 $</span></div>
+      </div>
+      <div class="card failed">
+        <div class="media r11">
+          <div class="failhead"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="#F26D7D" stroke-width="1.6"/><path d="M7 3.8v4" stroke="#F26D7D" stroke-width="1.6"/><circle cx="7" cy="10" r="0.9" fill="#F26D7D"/></svg>Échec · modération</div>
+          <div class="failcause">Le prompt a été refusé par le fournisseur (politique de contenu).</div>
+          <div class="failactions"><button class="btn-retry">Relancer</button><span class="billed">non débité</span></div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span class="cost">0,00 $</span></div>
+      </div>
+    </div>
+    <div class="promptbar">
+      <div class="refs">
+        <div class="ref filled"><b>Départ</b> ref_01.jpg</div>
+        <div class="ref"><b>Fin</b><span class="plus">+</span></div>
+        <div class="ref"><b>Personnage</b><span class="plus">+</span></div>
+        <div class="ref"><b>Style</b><span class="plus">+</span></div>
+      </div>
+      <div class="prompttext">thumbnail cinématique, personnage de dos face aux néons, contre-plongée, 9:16<span class="cursor"></span></div>
+      <div class="controls">
+        <span class="pchip">Modèle <b>Flux 1.1 Pro</b></span>
+        <span class="pchip">Ratio <span class="mono">9:16</span></span>
+        <span class="pchip">Durée <span class="mono">5 s</span></span>
+        <span class="pchip">Sorties <span class="mono">3</span></span>
+        <button class="gen">Générer <span class="mono">· 0,057 $</span></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

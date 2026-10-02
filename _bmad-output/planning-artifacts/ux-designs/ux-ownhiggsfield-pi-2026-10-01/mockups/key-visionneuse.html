@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Nova Studio — Visionneuse</title>
+<style>
+  /*
+    GOUVERNANCE (spines) :
+    EXPERIENCE.md §4.5 (visionneuse plein écran : média + panneau de paramètres côte à côte, fiche complète —
+      prompt, modèle, seed, paramètres, références, coût estimé et coût réel, drapeau « estimé » quand le
+      fournisseur ne renvoie pas de chiffre ; actions Réutiliser les paramètres / Variation),
+    §4.10 (reproductibilité : le résultat conserve tout son enregistrement) — la demande citait §4.10 ;
+      dans la spine le patron correspondant est §4.5 + décision reproductibilité du memlog (§14),
+    §7 (accessibilité : focus visible en anneau accent 2px, raccourci Échap annoncé) ;
+    DESIGN.md §Components (fullscreen viewer : média + panneau côte à côte, overlay sur scrim sans ombre).
+    Tokens : direction A verrouillée. Texte tertiaire #84848E (fix de validation ; #6B6B74 réservé aux
+    bordures d'éléments interactifs au repos). Décisions de composition locales :
+    - panneau de paramètres : 380px fixe à droite, la zone média occupe le reste ;
+    - la rangée de vignettes sous le média montre les 3 sorties du job, vignette courante marquée par
+      l'accent (sélection) ; la 3e porte le drapeau « estimé » (coût réel non renvoyé par le fournisseur) ;
+    - le média est montré en 16:9 (vidéo) conformément à la demande, le panneau illustre l'enregistrement
+      d'un artefact paramétré 9:16 / 5 s — la maquette suit littéralement l'énoncé de tâche ;
+    - les contrôles vidéo sont de style natif (lecture, barre de progression, muet, durée en mono).
+  */
+</style>
+<!-- RATIONALE : la visionneuse pose la fiche complète côte à côte — le média occupe les deux tiers, l'enregistrement (prompt, seed, paramètres, références, coûts) reste lisible sans quitter la vue, c'est la promesse de reproductibilité. L'anneau de focus accent sur « Réutiliser les paramètres » montre le chemin clavier premier geste : reprendre la génération et l'ajuster, sans re-taper. -->
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --app:#0B0B0D; --sf:#131316; --sf2:#1B1B20; --bd:#26262C;
+    --tx1:#EDEDEF; --tx2:#A0A0A8; --tx3:#84848E;
+    --ac:#D1FE17; --acc:#0B0B0D; --ib:#6B6B74;
+    --run:#58C4DD; --ok:#3DDC97; --warn:#F5B54A; --err:#F16A6A;
+    --sans:"Inter","Geist",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  body { font-family:var(--sans); background:#060607; color:var(--tx1); font-size:13px; padding:40px 32px 72px; -webkit-font-smoothing:antialiased; }
+  .mono { font-family:var(--mono); }
+
+  .frame { max-width:1264px; margin:0 auto; border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; position:relative; height:880px; }
+  .chrome { display:flex; align-items:center; gap:6px; padding:9px 14px; background:var(--sf); border-bottom:1px solid var(--bd); position:relative; z-index:2; }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background:var(--bd); }
+  .chrome .url { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-left:10px; }
+
+  /* ===== fond : grille atténuée derrière le scrim ===== */
+  .appbar { display:flex; align-items:center; gap:20px; padding:12px 24px; border-bottom:1px solid var(--bd); }
+  .brand { font-size:14px; font-weight:600; letter-spacing:.02em; }
+  .brand span { color:var(--ac); }
+  .nav { display:flex; gap:4px; flex:1; }
+  .nav a { font-size:13px; color:var(--tx3); text-decoration:none; padding:5px 10px; border-radius:8px; }
+  .nav a.on { color:var(--tx1); background:var(--sf2); }
+  .pill { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:12px; color:var(--tx1); background:var(--sf); border:1px solid var(--bd); border-radius:8px; padding:5px 10px; }
+  .pill i { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+  .ugrid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; padding:16px 24px; }
+  .ucard { border:1px solid var(--bd); border-radius:12px; background:var(--sf); overflow:hidden; }
+  .ucard .um { background:var(--sf2); height:150px; }
+  .ucard .ul { height:10px; margin:10px 12px; border-radius:4px; background:var(--sf2); width:60%; }
+  .overlay { position:absolute; top:34px; left:0; right:0; bottom:0; z-index:3; }
+  .scrim { position:absolute; inset:0; background:rgba(6,6,8,.74); }
+
+  .escap { position:absolute; top:14px; right:20px; z-index:5; font-family:var(--mono); font-size:12px; color:var(--tx3); background:var(--sf2); border:1px solid var(--bd); border-radius:8px; padding:4px 8px; }
+
+  /* ===== visionneuse ===== */
+  .viewer { position:absolute; inset:0; display:flex; }
+  .stage { flex:1; display:flex; flex-direction:column; padding:24px 24px 20px; gap:14px; min-width:0; }
+  .vmedia { position:relative; width:100%; aspect-ratio:16/9; max-height:560px; border-radius:12px; border:1px solid var(--bd); overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  .m4 { background:linear-gradient(180deg,#17131a 0%,#292031 50%,#131017 100%); }
+  .m1 { background:linear-gradient(160deg,#141419 0%,#23232c 55%,#101013 100%); }
+  .m2 { background:linear-gradient(200deg,#1a1720 0%,#2a2431 60%,#121016 100%); }
+  .m3 { background:linear-gradient(140deg,#101417 0%,#1e2a30 60%,#0d1013 100%); }
+  .play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .play .tri { width:0; height:0; border-left:16px solid rgba(237,237,239,.85); border-top:10px solid transparent; border-bottom:10px solid transparent; }
+  .vcontrols { position:absolute; left:0; right:0; bottom:0; display:flex; align-items:center; gap:12px; padding:10px 14px; background:rgba(6,6,8,.72); }
+  .vcontrols .bar { flex:1; height:3px; border-radius:2px; background:rgba(237,237,239,.22); position:relative; }
+  .vcontrols .bar i { position:absolute; left:0; top:0; bottom:0; border-radius:2px; background:#EDEDEF; }
+  .vcontrols .t { font-family:var(--mono); font-size:12px; color:#EDEDEF; }
+
+  /* rangée des sorties */
+  .strip { display:flex; align-items:flex-start; gap:12px; }
+  .sthumb { display:flex; flex-direction:column; gap:6px; align-items:center; }
+  .sthumb .sq { position:relative; width:72px; height:128px; border-radius:8px; border:1px solid var(--bd); overflow:hidden; }
+  .sthumb.sel .sq { border-color:var(--ac); }
+  .sthumb .estch { position:absolute; left:4px; bottom:4px; font-family:var(--mono); font-size:12px; color:var(--tx2); background:rgba(6,6,8,.78); border:1px solid var(--bd); border-radius:8px; padding:1px 5px; }
+  .sthumb .scap { font-family:var(--mono); font-size:12px; color:var(--tx3); }
+  .sthumb.sel .scap { color:var(--tx1); }
+  .snote { align-self:center; font-size:12px; color:var(--tx3); margin-left:8px; max-width:220px; line-height:1.5; }
+
+  /* ===== panneau de paramètres ===== */
+  .panel { width:380px; flex:none; background:var(--sf); border-left:1px solid var(--bd); padding:20px 24px; display:flex; flex-direction:column; gap:0; overflow:hidden; }
+  .pcap { font-family:var(--mono); font-size:12px; color:var(--tx3); letter-spacing:.06em; text-transform:uppercase; }
+  .pprompt { font-size:13px; color:var(--tx1); line-height:1.6; margin:8px 0 16px; }
+  .prow { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:7px 0; border-top:1px solid var(--bd); font-size:13px; }
+  .prow span { color:var(--tx2); font-size:12px; }
+  .prow b { font-weight:500; color:var(--tx1); }
+  .prow .mono { font-size:13px; }
+  .plabel { margin:16px 0 8px; }
+  .refsrow { display:flex; gap:10px; margin-bottom:4px; }
+  .rthumb { display:flex; flex-direction:column; gap:5px; align-items:center; }
+  .rthumb .rsq { width:56px; height:56px; border-radius:8px; border:1px solid var(--bd); }
+  .rthumb span { font-size:12px; color:var(--tx3); }
+  .costblock { margin-top:2px; }
+  .costblock .prow b { font-family:var(--mono); }
+  .btns { margin-top:auto; display:flex; flex-direction:column; gap:8px; padding-top:16px; }
+  .pbtn { font-family:var(--sans); font-size:13px; font-weight:500; color:var(--tx2); background:var(--sf2); border:1px solid var(--ib); border-radius:8px; padding:8px 12px; text-align:center; cursor:pointer; transition:border-color .16s, color .16s; }
+  .pbtn:hover { border-color:var(--tx2); color:var(--tx1); }
+  .pbtn.primary { color:var(--tx1); }
+  .pbtn.is-focus, .pbtn:focus-visible { outline:2px solid var(--ac); outline-offset:2px; }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — bibliothèque · visionneuse</span></div>
+
+  <!-- fond atténué : bibliothèque derrière le scrim -->
+  <div class="appbar">
+    <div class="brand">NO<span>VA</span></div>
+    <div class="nav"><a href="#">Créer</a><a class="on" href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+    <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+  </div>
+  <div class="ugrid">
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+    <div class="ucard"><div class="um"></div><div class="ul"></div></div>
+  </div>
+
+  <div class="overlay">
+    <div class="scrim"></div>
+    <div class="escap">Échap pour fermer</div>
+
+    <div class="viewer">
+      <div class="stage">
+        <div class="vmedia m4">
+          <div class="play"><div class="tri"></div></div>
+          <div class="vcontrols">
+            <svg width="11" height="12" viewBox="0 0 11 12"><path d="M1.5 1v10M9.5 1v10" stroke="#EDEDEF" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <div class="bar"><i style="width:40%"></i></div>
+            <svg width="14" height="12" viewBox="0 0 14 12"><path d="M1 4h2.6L7 1v10L3.6 8H1z" fill="#EDEDEF"/><path d="M9.5 3.5v5M12 2v8" stroke="#EDEDEF" stroke-width="1.3" fill="none"/></svg>
+            <span class="t">0:05</span>
+          </div>
+        </div>
+
+        <div class="strip">
+          <div class="sthumb sel"><div class="sq m1"></div><span class="scap">0,019&nbsp;$</span></div>
+          <div class="sthumb"><div class="sq m2"></div><span class="scap">0,019&nbsp;$</span></div>
+          <div class="sthumb"><div class="sq m3"><span class="estch">estimé</span></div><span class="scap">~0,019&nbsp;$</span></div>
+          <div class="snote">Le coût de la 3e sortie n'a pas été renvoyé par le fournisseur : le drapeau « estimé » reste affiché jusqu'à réconciliation.</div>
+        </div>
+      </div>
+
+      <aside class="panel">
+        <div class="pcap">Paramètres</div>
+        <p class="pprompt">thumbnail cinématique, personnage de dos face aux néons, contre-plongée, 9:16</p>
+
+        <div class="prow"><span>Modèle</span><b>Flux 1.1 Pro</b></div>
+        <div class="prow"><span>Seed</span><b class="mono">2845179038</b></div>
+        <div class="prow"><span>Ratio</span><b class="mono">9:16</b></div>
+        <div class="prow"><span>Durée</span><b class="mono">5 s</b></div>
+        <div class="prow"><span>Sorties</span><b class="mono">3</b></div>
+
+        <div class="pcap plabel">Références</div>
+        <div class="refsrow">
+          <div class="rthumb"><div class="rsq m1"></div><span>Départ</span></div>
+          <div class="rthumb"><div class="rsq m2"></div><span>Style</span></div>
+        </div>
+
+        <div class="pcap plabel">Coût</div>
+        <div class="costblock">
+          <div class="prow"><span>Coût estimé</span><b>0,019&nbsp;$</b></div>
+          <div class="prow"><span>Coût réel</span><b>0,019&nbsp;$</b></div>
+        </div>
+
+        <div class="btns">
+          <button class="pbtn primary is-focus">Réutiliser les paramètres</button>
+          <button class="pbtn">Variation</button>
+          <button class="pbtn">Télécharger</button>
+          <button class="pbtn">Utiliser comme référence</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,69 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 10-02-2026 14:10
+last_updated: 10-02-2026 14:10
+project: ownhiggsfield-pi
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+development_status:
+  epic-1: backlog
+  1-1-scaffold-hexagonal-déploiement-eu: backlog
+  1-2-connexion-opérateur-compte-unique: backlog
+  1-3-ajout-et-test-immédiat-d-une-clé-api: backlog
+  1-4-solde-live-dans-la-balance-pill: backlog
+  1-5-empty-state-de-premier-lancement: backlog
+  epic-1-retrospective: optional
+
+  epic-2: backlog
+  2-1-connecteurs-contrat-providerport: backlog
+  2-2-catalogue-synchronisé-formulaires-de-paramètres: backlog
+  2-3-estimation-de-coût-live-dans-le-bouton-générer: backlog
+  2-4-prompt-bar-avec-références-typées: backlog
+  2-5-lancement-serveur-cycle-de-vie-des-jobs: backlog
+  2-6-suivi-live-job-strip-cartes-5-états-notification: backlog
+  2-7-échecs-en-français-clair-réconciliation-des-coûts: backlog
+  epic-2-retrospective: optional
+
+  epic-3: backlog
+  3-1-collecte-automatique-grille-bibliothèque: backlog
+  3-2-visionneuse-plein-écran-le-dossier-complet: backlog
+  3-3-téléchargement-avec-noms-de-fichiers-exploitables: backlog
+  3-4-reproductibilité-réutiliser-variation-relancer-depuis-la-gal: backlog
+  3-5-filtres-recherche-par-prompt-favoris: backlog
+  3-6-projets-dossiers-à-un-niveau: backlog
+  3-7-suppression-annulable: backlog
+  epic-3-retrospective: optional
+
+  epic-4: backlog
+  4-1-table-des-dépenses-par-jour: backlog
+  4-2-breakdowns-par-fournisseur-et-modèle: backlog
+  epic-4-retrospective: optional

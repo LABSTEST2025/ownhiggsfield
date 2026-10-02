@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nova Studio Spine Pair — UX Design Validation Report</title>
+<style>
+  :root {
+    --bg: #fafaf9;
+    --surface: #ffffff;
+    --border: #e7e5e4;
+    --text: #1c1917;
+    --muted: #78716c;
+
+    --verdict-strong: #16a34a;
+    --verdict-adequate: #65a30d;
+    --verdict-thin: #d97706;
+    --verdict-broken: #dc2626;
+
+    --sev-low: #64748b;
+    --sev-medium: #ca8a04;
+    --sev-high: #ea580c;
+    --sev-critical: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    font-size: 15px;
+  }
+  .container { max-width: 960px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  header.report-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+  .title h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .title .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .synthesis {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--muted);
+    border-radius: 8px;
+    padding: 18px 22px;
+    margin-bottom: 24px;
+    font-size: 15.5px;
+  }
+  .synthesis p { margin: 0 0 10px; }
+  .synthesis p:last-child { margin-bottom: 0; }
+
+  .dimension-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-bottom: 24px;
+  }
+  .dim-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .dim-card .dim-name { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .dim-card .dim-verdict { font-size: 14px; font-weight: 600; }
+
+  section.dimension, section.reviewer-section { margin-bottom: 14px; }
+  section.dimension details, section.reviewer-section details {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  section summary {
+    padding: 14px 20px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  section summary::-webkit-details-marker { display: none; }
+  section summary::before {
+    content: "▸";
+    display: inline-block;
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }
+  section details[open] summary::before { transform: rotate(90deg); }
+  section summary h2 {
+    display: inline;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    flex: 1;
+  }
+  .verdict-pill {
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: white;
+  }
+  .verdict-strong { background: var(--verdict-strong); }
+  .verdict-adequate { background: var(--verdict-adequate); }
+  .verdict-thin { background: var(--verdict-thin); }
+  .verdict-broken { background: var(--verdict-broken); }
+
+  .dim-body { padding: 4px 20px 18px; }
+  .dim-judgment { color: var(--text); font-size: 14.5px; }
+  .dim-judgment p { margin: 0 0 10px; }
+
+  .findings-list { padding: 0 20px 4px; }
+  article.finding {
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  article.finding:first-child { border-top: none; }
+  article.finding header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .badge {
+    font-size: 10.5px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+  }
+  .badge-sev-low { background: rgba(100, 116, 139, 0.12); color: var(--sev-low); }
+  .badge-sev-medium { background: rgba(202, 138, 4, 0.14); color: var(--sev-medium); }
+  .badge-sev-high { background: rgba(234, 88, 12, 0.14); color: var(--sev-high); }
+  .badge-sev-critical { background: rgba(220, 38, 38, 0.14); color: var(--sev-critical); }
+  .finding-title { margin: 0; font-size: 15px; font-weight: 500; flex: 1; min-width: 200px; }
+  .finding-location { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--muted); }
+  .finding-note, .finding-fix { margin-top: 6px; font-size: 14px; }
+  .finding-fix strong { color: var(--muted); font-weight: 500; }
+
+  .reviewer-source {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  .mechanical {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-top: 24px;
+    font-size: 14px;
+  }
+  .mechanical h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .mechanical ul { margin: 0; padding-left: 20px; }
+  .mechanical li { margin-bottom: 4px; color: var(--text); }
+
+  footer.report-footer {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  footer .meta { display: flex; gap: 24px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="report-header">
+      <div class="title">
+        <h1>Nova Studio Spine Pair — UX Design Validation Report</h1>
+        <div class="subtitle">_bmad-output/planning-artifacts/ux-designs/ux-ownhiggsfield-pi-2026-10-01/ (DESIGN.md + EXPERIENCE.md)</div>
+      </div>
+    </header>
+
+    <div class="synthesis">
+      <p><strong>Rubric verdict:</strong> Adequate — behaviorally consumable today, visually incomplete by explicit deferral. The behavioral spine is genuinely strong: the PRD journey maps 1:1 with a named protagonist, climax, and failure path; all 19 memlog entries are verifiably covered; every <code>{token}</code> reference and CAP/FR/AD citation resolves to a real, consistent definition. The pair fails clean source-extraction on the component-visual side: DESIGN.md §Components is an explicitly deferred scope list rather than a spec, the job strip (load-bearing in the Track flow) has no spec in either spine, and the Connect/Clés and Dépenses surfaces have no component patterns at all.</p>
+      <p><strong>Accessibility review shifts the picture on one point:</strong> contrast was computed, not asserted — all locked text/status/accent pairs pass WCAG AA except one hard, math-confirmed failure (<code>text-tertiary #6B6B74</code>, 3.51:1 on surface in a 12–14 px body role). More broadly, the right commitments (focus ring, keyboard paths, alt strategy, aria-live) are stated as principles rather than mechanisms: each needs a one-to-three-line specification before story-dev can build it.</p>
+    </div>
+
+    <div class="dimension-summary">
+      <div class="dim-card"><div class="dim-name">1. Flow coverage</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">2. Token completeness</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">3. Component coverage</div><div class="dim-verdict" style="color: var(--verdict-thin)">thin</div></div>
+      <div class="dim-card"><div class="dim-name">4. State coverage</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+      <div class="dim-card"><div class="dim-name">5. Visual reference coverage</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">6. Bloat &amp; overspecification</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">7. Inheritance discipline</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+      <div class="dim-card"><div class="dim-name">8. Shape fit</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+    </div>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>1. Flow coverage</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>All 6 PRD journey steps present in §8, same order, same names. Named protagonist (Tom, 22h47), numbered steps, explicit climax (gallery), failure-path variant. Video = same path, consistent with memlog and SPEC CAP-4. AD-4 journey numbering coherent across spines. 19/19 memlog coverage independently verified.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">"CAP-3/5" shorthand not in sources' ID vocabulary</h3><span class="finding-location">EXPERIENCE.md §8 step 2</span></header>
+            <div class="finding-note">Non-standard citation form.</div>
+            <div class="finding-fix"><strong>Fix:</strong> write "CAP-3 + CAP-5 (FR-6, FR-8)".</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>2. Token completeness</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>Zero missing hex on color tokens — zero criticals. All 13 {token} references in EXPERIENCE.md resolve to DESIGN.md frontmatter by exact name. Contrast targets stated (§7). No frontmatter↔body drift.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">text-tertiary #6B6B74 fails the spine's own 4.5:1 floor in its assigned role</h3><span class="finding-location">DESIGN.md Colors table</span></header>
+            <div class="finding-note">≈ 3.7:1 on app, ≈ 3.5:1 on surface — but assigned to "metadata, placeholders" at 12–14 px body size. Downstream code mirrors the token as-is.</div>
+            <div class="finding-fix"><strong>Fix:</strong> lighten to ≈ #7E7E88 (≥ 4.5:1) or re-scope the token to large/disabled-only text in the Notes column.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Frontmatter schema deviations from design-md-spec</h3><span class="finding-location">DESIGN.md frontmatter</span></header>
+            <div class="finding-note">typography as strings (spec expects objects), rounded as bare numbers (spec expects CSS dimensions), components.pending as prose (spec expects token map), description absent.</div>
+            <div class="finding-fix"><strong>Fix:</strong> restructure at the "finalize visual specs" step.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details open>
+        <summary><h2>3. Component coverage</h2><span class="verdict-pill verdict-thin">thin</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>The seven v1 components have real, rule-rich behavioral specs in EXPERIENCE.md §4 — but DESIGN.md §Components is not a visual spec (explicit deferral), the job strip is load-bearing yet unspecced anywhere, and two of five IA surfaces have no component patterns at all.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Job strip has no spec in either spine</h3><span class="finding-location">EXPERIENCE.md §2, §5.2</span></header>
+            <div class="finding-note">Carries the Track behavior and the 10-concurrent-jobs story, yet appears in no component section — a story-dev building Créer/Track has nothing to extract.</div>
+            <div class="finding-fix"><strong>Fix:</strong> add "Job strip" to both §Components and §4 (placement, density vs. grid, per-job status echo, overflow behavior at 10 concurrent).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">§Components delivers zero visual specs for the seven named components</h3><span class="finding-location">DESIGN.md §Components</span></header>
+            <div class="finding-note">Explicit deferral ("finalized at distillation"), not a silent drop — but every one of the seven lacks anatomy/color-usage/sizing/state-appearance. High for consumers building UI stories now; acceptable if distillation precedes story-dev.</div>
+            <div class="finding-fix"><strong>Fix:</strong> commit the per-component visual rows (token references, not pixel restatements).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Connect/Clés surface has no component patterns</h3><span class="finding-location">EXPERIENCE.md §4</span></header>
+            <div class="finding-note">Add-key flow, immediate test, test feedback, key list rows (last-4 per FR-2), rename/delete — behavior exists only as a one-line IA row + journey step 1 + toast mention.</div>
+            <div class="finding-fix"><strong>Fix:</strong> add a §4.8 "Key panel" behavioral block.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Dépenses surface has no component or visualization definition</h3><span class="finding-location">EXPERIENCE.md §5.5</span></header>
+            <div class="finding-note">Data contract given (AD-5/AD-10) but never says what the surface <em>is</em> — table? chart?</div>
+            <div class="finding-fix"><strong>Fix:</strong> one §4 row or §5.5 sentence naming the visualization and its states.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Top bar and Generate button have no visual spec row</h3><span class="finding-location">DESIGN.md §Components</span></header>
+            <div class="finding-note">Used everywhere (nav model §2, economics §5.1); accent-on-Generate stated only as a Colors rule.</div>
+            <div class="finding-fix"><strong>Fix:</strong> fold into §Components when finalizing.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>4. State coverage</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>Money and failure states — the product's core risk — are thoroughly covered: failed/cancelled persistence, insufficient balance, low-balance threshold, stuck-job sweep, « estimé » flag, key errors distinct, tab-close restore. Gaps are the cold-path states: loading, offline, empty-result variants.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">No loading/skeleton state pattern for any surface</h3><span class="finding-location">EXPERIENCE.md §5</span></header>
+            <div class="finding-note">No skeleton/suspense treatment for gallery grid, catalog, dashboard, or key list.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one State Patterns row: grid/catalog/pill skeletons, what renders while rows load.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">No offline/failed-fetch treatment</h3><span class="finding-location">EXPERIENCE.md §5</span></header>
+            <div class="finding-note">Jobs survive tab close, but client-side degradation on network drop is unspecified.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one global row — stale data remains browsable, actions queued or disabled with a single plain-French banner; never silent.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Filter/search no-match and gallery-emptied states unspecified</h3><span class="finding-location">EXPERIENCE.md §5.4</span></header>
+            <div class="finding-note">Filters/search defined but not their empty result; no gallery-empty-beyond-first-launch state.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one row each in State Patterns.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Balance pill null case (provider exposes no balance)</h3><span class="finding-location">EXPERIENCE.md §4.4</span></header>
+            <div class="finding-note">FR-3 "where exposed" / AD-2 getBalance() → null not handled.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one clause — pill falls back to spend-to-date or hides with tooltip.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Dépenses empty state unspecified</h3><span class="finding-location">EXPERIENCE.md §5.5</span></header>
+            <div class="finding-note">No generations yet → no defined presentation.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one row.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>5. Visual reference coverage</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>Single artifact (.working/directions-1.html) verified on disk, linked inline in both spines with content matching description. No orphans. But zero composition mockups — for a desktop-only v1 with a novel bottom-anchored prompt bar, composition is a real unknown downstream.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">"Spines win on conflict" rule over visual references never stated</h3><span class="finding-location">Both spines' headers</span></header>
+            <div class="finding-note">Currently moot (no composition mockups), but the rule should be present before any mockup lands.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one line: "On conflict between this pair and any mockup/wireframe, the spines win."</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Zero composition mockups for the five surfaces</h3><span class="finding-location">mockups/ (absent)</span></header>
+            <div class="finding-note">Not required for the contract to hold.</div>
+            <div class="finding-fix"><strong>Fix:</strong> generate the Créer composition before distillation — the bottom-anchored prompt bar + chips + job strip arrangement is decided nowhere.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>6. Bloat &amp; overspecification</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>No pixel restatements, no source restatement (personas/FRs/scope absent), tables where tabular, prose earns its keep ("Silence about money is a bug" binds to a committed rule). Memlog coverage checklist = traceability metadata, earns its place. No findings.</p></div></div>
+        <div class="findings-list"></div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>7. Inheritance discipline</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>All 4 source paths resolve. Every CAP/FR/AD id exists verbatim in sources; quoted AD rules faithful. Component names identical across files and sections. Memlog decisions correctly adapted (credits → $ normalization). One semantic conflation and one id-pairing slip.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Balance-pill semantics conflate two different AD-10 rules</h3><span class="finding-location">EXPERIENCE.md §4.4</span></header>
+            <div class="finding-note">Pill shows FR-3 provider balance via getBalance(); AD-10's spend-to-date rule governs Dépenses, not the FR-3 read. A literal implementation could render the pill as spend-to-date, contradicting FR-3. Intent right, attribution wrong.</div>
+            <div class="finding-fix"><strong>Fix:</strong> "pill shows live provider balance per FR-3 (never persisted, per AD-10); Dépenses shows spend-to-date, never a derived remaining."</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Track's IA row pairs FR-13a where the completion notification belongs to FR-13b's in-app portion</h3><span class="finding-location">EXPERIENCE.md §2, surface 3</span></header>
+            <div class="finding-note">Both ids real; the pairing on the surface row is off.</div>
+            <div class="finding-fix"><strong>Fix:</strong> cite "CAP-4, FR-13b (in-app portion), FR-13a".</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>8. Shape fit</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>EXPERIENCE.md: all required defaults present and in order; Inspiration correctly triggered; Responsive omission defensible (desktop-only, recorded); Open Items earns its place. DESIGN.md: Motion (invented) earns its place. One section-order violation; layout narrative absent.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Section order violation: Shapes precedes Elevation &amp; Depth</h3><span class="finding-location">DESIGN.md</span></header>
+            <div class="finding-note">Canonical order is Layout &amp; Spacing → Elevation &amp; Depth → Shapes; file has Shapes first. Both sections present, so order is locked and currently violated.</div>
+            <div class="finding-fix"><strong>Fix:</strong> swap the two sections; retitle "Spacing" → "Layout &amp; Spacing" (or add a minimal layout paragraph: content max-width, page margins).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">No layout/margin rules anywhere in DESIGN.md</h3><span class="finding-location">DESIGN.md Spacing</span></header>
+            <div class="finding-note">Spacing covers gaps between elements but not page-level composition; media-grid gutter is the only layout token. Compounds the missing composition mockups (§5).</div>
+            <div class="finding-fix"><strong>Fix:</strong> one short paragraph in Layout &amp; Spacing.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="reviewer-section">
+      <details open>
+        <summary><h2>Accessibility review</h2><span class="reviewer-source">review-accessibility.md</span></summary>
+        <div class="dim-body"><div class="dim-judgment"><p>The spines state the right commitments (§7 Accessibility Floor is genuinely good: keyboard reachability, non-color status, reduced-motion, aria-live) but most are asserted as principles rather than specified as mechanisms — a story-dev cannot build the focus ring, the hover-action keyboard path, the viewer trap, or the media alt strategy from what's written. Contrast is the one place with a hard, math-confirmed AA failure: text-tertiary #6B6B74 is 3.51:1 on surface. All ratios computed with the WCAG relative-luminance formula.</p></div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">text-tertiary fails AA body-text contrast everywhere it appears</h3><span class="finding-location">DESIGN.md Colors; EXPERIENCE.md §3/§4</span></header>
+            <div class="finding-note">3.51:1 on surface, 3.25:1 on raised, 3.73:1 on app — assigned to metadata/placeholders at 12–14 px (not large-text-exempt). Gallery metadata, prompt-bar placeholders, helper text near Generate all affected.</div>
+            <div class="finding-fix"><strong>Fix:</strong> lighten to #84848E (4.63:1 on raised / 5.01:1 on surface / 5.31:1 on app, still visibly below text-secondary), or restrict #6B6B74 to non-text uses (disabled fills, decorative marks).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Focus-visible ring claimed but not buildable — no geometry</h3><span class="finding-location">EXPERIENCE.md §7 item 2</span></header>
+            <div class="finding-note">No width, no offset, no relationship to the 1 px border, no exception list. Token choice is right (accent on surface = 15.81:1); geometry missing.</div>
+            <div class="finding-fix"><strong>Fix:</strong> 2 px #D1FE17 ring, 2 px outline-offset, applied to all interactive elements; inset variant on media; never remove outlines without this ring.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Viewer has no focus-trap, Escape-to-close, or focus-return spec</h3><span class="finding-location">EXPERIENCE.md §4.5</span></header>
+            <div class="finding-note">v1 ships the viewer — in scope, not deferred.</div>
+            <div class="finding-fix"><strong>Fix:</strong> opening moves focus to media/actions container; trapped while open; Escape closes and returns focus to originating card; panel reachable in defined order (media → actions → parameters).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Hover-action keyboard mechanism asserted, not specified</h3><span class="finding-location">EXPERIENCE.md §6, §7 item 1</span></header>
+            <div class="finding-note">"Keyboard equivalents exist (§7)" cross-references a section that only restates the requirement. Télécharger · Variation · Utiliser comme référence · Voir unbuildable as written.</div>
+            <div class="finding-fix"><strong>Fix:</strong> pick one mechanism in §4.3 — each card a focusable article with actions in permanent tab order (visible on focus-within), or a single "Actions" menu button. Relancer and toast Annuler get explicit Enter/Space paths; nothing hover-only.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><h3 class="finding-title">No alt-text strategy for the hero content itself</h3><span class="finding-location">EXPERIENCE.md §4.3, §4.5, §4.1</span></header>
+            <div class="finding-note">For a product whose artifact is generated media, this is the largest gap: screen-reader users get an unlabeled grid.</div>
+            <div class="finding-fix"><strong>Fix:</strong> Media Accessibility block: card alt = prompt excerpt (~80 chars) + model + format; viewer alt = full prompt; slot thumbnails named by slot type; generated-content disclosure ("image générée par IA"); decorative hover states out of the accessibility tree.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Border #26262C fails 3:1 as an interactive-element boundary</h3><span class="finding-location">DESIGN.md Colors</span></header>
+            <div class="finding-note">1.23:1 on surface. Decorative separators exempt (WCAG 1.4.11), but reference slots, prompt-bar input, and chips have no other identifying boundary (flat, no shadows).</div>
+            <div class="finding-fix"><strong>Fix:</strong> split the border role: #26262C for panel separation; interactive elements get a resting boundary at #6B6B74-level gray or sit on raised surface with fill+label carrying identification; add an active/hover border step.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Focus order within Créer unspecified</h3><span class="finding-location">EXPERIENCE.md §6</span></header>
+            <div class="finding-note">Prompt bar anchored at bottom + live-updating job strip: default DOM order produces a bad tab path.</div>
+            <div class="finding-fix"><strong>Fix:</strong> tab order = nav → balance pill → job strip → chips (model → ratio → duration → count) → reference slots (Départ → Fin → Personnage → Style) → prompt textarea → Generate; live job-status changes never move focus.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Reference slots have no keyboard file-selection path</h3><span class="finding-location">EXPERIENCE.md §4.1, §6</span></header>
+            <div class="finding-note">Drag-drop and paste specified; paste requires a file already on the clipboard.</div>
+            <div class="finding-fix"><strong>Fix:</strong> per-slot "Ajouter" button opening a file picker; paste/drag remain accelerants. Gives the slot a focus target so the incompatible-reference explanation is keyboard-readable.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Viewer navigation between results has no v1 keyboard minimum</h3><span class="finding-location">EXPERIENCE.md §4.5, §10 item 3</span></header>
+            <div class="finding-note">Arrow keys deferred; no alternative scoped in.</div>
+            <div class="finding-fix"><strong>Fix:</strong> either pull arrow navigation into v1 (cheap, high value) or state the v1 minimum explicitly (Escape + trap + return focus) so the deferred NOTE is the only missing piece.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Video playback in viewer unspecified — no controls/mute/autoplay rule</h3><span class="finding-location">EXPERIENCE.md §4.5</span></header>
+            <div class="finding-note">v1 has no uncontrolled autoplay (hover preview is deferred), but nothing constrains that deferred note when built.</div>
+            <div class="finding-fix"><strong>Fix:</strong> native controls with visible play/pause/mute/duration (mono); nothing autoplays in v1; future hover preview must be muted, reduced-motion-suppressed, never the only access.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">aria-live politeness unspecified</h3><span class="finding-location">EXPERIENCE.md §4.6, §7 item 6</span></header>
+            <div class="finding-note">Completion vs failure urgency undetermined; "announced" alone yields inconsistent implementation.</div>
+            <div class="finding-fix"><strong>Fix:</strong> toast container = aria-live="polite" + role="status" for completions; failures use role="alert" or stay polite with the card error as primary channel — pick one, record it.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Job-strip live updates have no announcement strategy</h3><span class="finding-location">EXPERIENCE.md §5.2, §5.3</span></header>
+            <div class="finding-note">Only completion toasts have aria-live. A naive per-poll live region would be catastrophically chatty.</div>
+            <div class="finding-fix"><strong>Fix:</strong> job-strip status text is NOT a live region (visible-only); the completion/failure toast is the single announcement point; page-load restore renders running states statically without announcement.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Semantic roles for the media grid/cards unspecified</h3><span class="finding-location">EXPERIENCE.md §4.3, §5.4</span></header>
+            <div class="finding-note">Grid-of-cards vs list, card as clickable container vs nested action buttons, favorites/filters semantics — none stated.</div>
+            <div class="finding-fix"><strong>Fix:</strong> gallery = role="list" of cards; card primary label = prompt excerpt; hover actions are real buttons; filters/search use standard labeled controls.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Guardrail: gray text on accent is 2.21:1</h3><span class="finding-location">DESIGN.md Do's and Don'ts</span></header>
+            <div class="finding-note">Only #0B0B0D on accent is locked.</div>
+            <div class="finding-fix"><strong>Fix:</strong> add Don't: "text on accent is always #0B0B0D — never gray text or gray icons on accent surfaces."</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Five card states: icon+label rule only spelled out for failed</h3><span class="finding-location">EXPERIENCE.md §4.3</span></header>
+            <div class="finding-note">Other four states implied to comply, not specified.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one sentence: each of the five states renders icon + French label, state name present as text for assistive tech.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Low-balance warning near Generate button lacks the icon+label restatement</h3><span class="finding-location">EXPERIENCE.md §5.1</span></header>
+            <div class="finding-note">"Visible warning" without referencing the DESIGN rule the pill follows.</div>
+            <div class="finding-fix"><strong>Fix:</strong> reference the same icon+label rule for the near-button warning.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Queued/running media placeholders have no announced semantics</h3><span class="finding-location">EXPERIENCE.md §4.3</span></header>
+            <div class="finding-note">Shimmer area before media exists.</div>
+            <div class="finding-fix"><strong>Fix:</strong> shimmer area aria-hidden decorative; state carried by icon+label.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">"Non-essential transitions" undefined for the 150–200 ms system</h3><span class="finding-location">DESIGN.md Motion; EXPERIENCE.md §6</span></header>
+            <div class="finding-note">Story-devs will guess what reduced-motion disables.</div>
+            <div class="finding-fix"><strong>Fix:</strong> classify in one line: disabled under reduced-motion = shimmer, hover/video previews, toast entrance; kept = state flips, focus ring appearance, disabled-state changes.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">lang attribute handling unstated</h3><span class="finding-location">EXPERIENCE.md §1</span></header>
+            <div class="finding-note">French UI copy, English docs — no html lang rule.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one line: root html lang="fr"; English technical terms inline get lang="en" when mispronounced.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><h3 class="finding-title">French number formatting needs an SR guardrail</h3><span class="finding-location">EXPERIENCE.md §3, §8</span></header>
+            <div class="finding-note">0,057 $ reads correctly under a French-locale SR with lang="fr"; risks: English-locale SR misreading without lang, and devs substituting point decimals in aria-labels, breaking parity with visible mono text.</div>
+            <div class="finding-fix"><strong>Fix:</strong> one guidance line: numbers render as literal French-formatted text (comma decimal, NBSP before $), never duplicated in aria-labels.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <div class="mechanical">
+      <h3>Mechanical notes</h3>
+      <ul>
+        <li>Mermaid flowchart (EXPERIENCE.md §2): valid — dotted labeled link, accents, em dashes all parse; node ids unique.</li>
+        <li>Token references: 13 in EXPERIENCE.md, all resolve by exact path; zero frontmatter↔body drift in DESIGN.md.</li>
+        <li>Cross-references: all internal §-references point to existing sections; ./DESIGN.md link resolves.</li>
+        <li>Memlog coverage claim independently verified: 19 entries, each mapped to a real spine location; classification calls (entry 1 process-not-product; 8/18/19 owned by DESIGN.md) correct.</li>
+        <li>Visual reference inventory: mockups/ absent, wireframes/ absent, imports/ empty, .working/directions-1.html verified matching both spines' description.</li>
+        <li>Contrast spot-checks computed: #A0A0A8/#0B0B0D ≈ 7.5:1 ✅; #F16A6A/#131316 ≈ 6.2:1 ✅; #D1FE17 with #0B0B0D ✅; #6B6B74/#131316 ≈ 3.5:1 — fails the spine's own 4.5:1 body floor.</li>
+      </ul>
+    </div>
+
+    <footer class="report-footer">
+      <div class="meta">
+        <span>Rubric: review-rubric.md</span>
+        <span>Accessibility: review-accessibility.md</span>
+        <span>Generated: 2026-10-02</span>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

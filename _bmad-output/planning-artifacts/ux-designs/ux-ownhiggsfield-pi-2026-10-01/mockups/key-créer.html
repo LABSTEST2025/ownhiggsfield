@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Nova Studio — Créer</title>
+<style>
+  /*
+    GOUVERNANCE (spines) :
+    EXPERIENCE.md §2 (navigation : top bar Créer/Bibliothèque/Dépenses + pastille de solde toujours visible),
+    §4.1 (barre de prompt ancrée en bas, 4 emplacements de références typés, limites visibles),
+    §4.2 (chips de paramètres, estimation recalculée en direct),
+    §4.3 (carte de génération : 5 états, ratio natif, actions au survol, échec persistant + cause + Relancer + « non débité »),
+    §5.1 (économie du bouton Générer : coût live dans le bouton),
+    §4.9 (bandeau de jobs : placement, densité, overflow, statut en écho — pas de région live) ;
+    DESIGN.md §Components (prompt bar, chips, carte 5 états, balance pill).
+    Tokens : direction A verrouillée. Texte tertiaire #84848E (fix de validation ; #6B6B74 reste réservé
+    aux bordures d'éléments interactifs au repos). Décisions de composition locales :
+    - grille média 2 colonnes, gouttière 14px, pleine hauteur de page (la barre de prompt est rendue
+      en dernière position, ancrée visuellement en bas de page) ;
+    - les cartes 9:16 sont rendues à ratio natif plafonné (440px de haut), centrées dans leur cellule
+      sur fond surface — pas de recadrage uniforme ;
+    - hauteur de barre de prompt ≈ 150px (références 34px + prompt 2 lignes + chips 32px).
+  */
+</style>
+<!-- RATIONALE : Créer est la surface de lancement — la vitesse prime, donc tout ce qui compte (solde, jobs live, coût) est lisible sans déplacer le regard, et la barre de prompt ancrée porte l'action unique Générer avec le coût recalculé. La grille montre les 5 états de la carte côte à côte pour valider d'un coup d'œil que l'échec ne disparaît jamais et que l'argent est toujours explicite (« non débité »). -->
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root {
+    --app:#0B0B0D; --sf:#131316; --sf2:#1B1B20; --bd:#26262C;
+    --tx1:#EDEDEF; --tx2:#A0A0A8; --tx3:#84848E;
+    --ac:#D1FE17; --acc:#0B0B0D; --ib:#6B6B74;
+    --run:#58C4DD; --ok:#3DDC97; --warn:#F5B54A; --err:#F16A6A;
+    --sans:"Inter","Geist",-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  body { font-family:var(--sans); background:#060607; color:var(--tx1); font-size:13px; padding:40px 32px 72px; -webkit-font-smoothing:antialiased; }
+  .mono { font-family:var(--mono); }
+
+  /* ===== cadre navigateur ===== */
+  .frame { max-width:1264px; margin:0 auto; border:1px solid var(--bd); border-radius:12px; background:var(--app); overflow:hidden; }
+  .chrome { display:flex; align-items:center; gap:6px; padding:9px 14px; background:var(--sf); border-bottom:1px solid var(--bd); }
+  .chrome .dot { width:8px; height:8px; border-radius:50%; background:var(--bd); }
+  .chrome .url { font-family:var(--mono); font-size:12px; color:var(--tx3); margin-left:10px; }
+
+  /* ===== top bar ===== */
+  .appbar { display:flex; align-items:center; gap:20px; padding:12px 24px; border-bottom:1px solid var(--bd); }
+  .brand { font-size:14px; font-weight:600; letter-spacing:.02em; }
+  .brand span { color:var(--ac); }
+  .nav { display:flex; gap:4px; flex:1; }
+  .nav a { font-size:13px; color:var(--tx3); text-decoration:none; padding:5px 10px; border-radius:8px; transition:color .16s, background .16s; }
+  .nav a:hover { color:var(--tx2); }
+  .nav a.on { color:var(--tx1); background:var(--sf2); }
+  .pill { display:flex; align-items:center; gap:8px; font-family:var(--mono); font-size:12px; color:var(--tx1); background:var(--sf); border:1px solid var(--bd); border-radius:8px; padding:5px 10px; transition:border-color .16s; }
+  .pill:hover { border-color:var(--ib); }
+  .pill i { width:7px; height:7px; border-radius:50%; background:var(--ok); }
+
+  /* ===== bandeau de jobs (§4.9) ===== */
+  .jobstrip { background:var(--sf); border-bottom:1px solid var(--bd); }
+  .jobstrip .inner { max-width:1200px; margin:0 auto; padding:0 24px; }
+  .jrow { display:flex; align-items:center; gap:12px; padding:8px 0; font-size:12px; border-top:1px solid var(--bd); }
+  .jrow:first-child { border-top:none; }
+  .jlabel { color:var(--tx1); }
+  .jlabel .mono { color:var(--tx2); }
+  .jmeta { color:var(--tx2); }
+  .jcost { margin-left:auto; color:var(--tx1); font-size:12px; }
+  .jact { color:var(--tx3); font-size:12px; cursor:pointer; transition:color .16s; }
+  .jact:hover { color:var(--tx2); }
+  .jcount { color:var(--tx3); display:flex; align-items:center; gap:8px; }
+  .spin { flex:none; width:10px; height:10px; border-radius:50%; border:2px solid var(--run); border-top-color:transparent; animation:rot .9s linear infinite; }
+  @keyframes rot { to { transform:rotate(360deg); } }
+  .qicon { flex:none; display:flex; gap:2px; }
+  .qicon i { width:3px; height:10px; background:var(--tx3); border-radius:1px; }
+
+  /* ===== grille médias ===== */
+  .main { max-width:1200px; margin:0 auto; padding:16px 24px 24px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .card { border-radius:12px; border:1px solid var(--bd); overflow:hidden; background:var(--sf); position:relative; }
+  .card:focus-within, .card.is-focused { outline:2px solid var(--ac); outline-offset:2px; }
+  .media { position:relative; width:100%; display:flex; align-items:center; justify-content:center; background:var(--sf2); }
+  .r169 { aspect-ratio:16/9; }
+  .tall { height:440px; background:var(--sf); }
+  .native { position:relative; height:100%; aspect-ratio:9/16; display:flex; align-items:center; justify-content:center; }
+  .m1 { background:linear-gradient(160deg,#141419 0%,#23232c 55%,#101013 100%); }
+  .m2 { background:linear-gradient(200deg,#1a1720 0%,#2a2431 60%,#121016 100%); }
+  .m3 { background:linear-gradient(140deg,#101417 0%,#1e2a30 60%,#0d1013 100%); }
+  .m4 { background:linear-gradient(180deg,#17131a 0%,#292031 50%,#131017 100%); }
+  .ratio-tag { position:absolute; right:10px; bottom:10px; font-family:var(--mono); font-size:12px; color:var(--tx3); }
+  .play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .play .tri { width:0; height:0; border-left:14px solid rgba(237,237,239,.85); border-top:9px solid transparent; border-bottom:9px solid transparent; }
+  .timeline { position:absolute; left:0; right:0; bottom:0; height:22px; display:flex; align-items:center; gap:8px; padding:0 10px; background:rgba(6,6,8,.62); font-family:var(--mono); font-size:12px; color:#EDEDEF; }
+  .timeline .bar { flex:1; height:2px; background:var(--bd); position:relative; }
+  .timeline .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--tx1); }
+
+  .hoverrow { position:absolute; left:0; right:0; bottom:0; display:flex; flex-wrap:wrap; gap:6px; padding:8px; background:rgba(6,6,8,.78); }
+  .hoverrow span { font-size:12px; color:var(--tx1); background:var(--sf2); border:1px solid var(--bd); border-radius:8px; padding:4px 8px; white-space:nowrap; transition:border-color .16s; }
+  .hoverrow span:hover { border-color:var(--ib); }
+
+  .meta { display:flex; align-items:center; gap:10px; padding:9px 12px; border-top:1px solid var(--bd); font-family:var(--mono); font-size:12px; color:var(--tx2); }
+  .meta .cost { margin-left:auto; color:var(--tx1); }
+  .meta .star { color:var(--tx3); }
+  .meta .star.on { color:var(--tx1); }
+
+  /* carte en cours — shimmer uniquement ici */
+  .card.running .native { background:var(--sf2); }
+  .card.running .native::before { content:""; position:absolute; inset:0; background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.045) 50%,transparent 70%); background-size:220% 100%; animation:shimmer 1.8s linear infinite; }
+  @keyframes shimmer { from { background-position:120% 0; } to { background-position:-120% 0; } }
+  .runrow { position:absolute; left:0; right:0; top:10px; display:flex; align-items:center; gap:8px; padding:0 12px; font-size:12px; color:var(--tx2); }
+  .prog { position:absolute; left:12px; right:12px; bottom:12px; height:2px; background:var(--bd); }
+  .prog i { display:block; height:100%; background:var(--run); }
+
+  /* carte en file d'attente — statique, aucun shimmer */
+  .card.queued .native { background:var(--sf2); flex-direction:column; gap:8px; }
+  .qbig { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--tx2); }
+  .qbig i { width:4px; height:14px; background:var(--tx3); border-radius:1px; display:inline-block; }
+  .qsub { font-family:var(--mono); font-size:12px; color:var(--tx3); }
+
+  /* carte échouée */
+  .card.failed .native { background:var(--sf2); flex-direction:column; align-items:flex-start; justify-content:flex-start; padding:12px; gap:0; }
+  .failhead { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:500; color:var(--err); }
+  .failcause { margin-top:8px; font-size:12px; color:var(--tx2); line-height:1.5; }
+  .failactions { position:absolute; left:12px; right:12px; bottom:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .btn-retry { font-size:12px; font-weight:500; color:var(--acc); background:var(--ac); border:none; border-radius:8px; padding:5px 10px; cursor:pointer; transition:filter .16s; }
+  .btn-retry:hover { filter:brightness(1.06); }
+  .billed { font-family:var(--mono); font-size:12px; color:var(--tx3); }
+
+  /* ===== barre de prompt ancrée ===== */
+  .promptbar { border-top:1px solid var(--bd); background:var(--sf); }
+  .promptbar .inner { max-width:1200px; margin:0 auto; padding:12px 24px 16px; }
+  .refs { display:flex; gap:8px; margin-bottom:10px; align-items:stretch; }
+  .ref { flex:1; border:1px dashed var(--bd); border-radius:8px; padding:7px 10px; font-size:12px; color:var(--tx3); display:flex; gap:8px; align-items:center; transition:border-color .16s; }
+  .ref:hover { border-color:var(--ib); }
+  .ref.filled { border-style:solid; border-color:var(--ib); color:var(--tx1); background:var(--sf2); }
+  .ref b { font-weight:500; }
+  .ref .add { margin-left:auto; font-size:12px; color:var(--tx3); }
+  .ref .thumb { width:16px; height:16px; border-radius:4px; flex:none; }
+  .reflimit { margin-left:auto; align-self:center; font-family:var(--mono); font-size:12px; color:var(--tx3); white-space:nowrap; }
+  .prompttext { font-size:13px; color:var(--tx1); line-height:1.55; padding:2px 0 12px; max-width:980px; }
+  .cursor { display:inline-block; width:7px; height:14px; background:var(--ac); vertical-align:-2px; margin-left:2px; animation:blink 1.1s step-end infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  .controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .pchip { font-size:12px; color:var(--tx2); background:var(--sf2); border:1px solid var(--ib); border-radius:8px; padding:5px 10px; display:flex; gap:6px; align-items:center; transition:border-color .16s; }
+  .pchip:hover { border-color:var(--tx2); }
+  .pchip b { color:var(--tx1); font-weight:500; }
+  .pchip .mono { color:var(--tx1); }
+  .gen { margin-left:auto; display:flex; align-items:center; gap:8px; background:var(--ac); color:var(--acc); font-size:13px; font-weight:600; border:none; border-radius:8px; padding:8px 14px; cursor:pointer; transition:filter .16s; }
+  .gen:hover { filter:brightness(1.06); }
+  .gen .mono { font-weight:400; opacity:.82; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card.running .native::before { animation:none; }
+    .spin { animation:none; border-top-color:var(--run); }
+    .cursor { animation:none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <div class="chrome"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="url">nova.studio — créer</span></div>
+
+  <div class="appbar">
+    <div class="brand">NO<span>VA</span></div>
+    <div class="nav"><a class="on" href="#">Créer</a><a href="#">Bibliothèque</a><a href="#">Dépenses</a></div>
+    <div class="pill"><i></i>Solde · 24,18&nbsp;$</div>
+  </div>
+
+  <div class="jobstrip">
+    <div class="inner">
+      <div class="jrow">
+        <span class="spin"></span>
+        <span class="jlabel">En cours · <span class="mono">42 s</span></span>
+        <span class="jmeta">image · Flux 1.1 Pro</span>
+        <span class="jcost mono">~0,019&nbsp;$</span>
+        <span class="jact">Annuler</span>
+      </div>
+      <div class="jrow">
+        <span class="spin"></span>
+        <span class="jlabel">En cours · <span class="mono">3:12</span></span>
+        <span class="jmeta">vidéo · Kling 2.1</span>
+        <span class="jcost mono">~0,042&nbsp;$</span>
+        <span class="jact">Annuler</span>
+      </div>
+      <div class="jrow jcount">
+        <span class="qicon"><i></i><i></i></span>
+        <span>+1 en file d'attente</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="grid">
+
+      <div class="card">
+        <div class="media r169 m4">
+          <div class="play"><div class="tri"></div></div>
+          <div class="timeline"><span>0:04</span><span class="bar"><i style="width:62%"></i></span><span>0:05</span></div>
+        </div>
+        <div class="meta"><span>vidéo · Kling 2.1</span><span class="cost">0,042&nbsp;$</span><span class="star on">★</span></div>
+      </div>
+
+      <div class="card">
+        <div class="media tall">
+          <div class="native m1">
+            <span class="ratio-tag">9:16</span>
+            <div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>⧉ Utiliser comme référence</span><span>⤢ Voir</span></div>
+          </div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019&nbsp;$</span></div>
+      </div>
+
+      <div class="card is-focused">
+        <div class="media tall">
+          <div class="native m2">
+            <span class="ratio-tag">9:16</span>
+            <div class="hoverrow"><span>⤓ Télécharger</span><span>↻ Variation</span><span>⧉ Utiliser comme référence</span><span>⤢ Voir</span></div>
+          </div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,019&nbsp;$</span><span class="star on">★</span></div>
+      </div>
+
+      <div class="card running">
+        <div class="media tall">
+          <div class="native">
+            <div class="runrow"><span class="spin"></span><span>En cours · <span class="mono">42 s</span></span></div>
+            <div class="prog"><i style="width:34%"></i></div>
+          </div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">~0,019&nbsp;$</span></div>
+      </div>
+
+      <div class="card failed">
+        <div class="media tall">
+          <div class="native">
+            <div class="failhead"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="none" stroke="#F16A6A" stroke-width="1.6"/><path d="M7 3.8v4" stroke="#F16A6A" stroke-width="1.6"/><circle cx="7" cy="10" r=".9" fill="#F16A6A"/></svg>Échec · modération</div>
+            <div class="failcause">Le prompt a été refusé par le fournisseur (politique de contenu).</div>
+            <div class="failactions"><button class="btn-retry">Relancer</button><span class="billed">non débité</span></div>
+          </div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">0,00&nbsp;$</span></div>
+      </div>
+
+      <div class="card queued">
+        <div class="media tall">
+          <div class="native">
+            <div class="qbig"><i></i><i></i><span>File d'attente · <span class="mono">2</span></span></div>
+            <span class="qsub">lancement automatique</span>
+          </div>
+        </div>
+        <div class="meta"><span>Flux 1.1 Pro</span><span>9:16</span><span class="cost">~0,019&nbsp;$</span></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="promptbar">
+    <div class="inner">
+      <div class="refs">
+        <div class="ref filled"><span class="thumb m1"></span><b>Départ</b> ref_01.jpg</div>
+        <div class="ref"><b>Fin</b><span class="add">+ Ajouter</span></div>
+        <div class="ref"><b>Personnage</b><span class="add">+ Ajouter</span></div>
+        <div class="ref"><b>Style</b><span class="add">+ Ajouter</span></div>
+        <div class="reflimit">1 / 4 références</div>
+      </div>
+      <div class="prompttext">thumbnail cinématique, personnage de dos face aux néons, contre-plongée, 9:16<span class="cursor"></span></div>
+      <div class="controls">
+        <span class="pchip">Modèle <b>Flux 1.1 Pro</b></span>
+        <span class="pchip">Ratio <span class="mono">9:16</span></span>
+        <span class="pchip">Durée <span class="mono">5 s</span></span>
+        <span class="pchip">Sorties <span class="mono">3</span></span>
+        <button class="gen">Générer <span class="mono">· 0,057&nbsp;$</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
