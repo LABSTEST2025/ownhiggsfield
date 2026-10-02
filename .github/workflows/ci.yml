@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build (Next.js standalone + worker entry)
+        run: npm run build
+
+      # Key-shaped-string grep across the whole repo, including fixtures/ and
+      # .env* files. Pattern targets real key shapes (provider prefixes,
+      # cloud access keys, private-key blocks) so normal code does not trip it.
+      # sk- requires a non-word char before it (word boundary) so ordinary
+      # words like "task-<long id>" never match. Deliberately excludes
+      # package-lock.json (dependency hashes) and build output; no --include
+      # whitelist — every text file type is scanned.
+      - name: Grep for key-shaped strings
+        run: |
+          set -euo pipefail
+          matches="$(grep -rEni \
+            '(^|[^A-Za-z0-9])(sk-[A-Za-z0-9_-]{16,}|sk_live_[A-Za-z0-9]{8,}|pk_live_[A-Za-z0-9]{8,}|rk_live_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY-----)' \
+            --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist-worker \
+            --exclude-dir=.git --exclude=package-lock.json \
+            . || true)"
+          if [ -n "$matches" ]; then
+            echo "Key-shaped strings found:"
+            echo "$matches"
+            exit 1
+          fi
+          echo "No key-shaped strings found."

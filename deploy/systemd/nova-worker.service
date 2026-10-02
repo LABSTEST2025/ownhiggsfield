@@ -1,0 +1,29 @@
+[Unit]
+Description=Nova Studio - pg-boss worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nova-worker
+Group=nova-worker
+WorkingDirectory=/srv/nova/app
+Environment=NODE_ENV=production
+; EnvironmentFile root:root 0600 - lu par systemd (PID 1) avant le drop de
+; privileges : seul le processus worker recoit ces variables ; l'utilisateur
+; nova-worker ne peut pas lire le fichier.
+EnvironmentFile=/etc/nova/nova-worker.env
+ExecStart=/usr/bin/node /srv/nova/app/dist-worker/worker/index.js
+Restart=on-failure
+RestartSec=5
+
+# Hardening (AD-7) : pas de core dump (un core pourrait contenir du materiel de cle),
+# /tmp isole, pas d'elevation de privileges.
+LimitCORE=0
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

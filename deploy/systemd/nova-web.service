@@ -1,0 +1,28 @@
+[Unit]
+Description=Nova Studio - Next.js standalone web
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nova-web
+Group=nova-web
+WorkingDirectory=/srv/nova/app
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=127.0.0.1
+EnvironmentFile=/etc/nova/nova-web.env
+ExecStart=/usr/bin/node /srv/nova/app/server.js
+Restart=on-failure
+RestartSec=5
+
+# Hardening (AD-7) : pas de core dump (un core pourrait contenir du materiel de cle),
+# /tmp isole, pas d'elevation de privileges.
+LimitCORE=0
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
