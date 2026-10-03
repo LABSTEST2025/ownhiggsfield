@@ -43,8 +43,8 @@ development_status:
   1-5-empty-state-de-premier-lancement: done
   epic-1-retrospective: optional
 
-  epic-2: backlog
-  2-1-connecteurs-contrat-providerport: backlog
+  epic-2: in-progress
+  2-1-connecteurs-contrat-providerport: done
   2-2-catalogue-synchronisé-formulaires-de-paramètres: backlog
   2-3-estimation-de-coût-live-dans-le-bouton-générer: backlog
   2-4-prompt-bar-avec-références-typées: backlog
