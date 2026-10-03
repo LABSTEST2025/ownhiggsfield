@@ -7,6 +7,7 @@ import { isProviderId, PROVIDER_CATALOG } from "@/core/providers/catalog";
 import { errorsByParameter, validateAgainstSchema } from "@/core/providers/validate";
 
 import { GenerateButton } from "@/components/generate-button";
+import { PromptBar } from "@/components/prompt-bar";
 import type {
   CatalogModelRow,
   ParameterField,
@@ -28,11 +29,13 @@ import type {
  * the chip: warning border + ⚠ icon + a French explanation under the row —
  * never color-only, never removed.
  *
- * Story 2.3 mounts the Generate button under the chips/messages: the
- * selected `CatalogModelRow` and the effective params feed the pure core
- * estimator (`estimateGeneration` — the AD-5 sole-writer) on every chip
- * change, synchronously, no network. No prompt bar, no launch path
- * (Stories 2.4–2.5): the button is enabled-but-inert until Story 2.5.
+ * Story 2.3 mounts the Generate button with the live estimate; Story 2.4
+ * mounts the PromptBar as Créer's last element — the four typed reference
+ * slots (drag-drop AND paste AND « + Ajouter » picker, UX-DR8), the
+ * multi-line prompt textarea, and the button INSIDE the bar (passed as the
+ * bar's `children`) so DOM/tab order becomes chips → slots → textarea →
+ * Generate (UX-DR18). References stay client-side; the launch path arrives
+ * with Story 2.5.
  */
 
 export interface ParameterChipsProps {
@@ -220,10 +223,13 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
           ))}
         </ul>
       )}
-      {/* Story 2.3: the Generate button with the live cost estimate inside
-          (label/gating/warning matrix in generate-button.tsx). Inert until
-          Story 2.5 — no onClick, no launch path yet. */}
-      <GenerateButton estimate={estimate} />
+      {/* Story 2.4: the Prompt bar as Créer's last element — the four typed
+          reference slots + prompt textarea, with the Generate button (live
+          estimate inside; inert until Story 2.5) as its trailing child so
+          the tab order ends prompt → Generate (UX-DR18). */}
+      <PromptBar>
+        <GenerateButton estimate={estimate} />
+      </PromptBar>
     </div>
   );
 }

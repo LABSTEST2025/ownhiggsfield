@@ -21,6 +21,7 @@ import type { CatalogModelRow, ParameterSchema } from "../src/ports/catalog.port
 const { ParameterChips, chipOptions, effectiveParams, providerLabel, onModelChange, onFieldChange } = await import(
   "../src/components/parameter-chips"
 );
+const { REFERENCE_SLOTS } = await import("../src/core/references/slots");
 const { validateAgainstSchema, errorsByParameter } = await import("../src/core/providers/validate");
 
 const IMAGE_SCHEMA: ParameterSchema = {
@@ -221,5 +222,44 @@ describe("ParameterChips — Story 2.3: the mounted Generate button", () => {
     // occurrence (e.g. a class name) would satisfy.
     expect(html).toContain('disabled=""');
     expect(html).not.toMatch(/Générer/);
+  });
+});
+
+describe("ParameterChips — Story 2.4: the mounted Prompt bar (UX-DR8/DR18)", () => {
+  it("mounts the Prompt bar as the last element, between the messages and the Generate button", () => {
+    const html = render();
+    // The bar surface band (1 px top border on the surface) arrives inside
+    // the chips column — Créer's last element.
+    expect(html).toContain("border-t border-border bg-surface");
+    // DOM order: chips (Modèle) → bar slots → textarea → Generate.
+    const chips = html.indexOf("Modèle");
+    const firstSlot = html.indexOf("Référence Départ");
+    const textarea = html.indexOf("<textarea");
+    const generate = html.indexOf(">Générer</span>");
+    expect(chips).toBeGreaterThan(-1);
+    expect(firstSlot).toBeGreaterThan(chips);
+    expect(textarea).toBeGreaterThan(firstSlot);
+    expect(generate).toBeGreaterThan(textarea);
+  });
+
+  it("renders the four slots in pinned order with the « 0 / 4 références » counter", () => {
+    const html = render();
+    let position = -1;
+    for (const slot of REFERENCE_SLOTS) {
+      const next = html.indexOf(`Référence ${slot.label}`);
+      expect(next).toBeGreaterThan(position);
+      position = next;
+    }
+    expect(html).toContain("0 / 4 références");
+    expect(html).toContain("font-mono text-xs text-text-tertiary");
+    expect(html).toContain("+ Ajouter");
+    expect(html).toContain("border border-dashed border-border");
+  });
+
+  it("the bar textarea keeps its prompt styling (13 px, accent caret) and stays after the slots", () => {
+    const html = render();
+    expect(html).toContain("text-sm text-text caret-accent");
+    expect(html).toContain('aria-label="Prompt"');
+    expect(html.indexOf("<textarea")).toBeGreaterThan(html.indexOf("Référence Style"));
   });
 });
