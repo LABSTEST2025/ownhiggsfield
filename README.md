@@ -37,6 +37,15 @@ npm run db:generate # génère une migration drizzle-kit (schéma dans src/adapt
 npm run db:push     # pousse le schéma vers DATABASE_URL (dev jetable uniquement)
 ```
 
+Note dépendances : `.npmrc` fixe `legacy-peer-deps=true` — les plages
+peer optionnelles de better-auth 1.6 (`vitest ^2‖^3‖^4`) entrent en conflit
+avec la pile verrouillée (vitest 5) ; la décision validée garde vitest 5, donc
+`npm ci` doit reproduire ce drapeau (rôle du `.npmrc` committé). Conséquence :
+`vite` (pair de vitest 5, non installé par le mode legacy) et `pg` (driver
+requis par `drizzle-orm/node-postgres`) sont des dépendances explicites.
+`drizzle-orm` est sur `^0.45.2` — voir Spec Change Log de la story 1.2 (le
+pairage 0.31.4/0.31.11 était déjà cassé, `db:generate` inutilisable).
+
 ## Développement local
 
 Postgres **jetable** (docker ou branche Neon) — voir `deploy/README.md` :

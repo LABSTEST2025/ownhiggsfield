@@ -25,6 +25,23 @@ Deux services systemd **sous deux utilisateurs distincts**, depuis
 
 `nova-worker.env` porte la clé maîtresse du coffre à partir de la Story 1.3.
 
+### Authentification (Story 1.2)
+
+Le processus web porte les variables better-auth 1.6 (AD-8), documentées dans
+`nova-web.env.template` et `.env.example` : `BETTER_AUTH_SECRET`,
+`BETTER_AUTH_URL` (URL publique derrière le reverse proxy TLS),
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (OAuth Google, URI de redirection
+`<BETTER_AUTH_URL>/api/auth/callback/google` à enregistrer dans la console
+Google), et `NOVA_OPERATOR_EMAIL` (optionnel — durcit le compte unique en
+épinglant l'identité opérateur). Les quatre premières sont lues via
+`requireEnv` : un processus web démarré sans elles échoue bruyamment ;
+`NOVA_OPERATOR_EMAIL` est lue via `optionalEnv` (sa valeur vide ou absente
+laisse le bootstrap premier-arrivé-premier-servi). Le worker n'a besoin
+d'aucune variable d'authentification dans cette story.
+
+Le limiter intégré de better-auth est activé (fenêtre 60 s, 20 tentatives)
+pour la surface publique (sign-up + sign-in mot de passe).
+
 ### Règle EnvironmentFile
 
 `/etc/nova/nova-worker.env` est **root:root, mode 0600** : systemd (PID 1) le

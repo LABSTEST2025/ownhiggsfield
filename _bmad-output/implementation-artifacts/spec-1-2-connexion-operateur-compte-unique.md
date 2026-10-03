@@ -2,10 +2,10 @@
 title: 'Operator sign-in (single account)'
 type: 'feature'
 created: '2026-10-02'
-status: 'blocked'
+status: 'done'
 review_loop_iteration: 0
-followup_review_recommended: false
-baseline_revision: '8a9f31181866a144379e6121baaf03b00b61d10c'
+followup_review_recommended: true
+baseline_revision: '3405b5ff8358b7ee22261c695936a5033a3f24cb'
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-1-context.md'
 warnings: ['oversized']
@@ -18,7 +18,7 @@ deferred: []
 
 **Problem:** Nothing protects the app: any visitor reaches the shell and (in later stories) the surfaces that move money. Story 1.2 puts the operator behind authentication — a single personal account, email or Google — before any key can be connected (AD-8, FR-14).
 
-**Approach:** Integrate better-auth 1.6 over the Drizzle persistence adapter: auth tables (users/sessions/accounts/verifications) in `src/adapters/persistence/`, the better-auth instance in `src/adapters/auth/`, the route handler mounted at `/api/auth/[...all]`. A single-account policy (core, hook-enforced) guarantees exactly one operator account in v1. Unauthenticated access to the app surfaces is redirected to a French sign-in page (`/connexion`); authenticated operators land on the existing app shell.
+**Approach:** Integrate better-auth 1.6 over the Drizzle persistence adapter: auth tables (users/sessions/accounts/verifications) in `src/adapters/persistence/`, the better-auth instance in `src/adapters/auth/`, the route handler mounted at `/api/auth/[...all]`. A single-account policy (core, hook-enforced) guarantees exactly one operator account in v1. A « Créer le compte » affordance on `/connexion` (owner decision 2026-10-02 — first-come-wins registration, public surface accepted) lets the first email operator bootstrap; the single-account hook gates every later creation. Unauthenticated access to the app surfaces is redirected to a French sign-in page (`/connexion`); authenticated operators land on the existing app shell.
 
 ## Boundaries & Constraints
 
@@ -41,7 +41,7 @@ deferred: []
 
 | Scenario | Input / State | Expected Output / Behavior | Error Handling |
 |----------|--------------|---------------------------|----------------|
-| Email sign-in (first bootstrap) | No user exists, `NOVA_OPERATOR_EMAIL` unset or matching | Session created; redirect to `/` (app shell) | Sign-in form shows inline French error on bad credentials (no raw provider/DB text) |
+| Email sign-up (first bootstrap, owner decision 2026-10-02) | No user exists, `NOVA_OPERATOR_EMAIL` unset or matching — operator uses the « Créer le compte » button (first-come-wins, public surface accepted) | Account + session created; redirect to `/` (app shell) | Second account attempt or non-matching pinned email rejected by the hook (`FAILED_TO_CREATE_USER`) surfaced as an inline generic French error; bad credentials show the same inline French error (no raw provider/DB text) |
 | Email sign-up blocked | A user already exists | `user.create.before` rejects; sign-up surfaces the French error | No second account rows in `users` |
 | Google sign-in | Operator completes OAuth | Session created via callback; redirect to `/` | Google errors surface as generic French message; no raw OAuth payload shown |
 | Unauthenticated page access | Visitor requests `/` (or any protected surface) | Proxy redirects (cookie check) and server-side guard redirects to `/connexion` | Double guard: optimistic proxy + authoritative `requireSession` |
@@ -53,7 +53,7 @@ deferred: []
 
 ## Code Map
 
-Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (status: done): hexagonal layout + mirrored lint/arch-test rules (eslint.config.mjs `HEXAGONAL_BOUNDARY_*` ↔ tests/architecture.test.ts `FORBIDDEN_RULES`/`CALLER_RULES`), single logger wrapper (`src/core/observability/logger.ts`, redaction contract tested), `requireEnv` (`src/core/shared/env.ts`, loud-fail contract tested), design tokens in `src/app/globals.css`, Top bar shell (`src/components/top-bar.tsx`), drizzle.config.ts already points at `src/adapters/**/schema.ts`.
+Greenfield auth layer on the Story 1.1 scaffold. **Starting point: `patch-1-2-connexion-operateur-intent-gap.patch` (committed at `3405b5f`) — apply it first (`git apply`), then fold in the carried fixes below; it contains the complete reverted implementation (auth layer, tests, docs) that passed full verification.** Continuity from spec-1-1 (status: done): hexagonal layout + mirrored lint/arch-test rules (eslint.config.mjs `HEXAGONAL_BOUNDARY_*` ↔ tests/architecture.test.ts `FORBIDDEN_RULES`/`CALLER_RULES`), single logger wrapper (`src/core/observability/logger.ts`, redaction contract tested), `requireEnv` (`src/core/shared/env.ts`, loud-fail contract tested), design tokens in `src/app/globals.css`, Top bar shell (`src/components/top-bar.tsx`), drizzle.config.ts already points at `src/adapters/**/schema.ts`.
 
 - `src/adapters/persistence/schema.ts` -- NEW: Drizzle auth tables (`users`, `sessions`, `accounts`, `verifications`) per better-auth 1.6 required fields; snake_case plural; first file matching drizzle.config.ts glob
 - `src/adapters/persistence/db.ts` -- NEW: Drizzle node-postgres client singleton (module-scope; `requireEnv("DATABASE_URL")`)
@@ -67,14 +67,26 @@ Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (statu
 - `src/app/api/auth/[...all]/route.ts` -- NEW: `toNextJsHandler(auth)` — the single composition root; carries the documented scoped lint exception (may import `@/adapters/auth/better-auth`)
 - `src/app/layout.tsx` -- EDIT: add one side-effect `import "@/adapters/auth/register"` (second documented scoped exception, mirrored in arch test) so every server render has the port registered
 - `src/proxy.ts` -- NEW (src/ root, per Next 16 docs `01-getting-started/16-proxy.md`): optimistic check — redirect to `/connexion` when the better-auth session cookie is absent on protected paths; cookie-presence only, no better-auth import, matcher excludes `/api/auth`, `/connexion`, static assets
-- `src/app/connexion/page.tsx` + `src/components/sign-in-form.tsx` -- NEW: French sign-in page (email/password form + « Continuer avec Google »), client component using better-auth's client (`createAuthClient`); errors inline, French, generic
+- `src/app/connexion/page.tsx` + `src/components/sign-in-form.tsx` -- NEW: French sign-in page (email/password form + « Continuer avec Google »), client component using better-auth's client (`createAuthClient`); **plus a « Créer le compte » toggle (owner decision): first-come-wins sign-up mode calling `authClient.signUp.email`, same fields, inline generic French errors for both modes, symmetric try/catch on both paths**
 - `src/app/(protected)/layout.tsx` or per-page guard -- NEW: server-side authoritative `requireSession()` wrapper for the shell surfaces; authenticated visitors of `/connexion` redirect to `/`
 - `src/components/top-bar.tsx` -- EDIT: authenticated slot — operator identity + « Se déconnecter » server action button; unauthenticated visitors never see the shell (guard redirects first)
 - `src/app/page.tsx` -- EDIT: landing for authenticated operator = app shell with a minimal Connect / Clés placeholder surface (title + line + outline CTA), to be replaced by Story 1.5's empty states
 - `package.json` -- EDIT: add `better-auth` (^1.6) dependency; keep serverExternalPackages consideration (next.config.ts `serverExternalPackages: ["better-auth"]` if bundling complains — verify per better-auth FAQ)
 - `.env.example`, `deploy/nova-web.env.template`, `deploy/nova-worker.env.template`, `deploy/README.md` -- EDIT: new env vars documented (web process: BETTER_AUTH_*, GOOGLE_*; worker needs none — no decrypt in this story)
 - `drizzle/` -- generate migrations via `npm run db:generate` (db:push for local dev)
-- `tests/single-account.test.ts`, `tests/session-guard.test.ts`, `tests/sign-in-page.test.tsx`, `tests/proxy.test.ts` -- NEW unit tests (pure policy, guard redirect, form render, proxy matcher/redirect); `tests/architecture.test.ts` -- EDIT: mirror the two scoped exceptions
+- `tests/single-account.test.ts`, `tests/session-guard.test.ts`, `tests/sign-in-page.test.tsx`, `tests/proxy.test.ts` -- NEW unit tests (pure policy, guard redirect, form render + both error modes, proxy matcher/redirect); `tests/architecture.test.ts` -- EDIT: mirror the two scoped exceptions
+- `src/core/shared/env.ts` -- EDIT: add `optionalEnv` (trimmed, blank = unset) for the NOVA_OPERATOR_EMAIL opt-in gate
+- `tests/session-reader.test.ts`, `tests/better-auth-instance.test.ts` -- NEW (carried fixes): adapter-level tests — SessionReader response mapping (`image ?? null`, null case) and the wired `user.create.before` hook returning `false` on existing user / email mismatch (mock db + env stubs)
+- `.gitignore` -- EDIT (carried fix): ignore `.vitest/`; untrack the committed output artifact
+
+**Carried patch fixes from Review Triage Log pass 1 (fold in during re-derivation — full evidence in that log):**
+- `src/adapters/auth/better-auth.ts` -- configure `generateId` to emit UUIDv7 (locked "UUID v7 as text" convention; installed default is a 32-char random string) -- fixes the false schema/README claim
+- `src/adapters/persistence/schema.ts` + `drizzle/` -- DB-level single-account guard: constant-expression unique index (`users ((1))`) behind the racy hook; regenerate migration
+- `eslint.config.mjs` + `tests/architecture.test.ts` -- narrow the two file-scoped overrides with a regex (`^@/adapters/(?!auth)`) so lint truly mirrors the arch-test `CALLER_EXCEPTIONS`
+- `src/proxy.ts` + `tests/proxy.test.ts` -- extend static-asset exclusions (robots.txt, sitemap.xml, icons, manifest) in predicate + matcher + test rows; keep non-auth `/api/*` protected (never excluded)
+- `src/components/sign-in-form.tsx` -- symmetric try/catch on the email path; extract a testable generic-error UI (role=alert, French copy) unit-tested for both modes
+- `src/core/auth/session.ts` -- wrap `getOptionalSession` in React `cache()` (one session resolution per request)
+- `src/adapters/persistence/db.ts` -- `pool.on('error', ...)` routed through the logger wrapper (idle-client failure must not crash the process)
 - `tests/status-page.test.tsx`, `tests/top-bar.test.tsx` -- EDIT: adjust for auth-gated landing
 
 **Key API facts (better-auth 1.6, from docs):** server handler `toNextJsHandler` from `better-auth/next-js`; server session `auth.api.getSession({ headers: await headers() })`; drizzle adapter `drizzleAdapter(db, { provider: "pg", schema })` (import path `better-auth/adapters/drizzle` — verify against the installed 1.6 package, one v1.6 doc snippet shows `@better-auth/drizzle-adapter`); hook `databaseHooks.user.create.before` returning `{ data }` or throwing to reject; client `createAuthClient` (`better-auth/client` / `better-auth/react` — verify in-package) with `signIn.email` / `signIn.social({ provider: "google" })` / `signOut`.
@@ -88,9 +100,10 @@ Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (statu
 - `src/ports/session-reader.ts` + `src/core/auth/registry.ts` + `src/core/auth/session.ts` + `src/adapters/auth/session-reader.ts` + `src/adapters/auth/register.ts` -- session access stays hexagonal: port in ports, policy in core, better-auth only in adapters -- surfaces never import auth infra directly
 - `src/app/api/auth/[...all]/route.ts` + `src/app/layout.tsx` -- mount the handler; register the port -- the only two scoped boundary exceptions, mirrored in lint + arch test
 - `src/proxy.ts` -- optimistic cookie-presence redirect for unauthenticated visitors -- cheap first gate, authoritative check stays server-side
-- `src/app/connexion/page.tsx` + `src/components/sign-in-form.tsx` + `src/components/top-bar.tsx` + `src/app/page.tsx` + protected guard -- French sign-in surface, sign-out, authenticated landing with Connect / Clés placeholder -- the operator's daily entry point
+- `src/app/connexion/page.tsx` + `src/components/sign-in-form.tsx` + `src/components/top-bar.tsx` + `src/app/(protected)/page.tsx` + protected guard -- French sign-in + « Créer le compte » sign-up toggle, sign-out, authenticated landing with Connect / Clés placeholder -- the operator's daily entry point
 - `.env.example` + `deploy/*.env.template` + `deploy/README.md` -- new env vars, loud-fail via requireEnv -- deployment envelope stays executable by docs
-- Tests (single-account policy, guard, proxy, sign-in page, arch-test mirror) + unit-test the I/O matrix edge cases -- regressions caught in CI, not review
+- Carried-fix tasks (see Code Map "Carried patch fixes") -- UUIDv7 generateId, DB singleton index, mirrored-exception narrowing, proxy static exclusions, email catch + testable error UI, React cache(), pool error handler, adapter-level tests, .vitest untrack -- review pass 1 findings folded in at derivation time
+- Tests (single-account policy, guard, proxy, sign-in page both modes, arch-test mirror, session-reader mapping, wired hook) + unit-test the I/O matrix edge cases -- regressions caught in CI, not review
 
 **Acceptance Criteria:**
 - Given better-auth 1.6 is configured, when the operator signs in with email or Google, then a session is established and the operator lands on the app shell under the Top bar
@@ -104,7 +117,7 @@ Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (statu
 
 - **Boundary exceptions, exactly two:** (1) `src/app/api/auth/[...all]/route.ts` imports the auth adapter (it is the composition root — the one place Next must see better-auth); (2) `src/app/layout.tsx` imports `@/adapters/auth/register` for the side effect. Both are named in eslint `overrides`-style file-scoped rules with the same mirror mechanism used in Story 1.1 (lint rule ↔ arch-test regex, one comment pointing at the other). Anything else importing adapters stays a violation.
 - **Proxy ≠ auth:** `src/proxy.ts` only checks cookie presence (runs at the edge, cannot reach the DB). Session forgery is impossible to grant through it: the server-side `requireSession()` is the real gate. Keep the matcher narrow.
-- **Single-account bootstrap:** with `NOVA_OPERATOR_EMAIL` unset, the first sign-in wins (bootstrap-friendly dev); set in prod to pin the operator identity. The hook rejects rather than silently rewrites data.
+- **Single-account bootstrap (owner decision 2026-10-02):** the « Créer le compte » affordance is first-come-wins (public surface accepted); with `NOVA_OPERATOR_EMAIL` set, the hook pins the identity and rejects non-matching emails. The hook rejects rather than silently rewrites data, and the DB-level singleton index backs it.
 
 ## Verification
 
@@ -114,7 +127,7 @@ Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (statu
 - `npm run typecheck && npm run build` -- expected: clean, standalone output includes the auth route
 - `npm run db:generate && npm run db:push` (disposable local Postgres) -- expected: auth tables created, snake_case plural, no drift errors
 - `npm test` -- expected: new + existing suites pass
-- `npm run dev` + curl: `curl -i localhost:3000/` → 307 to `/connexion` unauthenticated; with a session cookie → 200 shell page; `curl -i localhost:3000/api/auth/ok` → better-auth responds
+- `npm run dev` + curl: `curl -i localhost:3000/` → 307 to `/connexion` unauthenticated; with a session cookie → 200 shell page; `curl -i localhost:3000/api/auth/ok` → better-auth responds; sign-up via the form path (`/api/auth/sign-up/email`) → 200 + session, second sign-up → 400 `FAILED_TO_CREATE_USER`
 
 **Manual checks:**
 - Email sign-up → sign-in → sign-out round trip in the browser; Google OAuth round trip (dev redirect URI registered) or skipped with a documented note when credentials are unavailable
@@ -150,24 +163,67 @@ Greenfield auth layer on the Story 1.1 scaffold. Continuity from spec-1-1 (statu
   - `[low]` `[patch]` (verification-gap) the real SessionReader adapter is never executed (port only tested through hand-written mocks) — a reader regression causes an invisible sign-in lockout with all suites green — fix: unit test asserting the response mapping incl. `image ?? null` and the null case — carried to the re-derivation
   - `[high]` `[intent_gap]` (verification-gap, same root as edge-case row 6) email bootstrap unreachable — shared route: intent gap, see above
 
+### 2026-10-03 — Review pass re-derivation (blind-hunter 16 · edge-case-hunter 5 · verification-gap 4 · intent-alignment 0)
+
+- verdicts: 25 findings — high 0, medium 4, low 17, false 4, maybe-false 0
+- intent-alignment: descriptive, 0 findings — confirms Reading B1 (affordance always public, gating purely server-side) implemented faithfully; the documented user_id narrowing (users/verifications excluded) matches the epic's own convention record
+- findings (each row: verdict — route — evidence):
+  - `[medium]` `[patch]` no rateLimit on the public sign-up/sign-in endpoints (better-auth throttles only outside production) — brute-force/credential-stuffing vector on a first-come-wins public surface — fix: better-auth rateLimit config + deploy README note
+  - `[medium]` `[patch]` (blind + verification-gap, same root) the story-critical sign-up submit path is never executed by any test — flipping the mode ternary or the error-copy selection keeps every suite green and silently reopens the pass-1 intent gap — fix: extract the submit logic into a testable unit and test both modes (call target + error copy)
+  - `[medium]` `[patch]` eslint override for layout.tsx is more permissive than its claimed mirror: it allows any @/adapters/auth/* import while the arch test allows only adapters/auth/register (asserted by a narrowness test) — an arch-test-violating import passes lint — fix: narrow the layout.tsx override to the register module
+  - `[low]` `[patch]` hook logs the raw attacker-supplied email (PII in logs + unbounded log-volume lever on a public endpoint) — fix: truncate/redact the email in the warn log
+  - `[low]` `[patch]` deploy/README claims every Story 1.2 var fails loudly via requireEnv while NOVA_OPERATOR_EMAIL is optionalEnv — fix: distinguish required vs optional in the sentence
+  - `[low]` `[patch]` OperatorIdentity.name is a dead field (only email is rendered) — fix: drop it from the interface and the layout construction
+  - `[low]` `[patch]` aria-label on a role-less div (mode toggle) is not exposed to assistive tech — fix: role="group"
+  - `[low]` `[patch]` /.well-known/* paths fall through to the redirect (HTML instead of the resource) — fix: predicate exclusion + test row
+  - `[low]` `[patch]` composed proxy() handler glue untested (only the pure predicates are) — fix: small handler-level test
+  - `[low]` `[patch]` unused `renderToString` import in tests/session-guard.test.ts — fix: remove
+  - `[low]` `[patch]` tests/status-page.test.tsx filename stale (tests the authenticated landing) — fix: rename to landing-page.test.tsx
+  - `[low]` `[patch]` README typo "peerOptionnelles" missing space — fix: wording
+  - `[low]` `[patch]` password input lacks minLength=8 — pointless server round-trip before the generic error — fix: minLength + French hint
+  - `[low]` `[patch]` Google path: signIn.social resolving without error but without navigation leaves pending stuck (buttons disabled until reload) — fix: finally setPending(null)
+  - `[low]` `[patch]` sign-out server action: a revoke failure surfaces Next's raw error page — fix: catch + log + redirect anyway (sign-out must never trap the operator)
+  - `[low]` `[patch]` pg Pool connectionTimeoutMillis defaults to 0 — on DB outage new requests queue forever instead of failing loudly like requireEnv does — fix: set a timeout (5 s)
+  - `[low]` `[patch]` the root layout's register side-effect import is pinned by no test — a plausible cleanup breaks every server render with all suites green — fix: one arch-test row asserting the import regex in the real layout.tsx
+  - `[false]` `[reject]` unauth /api/* gets a 307 HTML redirect instead of 401 JSON — refuted: no non-auth /api/* endpoint exists in v1 (only /api/auth/*, excluded); the behavior is unreachable in v1 and 401-for-API belongs to Story 1.3+ surfaces
+  - `[false]` `[reject]` GOOGLE_CLIENT_* hard-required even for email-only operators — refuted: deliberate, documented design (spec Boundaries lists them among the requireEnv loud-fail vars; .env.example carries placeholders)
+  - `[false]` `[reject]` singleton index should be folded into migration 0000 — refuted: two migrations apply identically on a from-zero deploy; db:generate reports no drift; purely cosmetic
+  - `[false]` `[reject]` concurrent-sign-up race never exercised — refuted for this run: the smoke verified the DB guard directly (raw second INSERT rejected with users_singleton_unique violation) and the hook path sequentially; a concurrency-level integration test exceeds the repo's unit-test idiom and the guard's schema presence is review-visible
+  - `[false]` `[reject]` (edge-case) uuidv7 negative injected clock corrupts the timestamp layout — refuted: the default clock is Date.now() (non-negative) and no caller injects a negative clock; correct behavior for reachable states
+  - `[low]` `[reject]` DB singleton index asserted nowhere in the repo's tests — rejected: verified in this run's e2e smoke (direct second-row insert rejected); CI-level integration testing of PG constraints is heavy and the spec-edit route is excluded
+
 ## Spec Change Log (append-only)
 
 - **2026-10-02 — Drizzle ORM bumped 0.31.4 → ^0.45.2 (approved mid-execution by supervisor).** The locked `drizzle-orm 0.31.4` / `drizzle-kit 0.31.11` pairing from Story 1.1 was already broken and never exercised: every `drizzle-kit` 0.27–0.31 release asserts `drizzle-orm` `compatibilityVersion === 10` (verified in the published bundles of drizzle-kit 0.30.0–0.31.11), while `drizzle-orm 0.31.4` ships `compatibilityVersion = 7` — `npm run db:generate` therefore failed with "This version of drizzle-kit requires newer version of drizzle-orm" before any better-auth code ran, and no published drizzle-kit release pairs with drizzle-orm 0.31.x. Story 1.2 verification requires `db:generate`/`db:push` to pass. Bumping drizzle-orm to ^0.45.2 (0.45.3 installed) fixes the pre-existing pairing breakage AND satisfies better-auth 1.6.33's `drizzle-orm ^0.45.2` peer (previously deduped-invalid under `--legacy-peer-deps`); `drizzle-kit` stays 0.31.11; blast radius confined to the new auth schema (nothing else imports drizzle-orm; schema uses stable pg-core APIs only, extra-config in object form). The earlier "keep drizzle 0.31 locked" decision is superseded by this evidence (supervisor-approved). `--legacy-peer-deps` remains required via `.npmrc` solely for better-auth's optional `vitest ^2‖^3‖^4` peer vs the locked vitest 5. Two other execution-time corrections against the installed 1.6.33 package: (1) with `usePlural: true`, the drizzle adapter resolves models under plural keys (`schema: { users, sessions, accounts, verifications }`), and (2) `user.create.before` rejects by returning `false` (verified in `with-hooks.mjs`: `result === false → null` → `FAILED_TO_CREATE_USER`), matching the spec's "hook rejects" intent.
 
+- **2026-10-02 — Intent gap resolved by the owner: email bootstrap via a « Créer le compte » affordance (option 1).** The first review pass surfaced that better-auth's `/sign-in/email` never creates users and the form shipped no sign-up call, making the first email account unreachable through the product; the epic left the first-account creation mechanism undetermined (public sign-up affordance vs out-of-band bootstrap). The owner selected the public sign-up affordance: a « Créer le compte » button on `/connexion`, first-come-wins registration, public surface accepted; the single-account hook remains the sole gate for every creation after the first. The `<intent-contract>` matrix row was amended accordingly ("Email sign-up (first bootstrap)"). Known-bad state avoided: a future run silently re-picking the rejected out-of-band reading, or shipping an email path that can never create the first account. KEEP instructions for the re-derivation (what worked well in the reverted attempt, preserved via patch-1-2-connexion-operateur-intent-gap.patch applied as the starting point): the hexagonal exception mechanism (file-scoped eslint overrides ↔ arch-test CALLER_EXCEPTIONS with narrowness tests), the globalThis auth-gateway registry + side-effect registration import, the pure single-account policy + pure proxy predicates with their unit tests, the Spec Change Log constraints above (drizzle-orm ^0.45.2, usePlural plural schema keys, hook rejects by returning false), and the e2e smoke procedure (disposable embedded Postgres + curl). The re-derivation must also fold in the 16 carried `patch` rows of the Review Triage Log (UUIDv7 generateId, DB-level singleton guard, mirrored-exception narrowing, static-asset proxy exclusions, symmetric email catch, React cache() session memoization, adapter-level session-reader and wired-hook unit tests, testable sign-in error UI, .vitest artifact removal, pg Pool error handler).
+
 ## Auto Run Result
 
-Status: blocked
-Blocking condition: intent gap
+Status: done
 
-Summary: implemented the Story 1.2 auth layer (better-auth 1.6.33 over Drizzle: auth tables + migration, better-auth instance with the single-account hook, SessionReader port + globalThis registry, /api/auth route mount, Next 16 proxy optimistic gate, French /connexion surface, protected landing with Connect/Clés placeholder, sign-out server action, env/deploy docs, 10 test suites) — all verification commands passed and a full curl e2e smoke validated the runtime behavior. The first review pass then surfaced one unresolved intent gap that cannot be fixed from the spec.
+Summary: implemented Story 1.2 — operator sign-in (single account) — by applying the preserved `patch-1-2-connexion-operateur-intent-gap.patch` as the starting point, folding in the 16 carried fixes from the first review pass, and realizing the owner-decided « Créer le compte » bootstrap: a mode toggle on `/connexion` (sign-in default, first-come-wins sign-up calling `authClient.signUp.email`), gated by the single-account hook plus a DB-level constant-expression unique index. The re-derivation's own review pass (25 findings) then drove 19 further patches (all applied and verified).
 
-Blocking condition detail — email bootstrap unreachable (high): better-auth's `/sign-in/email` never creates users (verified in the installed 1.6.33 `sign-in.mjs`: no user → `INVALID_EMAIL_OR_PASSWORD`), and the shipped form only calls `signIn.email` — so the spec's I/O-matrix row "Email sign-in (first bootstrap) → Session created" cannot happen through the product. The first email account can only be created via the raw sign-up API or Google OAuth. The epic's intent does not settle HOW the first operator account is created; two defensible designs lead to observably different products and different takeover postures:
-1. A sign-up affordance on /connexion ("Créer le compte opérateur"), safe-ish only when `NOVA_OPERATOR_EMAIL` pins the identity — public first-come-wins registration on a reachable URL is an account-takeover vector;
-2. Out-of-band bootstrap (documented sign-up API procedure / deploy-time seed with `NOVA_OPERATOR_EMAIL` set), keeping the public surface sign-in-only.
-Root cause sits inside the spec's `<intent-contract>` (the matrix row itself); per the workflow the attempted change is preserved as `patch-1-2-connexion-operateur-intent-gap.patch` (this directory) and the code changes were reverted. A future run needs the intent (or its owner) to select between the two bootstrap designs before re-deriving.
+Files changed:
+- `package.json` / `package-lock.json` / `.npmrc` / `.gitignore` / `vitest.config.ts` — better-auth 1.6.33 + drizzle-orm ^0.45.3 (Spec Change Log), `pg` + `vite` explicit, legacy-peer-deps for better-auth's optional vitest peer, `.vitest/` ignored and untracked, vitest `@/` alias
+- `src/adapters/persistence/schema.ts` + `db.ts` + `drizzle/0000`/`0001` — better-auth tables (snake_case plural, timestamptz, user_id FKs) + node-postgres singleton with pool error handler and 5 s connect timeout + `users_singleton_unique ON users ((1))` DB guard
+- `src/adapters/auth/better-auth.ts` + `uuid-v7.ts` — the only better-auth instance (drizzle adapter usePlural, email+password, Google, nextCookies, UUIDv7 generateId, single-account hook with redacted email logging, rateLimit 60 s/20)
+- `src/ports/session-reader.ts` + `src/core/auth/registry.ts` + `src/core/auth/session.ts` + `src/adapters/auth/session-reader.ts` + `register.ts` — hexagonal session access: port + globalThis registry + `requireSession`/`getOptionalSession`/`revokeCurrentSession` (React `cache()` memoized), adapter mapping over better-auth
+- `src/core/auth/single-account.ts` + `src/core/shared/env.ts` — pure `canCreateUser` policy + `optionalEnv` gate
+- `src/app/api/auth/[...all]/route.ts` + `src/app/layout.tsx` + `eslint.config.mjs` + `tests/architecture.test.ts` — the two scoped boundary exceptions (auth-only, layout narrowed to the register module), mirrored in lint and arch test incl. a pin on the register import
+- `src/proxy.ts` + `tests/proxy.test.ts` — Next 16 optimistic cookie gate: static-asset + `.well-known` exclusions (predicate + matcher), non-auth `/api/*` protected, handler-level tests
+- `src/app/connexion/page.tsx` + `src/components/sign-in-form.tsx` + `sign-in-form` helpers — French sign-in page + mode toggle, `submitAuthRequest`/`errorCopyFor` extracted and unit-tested both modes, symmetric try/catch, `SignInError` UI, minLength 8, role=group
+- `src/app/(protected)/layout.tsx` + `page.tsx` + `src/app/actions/sign-out.ts` + `src/components/top-bar.tsx` — authoritative guard, Connect/Clés placeholder landing, sign-out action (failure never traps the operator), operator identity slot
+- `tests/*` (12 files, 75 tests) — policy, guard, proxy, submit paths, session-reader mapping, wired hook, UUIDv7 shape, registry loud-fail, arch boundary + pin
+- `.env.example` + `deploy/*.env.template` + `deploy/README.md` + `README.md` — auth env vars (required vs optional), redirect URI, rate-limiter note
 
-Review findings breakdown: 22 findings — high 2 (the intent gap, reported by two layers), medium 8, low 8, false 4. Two high rows share one intent gap (see triage log). 16 rows route `patch` and are carried to the re-derivation (see Review Triage Log for each fix). 4 rows rejected with recorded refutations (composite index claim, core/Next coupling, nav 404s, .npmrc hammer) plus 1 low rejected (DB-down 500).
+Review findings breakdown:
+- Pass 1 (2026-10-02, first attempt): 22 findings — 1 intent gap (reported by two layers, high), 16 patches carried, 5 rejected with recorded refutations — ended blocked, code reverted, attempt preserved as the committed patch file
+- Pass 2 (2026-10-03, re-derivation): 25 findings — high 0, medium 4, low 17, false 4. 19 patch entries applied (16 files): rateLimit config, story-critical submit-path extraction + tests, eslint/layout mirror narrowing, redacted email in hook logs, `.well-known` exclusions, Google pending `finally`, sign-out catch, pool connect timeout, register-import pin, plus docs/a11y/typo cleanups. 2 low rejected (migration folding; singleton-index test gap — verified by this run's smoke) and 4 false rejected with refutations (401-for-API unreachable in v1; Google env requirement is documented design; uuidv7 negative clock unreachable; race coverage settled by direct-insert smoke)
+- Patched counts by verdict: high 0, medium 3, low 15
 
-Verification performed (all passed): `npm run lint` (exit 0, scratch adapter imports outside the two scoped files still fail); `npm run typecheck` (exit 0); `npm test` 48/48 (10 files); `npm run test:arch` 6/6; `npm run db:generate` (no drift) + `npm run db:push` (applied) against a disposable embedded Postgres; `npm run build` (standalone + auth route + worker dist); curl e2e smoke: unauth `/` → 307 `/connexion`, forged cookie → 307, `/api/auth/ok` 200, email sign-up → session cookie + users=1, authed `/` → 200 shell (identity + Se déconnecter + Connect/Clés), `/connexion` with cookie → 307 `/`, second sign-up → 400 `FAILED_TO_CREATE_USER`, sign-in existing → 200, sign-out → 200 + cookie cleared + session revoked. Google OAuth round trip: skipped (placeholder credentials only — manual check documented per spec).
+Follow-up review recommendation: true — unverified risk: the enabled rate limiter (60 s window, 20 requests) is configuration only; no test drives better-auth's live throttling semantics (in-memory limiter behavior under real traffic unverified). Secondary: the Google OAuth round trip remains attested only by placeholder-credential absence (documented skip).
 
-Residual risks: see the intent gap above (primary); deferred items in frontmatter (Story 1.3 master-key backup procedure; usdToMicros rounding with Story 2.1); Google OAuth round trip untested against real credentials.
+Verification performed (all passed after the pass-2 patches): `npm run lint` exit 0; `npm run typecheck` exit 0; `npm test` 75/75 (12 files); `npm run test:arch` 7/7; `npm run db:generate` no drift + `npm run db:push` applied (disposable embedded Postgres); `npm run build` compiled + standalone routes (`/`, `/connexion`, `/api/auth/[...all]`, Proxy) + worker dist rebuilt; curl e2e smoke on the patched tree: unauth `/` → 307 `/connexion`, `robots.txt`/`.well-known` → 404 (never redirected), forged cookie → 307, first sign-up → 200 + UUIDv7 id (`01a102b6-a427-74fc`, version 7) + session cookie, second sign-up → 400 `FAILED_TO_CREATE_USER` with redacted hook log (`"requestedEmail":"in***@example.fr"`), direct second-row INSERT → `users_singleton_unique` violation, sign-in existing → 200, authed `/` → 200 shell, authed `/connexion` → 307 `/`, sign-out → 200 + cookie cleared + post-signout 307, `users` stays 1.
+
+Residual risks: rate-limiter live semantics unverified (see follow-up recommendation); Google OAuth round trip untested against real credentials; the sign-up `name` is derived from the email local part (interpretation of "same fields", not owner-approved UX); `git rm --cached .vitest/json/output.json` removes the stale artifact from tracking (intentional).

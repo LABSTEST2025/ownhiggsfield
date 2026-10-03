@@ -49,6 +49,25 @@ const FORBIDDEN_RULES: Rule[] = [
 // database clients/queues, or provider SDKs (mirrors HEXAGONAL_BOUNDARY_CALLERS).
 const CALLER_RULES: Rule[] = FORBIDDEN_RULES.slice(0, 7);
 
+// The two scoped hexagonal-boundary exceptions of Story 1.2 — keep in sync
+// with the file-scoped overrides in eslint.config.mjs:
+//   1. src/app/api/auth/[...all]/route.ts — the composition root; the one
+//      place a route handler may import @/adapters/auth/* (better-auth).
+//   2. src/app/layout.tsx — the side-effect import of '@/adapters/auth/register'
+//      that registers the session port for every server render.
+// Only the adapters group opens for these files, and only for these exact
+// files: anything else importing adapters stays a violation.
+const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
+  {
+    file: /src[\\/]app[\\/]api[\\/]auth[\\/]\[\.\.\.all\][\\/]route\.ts$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/auth\//,
+  },
+  {
+    file: /src[\\/]app[\\/]layout\.tsx$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/auth\/register$/,
+  },
+]
+
 // Captures module specifiers from: `from 'x'`, `require('x')`, `import('x')`, bare `import 'x'`.
 const SOURCE_RE =
   /\bfrom\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm;
@@ -56,12 +75,14 @@ const SOURCE_RE =
 export function findCoreBoundaryViolations(
   files: { path: string; content: string }[],
   rules: Rule[] = FORBIDDEN_RULES,
+  allow: (file: string, source: string) => boolean = () => false,
 ): string[] {
   const violations: string[] = [];
   for (const file of files) {
     for (const match of file.content.matchAll(SOURCE_RE)) {
       const source = match.slice(1).find((g) => g !== undefined);
       if (!source) continue;
+      if (allow(file.path, source)) continue;
       for (const rule of rules) {
         if (rule.pattern.test(source)) {
           violations.push(
@@ -104,8 +125,85 @@ describe("hexagonal boundary (src/core purity)", () => {
 
   it("app, components and worker import adapters/DB clients/SDKs only through core", () => {
     const files = CALLER_DIRS.flatMap((dir) => collectCoreFiles(dir));
-    const violations = findCoreBoundaryViolations(files, CALLER_RULES);
+    const violations = findCoreBoundaryViolations(
+      files,
+      CALLER_RULES,
+      // Mirrors the file-scoped eslint overrides (scoped exceptions #1 and #2).
+      (file, source) =>
+        CALLER_EXCEPTIONS.some(
+          (exception) => exception.file.test(file) && exception.allowedSource.test(source),
+        ),
+    );
     expect(violations).toEqual([]);
+  });
+
+  it("keeps the scoped caller exceptions narrow: non-exception callers and non-auth imports still fail", () => {
+    const allow = (file: string, source: string) =>
+      CALLER_EXCEPTIONS.some(
+        (exception) => exception.file.test(file) && exception.allowedSource.test(source),
+      );
+    // A caller outside the two exception files is still a violation.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/app/other/page.tsx",
+            content: "import { db } from '@/adapters/persistence/db';\n",
+          },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toHaveLength(1);
+    // An exception file importing a non-auth adapter is still a violation.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/app/layout.tsx",
+            content: "import { db } from '@/adapters/persistence/db';\n",
+          },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toHaveLength(1);
+    // The layout may only import the register module, not the auth instance.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/app/layout.tsx",
+            content: "import { auth } from '@/adapters/auth/better-auth';\n",
+          },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toHaveLength(1);
+    // The two exceptions themselves pass.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/app/api/auth/[...all]/route.ts",
+            content: "import { auth } from '@/adapters/auth/better-auth';\n",
+          },
+          { path: "src/app/layout.tsx", content: "import '@/adapters/auth/register';\n" },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toEqual([]);
+  });
+
+  it("pins the root layout's register side-effect import (auth gateway registration)", () => {
+    // The gateway registration rides a side-effect import in the root layout
+    // (boundary exception #2). A plausible cleanup would delete it — and every
+    // server render would throw "Auth gateway not registered" with all suites
+    // green. Pinned here so the cleanup cannot pass unnoticed.
+    const layout = readFileSync(resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
+    expect(layout).toMatch(/import\s+['"]@\/adapters\/auth\/register['"]/);
   });
 
   it("reports a violation naming the file when core imports an adapter", () => {

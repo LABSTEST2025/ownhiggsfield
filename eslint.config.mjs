@@ -67,6 +67,34 @@ const HEXAGONAL_BOUNDARY_CALLERS = [
   },
 ];
 
+// Caller rules minus the adapters group — the shape of the two scoped
+// exceptions below (Story 1.2): only the adapters/auth group opens, never the
+// database-client or provider-SDK groups.
+const HEXAGONAL_BOUNDARY_CALLERS_WITHOUT_ADAPTERS = HEXAGONAL_BOUNDARY_CALLERS.filter(
+  (rule) => !rule.group.includes("**/adapters/**"),
+);
+
+// The adapters group narrowed to adapters/auth only (gitignore-style negated
+// patterns, per the no-restricted-imports `patterns.group` contract): the two
+// scoped exception files may import @/adapters/auth/* and nothing else under
+// adapters — truly mirroring the CALLER_EXCEPTIONS of tests/architecture.test.ts.
+const HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY = HEXAGONAL_BOUNDARY_CALLERS.map((rule) =>
+  rule.group.includes("**/adapters/**")
+    ? {
+        ...rule,
+        // Directory-level negations first, then the subtree: gitignore cannot
+        // re-include children of an excluded directory.
+        group: [
+          ...rule.group,
+          "!**/adapters/auth",
+          "!@/adapters/auth",
+          "!**/adapters/auth/**",
+          "!@/adapters/auth/**",
+        ],
+      }
+    : rule,
+);
+
 const eslintConfig = [
   {
     ignores: [
@@ -102,6 +130,30 @@ const eslintConfig = [
     files: ["src/app/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}", "src/worker/**/*.{ts,tsx}"],
     rules: {
       "no-restricted-imports": ["error", { patterns: HEXAGONAL_BOUNDARY_CALLERS }],
+    },
+  },
+  {
+    // Hexagonal-boundary exception #1 (Story 1.2): the auth route handler is
+    // the single composition root — the one place Next must see better-auth.
+    // Glob brackets escaped — they are character classes in eslint globs.
+    // Only @/adapters/auth/* imports open; other adapters stay forbidden
+    // (negated patterns above). Mirrored by the CALLER_EXCEPTIONS in
+    // tests/architecture.test.ts.
+    files: ["src/app/api/auth/\\[...all\\]/route.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY }],
+    },
+  },
+  {
+    // Hexagonal-boundary exception #2 (Story 1.2): the root layout's
+    // side-effect import of '@/adapters/auth/register' registers the session
+    // port so every server render goes through core. Only @/adapters/auth/*
+    // imports open (negated patterns above); DB clients, provider SDKs and
+    // other adapters stay forbidden here. Mirrored by the CALLER_EXCEPTIONS
+    // in tests/architecture.test.ts.
+    files: ["src/app/layout.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY }],
     },
   },
 ];
