@@ -1,0 +1,5 @@
+{
+  "id": "fixture-video-id",
+  "status": "pending",
+  "polling_url": "https://fixture.invalid/api/v1/videos/fixture-video-id"
+}

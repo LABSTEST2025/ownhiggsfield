@@ -12,7 +12,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProviderError } from "../src/core/errors";
 import { microsFromUsd, microsToUsd } from "../src/core/shared/micro-usd";
-import type { BalanceReport, BillingRecord, GenerationRequest, ProviderOutputs, ProviderPort, ProviderStatus } from "../src/ports/provider.port";
+import type { LlmPort, LlmRequest, LlmResponse } from "../src/ports/llm.port";
+import type {
+  BalanceReport,
+  BillingRecord,
+  GenerationRequest,
+  ProviderOutputs,
+  ProviderPollResult,
+  ProviderPort,
+  ProviderStatus,
+  UsageCostReport,
+} from "../src/ports/provider.port";
 
 function fixture(name: string): Promise<string> {
   return readFile(join(process.cwd(), "fixtures", name), "utf8");
@@ -86,29 +96,38 @@ describe("openrouter adapter (key-test primitive)", () => {
     await expect(adapter.getBalance(OPENROUTER_KEY)).rejects.toMatchObject({ code: "network_error" });
   });
 
-  it("Epic-2 port methods are stubbed with notImplemented", async () => {
+  it("getBillingRecords stays a documented not_implemented stub (decided in Story 2.7)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const adapter: ProviderPort = createOpenRouterAdapter();
-    const request: GenerationRequest = { providerModelId: "m", params: {} };
-    // submit throws synchronously; the async stubs reject.
-    expect(() => adapter.submit(request, OPENROUTER_KEY)).toThrow(ProviderError);
-    await expect(adapter.poll("t", OPENROUTER_KEY)).rejects.toMatchObject({ code: "not_implemented" });
-    await expect(adapter.cancel("t", OPENROUTER_KEY)).rejects.toMatchObject({ code: "not_implemented" });
     await expect(
       adapter.getBillingRecords({ from: "2026-01-01", to: "2026-01-02" }, OPENROUTER_KEY),
     ).rejects.toMatchObject({ code: "not_implemented" });
   });
 
-  it("satisfies the ProviderPort contract shape (AD-2 type-level pin)", async () => {
+  it("satisfies the ProviderPort + LlmPort contracts with identical DTO instantiations (AD-2 type-level pin)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const { createOpenRouterLlmAdapter } = await import("../src/adapters/openrouter/chat");
     const port: ProviderPort = createOpenRouterAdapter();
+    const llm: LlmPort = createOpenRouterLlmAdapter();
     expect(port.id).toBe("openrouter");
-    const report: BalanceReport = { balanceMicroUsd: null };
-    expect(report).toBeDefined();
+    expect(llm.id).toBe("openrouter");
+    // Compile-time pins: the adapters satisfy the ports exactly as written.
+    void (createOpenRouterAdapter() satisfies ProviderPort);
+    void (createOpenRouterLlmAdapter() satisfies LlmPort);
+    // Identical DTO instantiations from the single port definition.
+    const request: GenerationRequest = { kind: "image", providerModelId: "openrouter/test-model", params: {} };
+    const pollResult: ProviderPollResult = { status: "completed", outputs: { outputs: [] }, usageCost: null };
+    const usage: UsageCostReport = { costMicroUsd: microsFromUsd(0.5), rawCostUsd: 0.5, isByok: null };
+    const billing: BillingRecord = { taskId: "t", recordedAt: "2026-10-01", costMicroUsd: usage.costMicroUsd, rawCostUsd: 0.5 };
     const outputs: ProviderOutputs = { outputs: [] };
     const status: ProviderStatus = "completed";
-    const billing: BillingRecord[] = [];
-    expect([outputs, status, billing]).toBeDefined();
+    const llmRequest: LlmRequest = { model: "m", messages: [{ role: "user", content: "c" }] };
+    const llmResponse: LlmResponse = { text: "t", usageCost: null };
+    expect([request, pollResult, usage, billing, outputs, status, llmRequest, llmResponse]).toBeDefined();
+    // Estimation is NOT on the port (AD-2) — runtime + compile-time pin.
+    expect("estimateCost" in port).toBe(false);
+    // @ts-expect-error — estimation is deliberately absent from ProviderPort (Story 2.3).
+    void port.estimateCost;
   });
 });
 
@@ -168,10 +187,18 @@ describe("wavespeed adapter (key-test primitive)", () => {
     expect(report.balanceMicroUsd).toBeNull();
   });
 
-  it("satisfies the ProviderPort contract shape (AD-2 type-level pin)", async () => {
+  it("satisfies the ProviderPort contract with identical DTO instantiations (AD-2 type-level pin)", async () => {
     const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
     const port: ProviderPort = createWaveSpeedAdapter();
     expect(port.id).toBe("wavespeed");
+    // Compile-time pin: the adapter satisfies the port exactly as written.
+    void (createWaveSpeedAdapter() satisfies ProviderPort);
+    // Identical DTO instantiations from the single port definition.
+    const request: GenerationRequest = { kind: "image", providerModelId: "wavespeed-ai/z-image/turbo", params: {} };
+    const pollResult: ProviderPollResult = { status: "completed", outputs: { outputs: [] }, usageCost: null };
+    const report: BalanceReport = { balanceMicroUsd: null };
+    const billing: BillingRecord = { taskId: "t", recordedAt: "2026-10-01", costMicroUsd: null, rawCostUsd: null };
+    expect([request, pollResult, report, billing]).toBeDefined();
   });
 });
 

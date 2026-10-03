@@ -1,22 +1,36 @@
 /**
- * OpenRouter adapter (Story 1.3) — implements ProviderPort; only `getBalance`
- * is live (the key-test primitive: GET /api/v1/key, Bearer). Contract
- * fixtures: fixtures/openrouter/*.json (synthetic, sanitized — no key
- * material, no raw response bodies propagated).
+ * OpenRouter adapter (Stories 1.3 + 2.1) — implements ProviderPort.
+ * `getBalance` is the key-test primitive (GET /api/v1/key, Bearer). Story 2.1
+ * adds the generation surface the caller routes by `kind`: image (POST
+ * /api/v1/images, synchronous — outputs ride to `poll` through a bounded
+ * in-process handoff), video (POST /api/v1/videos → GET /api/v1/videos/{id}),
+ * cancel (DELETE /api/v1/videos/{id}, best-effort) and the BYOK cost capture
+ * (GET /api/v1/generation?id=). `getBillingRecords` stays a documented
+ * not_implemented stub — the billing-records path is decided in Story 2.7.
+ *
+ * Contract fixtures: fixtures/openrouter/*.json (synthetic, sanitized). Raw
+ * response bodies never propagate — bounded `providerMessage` at most.
  */
-import { notImplemented, providerError } from "../../core/errors";
+import { boundProviderMessage, notImplemented, providerError } from "../../core/errors";
 import { microsFromUsd } from "../../core/shared/micro-usd";
 import type {
   BalanceReport,
   BillingRecord,
   GenerationRequest,
-  ProviderOutputs,
+  ProviderPollResult,
   ProviderPort,
   ProviderStatus,
+  UsageCostReport,
 } from "../../ports/provider.port";
 
 const CATALOG_ID = "openrouter";
-const KEY_TEST_URL = "https://openrouter.ai/api/v1/key";
+const API_BASE = "https://openrouter.ai/api/v1";
+const KEY_TEST_URL = `${API_BASE}/key`;
+
+/** OpenRouter error envelope: { error: { message, code } }. */
+type OpenRouterErrorBody = {
+  error?: { message?: unknown };
+};
 
 type OpenRouterKeyResponse = {
   data?: {
@@ -27,18 +41,139 @@ type OpenRouterKeyResponse = {
   };
 };
 
-async function getBalance(key: string): Promise<BalanceReport> {
-  let response: Response;
+/** POST /api/v1/images (synchronous) — pinned by fixtures/openrouter/images-200.json. */
+type OpenRouterImagesResponse = {
+  id?: unknown;
+  data?: { b64_json?: unknown; media_type?: unknown }[];
+  usage?: { cost?: unknown };
+};
+
+/** POST /api/v1/videos (202) — pinned by fixtures/openrouter/videos-submit-202.json. */
+type OpenRouterVideosSubmitResponse = {
+  id?: unknown;
+  status?: unknown;
+  polling_url?: unknown;
+};
+
+/** GET /api/v1/videos/{id} — pinned by fixtures/openrouter/videos-poll-*.json. */
+type OpenRouterVideosPollResponse = {
+  status?: unknown;
+  unsigned_urls?: unknown;
+  usage?: { cost?: unknown };
+};
+
+/** GET /api/v1/generation?id= — pinned by fixtures/openrouter/generation-200.json. */
+type OpenRouterGenerationResponse = {
+  is_byok?: unknown;
+  total_cost?: unknown;
+  upstream_inference_cost?: unknown;
+};
+
+/**
+ * Closed status mapping (spec 2.1): OpenRouter video statuses onto the DB
+ * state machine. `expired` maps to `failed` — the job is lost after money may
+ * have been spent; the billed flag/reconciliation carries the money truth.
+ */
+const VIDEO_STATUS: Record<string, ProviderStatus> = {
+  pending: "queued",
+  in_progress: "running",
+  completed: "completed",
+  failed: "failed",
+  cancelled: "cancelled",
+  expired: "failed",
+};
+
+/**
+ * Shared OpenRouter classification idiom (this module + the LLM chat module):
+ * fetch throw → network_error; 401/403 → key_invalid; 402 (insufficient
+ * credits) → provider_error with the bounded error.message — a money-state
+ * error, not a key problem; other non-OK → provider_error (retryable).
+ */
+export async function openRouterFetch(url: string, init: RequestInit): Promise<Response> {
   try {
-    response = await fetch(KEY_TEST_URL, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${key}` },
-      // No body, no other headers: nothing of the request ever logs the key.
-      signal: AbortSignal.timeout(10_000),
-    });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
   } catch {
     throw providerError({ code: "network_error", provider: CATALOG_ID });
   }
+}
+
+/**
+ * Classify a non-OK response. The bounded error message is extracted only when
+ * the response is actually an error, so success bodies stay unread for the
+ * caller's own parse.
+ */
+export async function assertOpenRouterOk(response: Response): Promise<void> {
+  if (response.ok) return;
+  let providerMessage: string | null = null;
+  try {
+    const body = (await response.json()) as OpenRouterErrorBody;
+    providerMessage = boundProviderMessage(
+      typeof body.error?.message === "string" ? body.error.message : null,
+    );
+  } catch {
+    providerMessage = null;
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw providerError({ code: "key_invalid", provider: CATALOG_ID, providerMessage });
+  }
+  if (response.status === 402) {
+    throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: false, providerMessage });
+  }
+  throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true, providerMessage });
+}
+
+/** Parse a JSON body, classified — a malformed success envelope is a provider failure. */
+export async function openRouterJson<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true });
+  }
+}
+
+/**
+ * USD float → UsageCostReport, converted exactly once (AD-2). Non-finite or
+ * negative provider costs yield null — a bad figure must never throw past the
+ * money path; the raw absence is reported instead. Exported: the LLM chat
+ * module shares the same money-conversion idiom (single-sourced).
+ */
+export function usageFromCost(cost: unknown, isByok: boolean | null = null): UsageCostReport | null {
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return null;
+  return { costMicroUsd: microsFromUsd(cost), rawCostUsd: cost, isByok };
+}
+
+/**
+ * Bounded in-process handoff for OpenRouter's synchronous image API (spec 2.1
+ * Design Notes): `POST /api/v1/images` completes inside `submit`; `submit`
+ * stores outputs + usage here and `poll` (called by the worker in the same
+ * handler invocation) reads them. Holds no key material, no state crosses
+ * processes. Bounded at 128 entries, oldest evicted. On a crash between
+ * submit and poll the row is swept to `failed` with cost reconciled via
+ * GET /api/v1/generation?id= (real cost recoverable — money never silently
+ * unrecorded, AD-4).
+ */
+const IMAGE_HANDOFF_MAX_ENTRIES = 128;
+const SYNTHETIC_IMAGE_PREFIX = "orimg-";
+const imageHandoff = new Map<string, { outputs: ProviderPollResult["outputs"]; usageCost: UsageCostReport | null }>();
+
+function storeImageHandoff(
+  taskId: string,
+  value: { outputs: ProviderPollResult["outputs"]; usageCost: UsageCostReport | null },
+): void {
+  while (imageHandoff.size >= IMAGE_HANDOFF_MAX_ENTRIES) {
+    const oldest = imageHandoff.keys().next().value;
+    if (oldest === undefined) break;
+    imageHandoff.delete(oldest);
+  }
+  imageHandoff.set(taskId, value);
+}
+
+async function getBalance(key: string): Promise<BalanceReport> {
+  const response = await openRouterFetch(KEY_TEST_URL, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${key}` },
+    // No body, no other headers: nothing of the request ever logs the key.
+  });
 
   if (response.status === 401 || response.status === 403) {
     // Classified only — the raw body never propagates.
@@ -48,12 +183,7 @@ async function getBalance(key: string): Promise<BalanceReport> {
     throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true });
   }
 
-  let body: OpenRouterKeyResponse;
-  try {
-    body = (await response.json()) as OpenRouterKeyResponse;
-  } catch {
-    throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true });
-  }
+  const body = await openRouterJson<OpenRouterKeyResponse>(response);
 
   // A disabled key answers 200 but must not be treated as connected
   // (disabled_reason only comes with disabled: true — never propagated).
@@ -70,25 +200,183 @@ async function getBalance(key: string): Promise<BalanceReport> {
   };
 }
 
-function stub(operation: string): never {
-  throw notImplemented(CATALOG_ID, operation);
+/**
+ * Best-effort generation-endpoint lookup: captures `is_byok` + cost metadata
+ * for a provider generation id. Returns null on 404/any non-OK/network — the
+ * caller falls back to the response usage (isByok: null). Best-effort by
+ * design: metadata must never turn a terminal sweep into a retry loop.
+ */
+async function fetchGenerationMetadata(
+  generationId: string,
+  key: string,
+): Promise<UsageCostReport | null> {
+  try {
+    const response = await openRouterFetch(
+      `${API_BASE}/generation?id=${encodeURIComponent(generationId)}`,
+      { method: "GET", headers: { Authorization: `Bearer ${key}` } },
+    );
+    if (!response.ok) return null;
+    const body = await openRouterJson<OpenRouterGenerationResponse>(response);
+    const isByok =
+      typeof body.is_byok === "boolean" ? body.is_byok : null;
+    return usageFromCost(body.total_cost, isByok);
+  } catch {
+    return null;
+  }
+}
+
+async function submitImage(request: GenerationRequest, key: string): Promise<string> {
+  const response = await openRouterFetch(`${API_BASE}/images`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(request.params),
+  });
+  await assertOpenRouterOk(response);
+  const body = await openRouterJson<OpenRouterImagesResponse>(response);
+
+  const outputs = (Array.isArray(body.data) ? body.data : [])
+    .filter(
+      (item): item is { b64_json: string; media_type?: unknown } =>
+        typeof item?.b64_json === "string" && item.b64_json !== "",
+    )
+    .map((item) => ({
+      kind: "image" as const,
+      url: `data:${typeof item.media_type === "string" && item.media_type !== "" ? item.media_type : "image/png"};base64,${item.b64_json}`,
+    }));
+  const usageCost = usageFromCost(body.usage?.cost, null);
+
+  const providerId = typeof body.id === "string" && body.id !== "" ? body.id : null;
+  const taskId = providerId ?? `${SYNTHETIC_IMAGE_PREFIX}${crypto.randomUUID()}`;
+
+  // One follow-up when the response carries a provider generation id: capture
+  // is_byok/total_cost (the BYOK verification artifact, fixture generation-200).
+  // 404/not found → fall back to the response usage, isByok: null.
+  let finalUsage = usageCost;
+  if (providerId !== null) {
+    const metadata = await fetchGenerationMetadata(providerId, key);
+    if (metadata !== null) finalUsage = metadata;
+  }
+
+  storeImageHandoff(taskId, { outputs: { outputs }, usageCost: finalUsage });
+  return taskId;
+}
+
+async function submitVideo(request: GenerationRequest, key: string): Promise<string> {
+  const response = await openRouterFetch(`${API_BASE}/videos`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify(request.params),
+  });
+  await assertOpenRouterOk(response);
+  const body = await openRouterJson<OpenRouterVideosSubmitResponse>(response);
+  const taskId = typeof body.id === "string" ? body.id : null;
+  if (taskId === null || taskId === "") {
+    throw providerError({
+      code: "provider_error",
+      provider: CATALOG_ID,
+      retryable: true,
+      providerMessage: "videos submit response carried no id",
+    });
+  }
+  return taskId;
+}
+
+async function submit(request: GenerationRequest, key: string): Promise<string> {
+  // The caller (Story 2.5 worker over the catalog modality) decides the
+  // modality; this adapter never infers it from providerModelId patterns.
+  switch (request.kind) {
+    case "image":
+      return submitImage(request, key);
+    case "video":
+      return submitVideo(request, key);
+    case "audio":
+      // Audio is FR-15 (P1) — no connector yet.
+      throw providerError({
+        code: "not_implemented",
+        provider: CATALOG_ID,
+        providerMessage: "audio generation arrives with FR-15",
+      });
+  }
+}
+
+async function pollVideo(taskId: string, key: string): Promise<ProviderPollResult> {
+  const response = await openRouterFetch(`${API_BASE}/videos/${encodeURIComponent(taskId)}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  if (response.status === 404) {
+    // Unknown to /videos — a crashed image generation id (not in the in-process
+    // handoff) reconciles its cost through the generation endpoint instead.
+    const usageCost = await fetchGenerationMetadata(taskId, key);
+    return { status: "failed", outputs: { outputs: [] }, usageCost };
+  }
+  await assertOpenRouterOk(response);
+  const body = await openRouterJson<OpenRouterVideosPollResponse>(response);
+
+  const providerStatus = typeof body.status === "string" ? body.status : undefined;
+  const status = providerStatus === undefined ? undefined : VIDEO_STATUS[providerStatus];
+  if (!status) {
+    // A status outside the documented vocabulary is a provider contract
+    // change — surface it classified instead of guessing a terminal state.
+    throw providerError({
+      code: "provider_error",
+      provider: CATALOG_ID,
+      retryable: true,
+      providerMessage: `unknown video status: ${String(providerStatus)}`,
+    });
+  }
+  const outputs = (Array.isArray(body.unsigned_urls) ? body.unsigned_urls : [])
+    .filter((url): url is string => typeof url === "string" && url !== "")
+    .map((url) => ({ kind: "video" as const, url }));
+  return {
+    status,
+    outputs: { outputs },
+    usageCost: usageFromCost(body.usage?.cost, null),
+  };
+}
+
+async function poll(taskId: string, key: string): Promise<ProviderPollResult> {
+  const handoff = imageHandoff.get(taskId);
+  if (handoff) {
+    // Synchronous image result handed over from submit (same handler invocation).
+    return { status: "completed", outputs: handoff.outputs, usageCost: handoff.usageCost };
+  }
+  if (taskId.startsWith(SYNTHETIC_IMAGE_PREFIX)) {
+    // Synthetic id lost with the process (crash between submit and poll) — no
+    // provider id exists to reconcile against; Story 2.5 sweeps the row to
+    // failed with cost_source: estimated.
+    return { status: "failed", outputs: { outputs: [] }, usageCost: null };
+  }
+  return pollVideo(taskId, key);
+}
+
+async function cancel(taskId: string, key: string): Promise<void> {
+  // ASSUMPTION (spec 2.1, not doc-confirmed): DELETE /api/v1/videos/{id} stops
+  // a video job. 404/405 mean "cancel unsupported / already gone" — best-effort
+  // no-op success; the provider's state surfaces at the next poll. Synchronous
+  // image jobs have nothing to cancel and fall through the same 404 path.
+  const response = await openRouterFetch(`${API_BASE}/videos/${encodeURIComponent(taskId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${key}` },
+  });
+  if (response.status === 404 || response.status === 405) return;
+  await assertOpenRouterOk(response);
+}
+
+async function getBillingRecords(_range: { from: string; to: string }, _key: string): Promise<BillingRecord[]> {
+  // Documented stub (spec 2.1): OpenRouter billing-records retrieval is decided
+  // in Story 2.7 (usage.cost on generation responses is the cost source until
+  // then). Throws the core notImplemented ProviderError.
+  throw notImplemented(CATALOG_ID, "getBillingRecords");
 }
 
 export function createOpenRouterAdapter(): ProviderPort {
   return {
     id: CATALOG_ID,
     getBalance,
-    submit(_request: GenerationRequest, _key: string): never {
-      stub("submit");
-    },
-    async poll(_taskId: string, _key: string): Promise<{ status: ProviderStatus; outputs: ProviderOutputs }> {
-      stub("poll");
-    },
-    async cancel(_taskId: string, _key: string): Promise<void> {
-      stub("cancel");
-    },
-    async getBillingRecords(_range: { from: string; to: string }, _key: string): Promise<BillingRecord[]> {
-      stub("getBillingRecords");
-    },
+    submit,
+    poll,
+    cancel,
+    getBillingRecords,
   };
 }

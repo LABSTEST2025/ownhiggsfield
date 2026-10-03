@@ -1,0 +1,8 @@
+{
+  "id": "fixture-generation-id",
+  "is_byok": true,
+  "total_cost": 0.0042,
+  "upstream_inference_cost": 0.0039,
+  "app_id": null,
+  "created_at": "2026-10-01T08:00:00.000Z"
+}

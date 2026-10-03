@@ -1,0 +1,6 @@
+{
+  "id": "fixture-video-id",
+  "status": "completed",
+  "unsigned_urls": ["https://fixture.invalid/outputs/fixture-video-0.mp4"],
+  "usage": { "cost": 0.12 }
+}

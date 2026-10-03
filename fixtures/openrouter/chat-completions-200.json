@@ -1,0 +1,11 @@
+{
+  "id": "fixture-chat-id",
+  "choices": [
+    {
+      "index": 0,
+      "message": { "role": "assistant", "content": "Prompt amélioré (fixture)." },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": { "cost": 0.00042, "total_tokens": 42, "prompt_tokens": 30, "completion_tokens": 12 }
+}

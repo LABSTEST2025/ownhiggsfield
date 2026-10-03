@@ -1,0 +1,11 @@
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "id": "fixture-prediction-uuid",
+    "status": "created",
+    "urls": {
+      "get": "https://fixture.invalid/api/v3/predictions/fixture-prediction-uuid/result"
+    }
+  }
+}

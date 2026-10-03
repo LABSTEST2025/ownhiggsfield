@@ -65,7 +65,7 @@ function registerProviderPort(impl: Partial<ProviderPort>) {
     submit: () => {
       throw new Error("stub");
     },
-    poll: async () => ({ status: "completed" as const, outputs: { outputs: [] } }),
+    poll: async () => ({ status: "completed" as const, outputs: { outputs: [] }, usageCost: null }),
     cancel: async () => {},
     getBillingRecords: async () => [],
   };

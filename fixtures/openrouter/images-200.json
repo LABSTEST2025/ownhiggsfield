@@ -1,0 +1,7 @@
+{
+  "id": "fixture-generation-id",
+  "data": [
+    { "b64_json": "Zml4dHVyZS1pbWFnZS1ieXRlcy1zeW50aGV0aWM=" }
+  ],
+  "usage": { "cost": 0.0031, "total_tokens": 100, "prompt_tokens": 10, "completion_tokens": 1 }
+}

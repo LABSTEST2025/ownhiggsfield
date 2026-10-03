@@ -3,19 +3,33 @@
  * the single definition; adapters in src/adapters/{wavespeed,openrouter}/
  * implement it, core consumes it through the per-process provider registry.
  *
- * Story 1.3 pins the key-test primitive: `getBalance(key)` is the cheapest
- * authenticated provider call that proves key validity. The balance VALUE is
- * discarded by the test path (never persisted, AD-10) and becomes a real
- * read path in Story 1.4. The remaining methods are part of the AD-2 shape;
- * Epic 2 implements them — for now adapters stub them with the core
- * `notImplemented` ProviderError.
+ * Story 1.3 pinned the key-test primitive (`getBalance(key)`, the cheapest
+ * authenticated provider call proving key validity). Story 2.1 finalizes the
+ * v1 DTOs: `GenerationRequest` carries a closed modality `kind` (the caller —
+ * the Story 2.5 worker over the catalog modality — decides image vs video
+ * routing; adapters never infer it from id patterns), `poll` returns the
+ * provider's cost report (`UsageCostReport`) so the worker persists real cost
+ * without ever parsing raw provider bodies, and `BillingRecord` carries the
+ * reconciliation fields. Estimation is deliberately NOT on the port
+ * (core/cost, Story 2.3).
  */
 import type { ProviderError } from "../core/errors";
 import type { MicroUsdInt } from "../core/shared/micro-usd";
 
-/** Neutral generation request (AD-2); fields land with Epic 2 connectors. */
+/**
+ * Closed generation modality — one vocabulary for requests (routing) and
+ * outputs (rendering). Adapters route on it; they never guess it from
+ * `providerModelId` patterns.
+ */
+export type GenerationKind = "image" | "video" | "audio";
+
+/** Neutral generation request (AD-2): modality + provider model + open params. */
 export interface GenerationRequest {
+  /** Closed modality decided by the caller (Story 2.5 worker, catalog-driven). */
+  kind: GenerationKind;
+  /** Provider-side model path/id as synced by the catalog (Story 2.2). */
   providerModelId: string;
+  /** Neutral parameter container — never validated here (adapter schemas are Story 2.2). */
   params: Record<string, unknown>;
 }
 
@@ -23,7 +37,7 @@ export interface GenerationRequest {
 export type ProviderStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface ProviderOutput {
-  kind: "image" | "video" | "audio";
+  kind: GenerationKind;
   url: string;
 }
 
@@ -37,10 +51,37 @@ export interface BalanceReport {
   balanceMicroUsd: MicroUsdInt | null;
 }
 
-/** Billing record DTO (AD-2); Epic 2 fills the fields (real/estimated cost). */
+/**
+ * Real-cost report captured at the adapter edge (AD-6): the provider USD
+ * float is converted to branded micro-USD exactly once (round half-even,
+ * microsFromUsd) and the raw provider value is retained alongside so Story
+ * 2.7 reconciliation compares without a second conversion. `isByok` is null
+ * when the provider does not report it. The `billed` row flag is NEVER set
+ * here — adapters classify hints only; response usage/reconciliation
+ * (Stories 2.5/2.7) own the money truth.
+ */
+export interface UsageCostReport {
+  costMicroUsd: MicroUsdInt;
+  rawCostUsd: number;
+  isByok: boolean | null;
+}
+
+/** What `poll` returns: closed status + outputs + optional real-cost report. */
+export interface ProviderPollResult {
+  status: ProviderStatus;
+  outputs: ProviderOutputs;
+  /** null when the provider carries no cost on this response (e.g. WaveSpeed /result). */
+  usageCost: UsageCostReport | null;
+}
+
+/** Billing record DTO (AD-2): one provider charge, reconciled in Story 2.7. */
 export interface BillingRecord {
   taskId: string;
   recordedAt: string;
+  /** Converted once at the adapter edge; null when the price is absent/non-finite/negative. */
+  costMicroUsd: MicroUsdInt | null;
+  /** Raw provider price retained for reconciliation, even when conversion failed. */
+  rawCostUsd: number | null;
 }
 
 export interface ProviderPort {
@@ -55,16 +96,29 @@ export interface ProviderPort {
    */
   getBalance(key: string): Promise<BalanceReport>;
 
-  /** TODO(Epic 2) */
+  /**
+   * Launch a generation: routes on `request.kind` (caller's decision), posts
+   * the neutral params to the provider's generation endpoint and resolves to
+   * the provider taskId that `poll`/`cancel` consume. Synchronous providers
+   * (OpenRouter images) still resolve to a taskId — outputs ride through
+   * `poll` (in-process handoff, see the adapter).
+   */
   submit(request: GenerationRequest, key: string): Promise<string>;
 
-  /** TODO(Epic 2) */
-  poll(taskId: string, key: string): Promise<{ status: ProviderStatus; outputs: ProviderOutputs }>;
+  /**
+   * Read one task's state: closed `ProviderStatus`, outputs as neutral
+   * `{kind, url}`, and the provider's `UsageCostReport` when its response
+   * carries a cost (null otherwise — never estimated here).
+   */
+  poll(taskId: string, key: string): Promise<ProviderPollResult>;
 
-  /** TODO(Epic 2) */
+  /**
+   * Best-effort stop. Providers that ignore unknown ids make this idempotent;
+   * providers without a cancel endpoint surface their state at the next poll.
+   */
   cancel(taskId: string, key: string): Promise<void>;
 
-  /** TODO(Epic 2) */
+  /** Provider-side billing records for a range (ISO from/to) — Story 2.7's reconciliation source. */
   getBillingRecords(range: { from: string; to: string }, key: string): Promise<BillingRecord[]>;
 }
 
