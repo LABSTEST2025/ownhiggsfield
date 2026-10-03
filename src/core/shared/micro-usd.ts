@@ -24,6 +24,24 @@ export function microsToUsd(micros: MicroUsdInt): number {
 }
 
 /**
+ * Provider float (USD) → branded micro-USD at the adapter edge, exactly once
+ * (AD-2): round half-even, the banker's rounding the conventions pin for money
+ * boundaries — never Math.round (half-up) and never floats past this point.
+ * Throws on negative amounts (a negative balance is an adapter bug, not money).
+ */
+export function microsFromUsd(amount: number): MicroUsdInt {
+  if (!Number.isFinite(amount)) {
+    throw new RangeError(`microsFromUsd expects a finite USD amount, received: ${amount}`);
+  }
+  const scaled = amount * 1_000_000;
+  const floor = Math.floor(scaled);
+  const diff = scaled - floor;
+  // Half-even: exactly .5 rounds to the even neighbour.
+  const rounded = diff > 0.5 ? floor + 1 : diff < 0.5 ? floor : floor % 2 === 0 ? floor : floor + 1;
+  return microUsd(rounded);
+}
+
+/**
  * Format for display — UI edge only, French formatting, USD currency.
  * Product copy is French and every number is rendered in a monospace face.
  */

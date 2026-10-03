@@ -1,28 +1,59 @@
 /**
- * Worker entry — buildable target from Story 1.1.
+ * Worker entry — the pg-boss composition root (Story 1.3).
  *
- * The worker is the ONLY process that will ever hold plaintext provider keys
- * (decryption at provider-call time, Story 1.3+). It starts pg-boss jobs from
- * Story 1.4 onward; until then it boots, logs readiness, and exits clean on
- * SIGTERM so systemd restart semantics can be verified.
+ * The worker is the ONLY process allowed to hold NOVA_MASTER_KEY and the only
+ * one that ever decrypts provider keys (ingest + key-test handlers). It
+ * registers the adapters into the core registries (same pattern as the auth
+ * route composition root) and runs the key-ingest and key-test queues.
+ *
+ * Scoped hexagonal-boundary exception (mirrored in eslint.config.mjs and
+ * tests/architecture.test.ts): exactly this file may import the four
+ * adapter/composition modules — persistence register, queue adapter, and the
+ * two provider adapters. Everything else in src/worker/** stays core/ports
+ * only, like app and components.
  */
+import { registerProvider } from "../core/providers/registry";
+import { requireEnv } from "../core/shared/env";
+import { decodeMasterKey } from "../core/vault";
+import { createOpenRouterAdapter } from "../adapters/openrouter/adapter";
+import { createWaveSpeedAdapter } from "../adapters/wavespeed/adapter";
+import { startKeyJobsWorker } from "../adapters/queue/pg-boss-queue";
+import { createIngestHandler, createTestHandler } from "./handlers";
+import "../adapters/persistence/register";
+
 import { createLogger } from "../core/observability/logger";
 
-const log = createLogger({ service: "nova-worker" });
+const log = createLogger({ service: "nova-worker", bindings: { domain: "keys" } });
 
-let keepAlive: NodeJS.Timeout | undefined;
+let stop: (() => Promise<void>) | undefined;
 
-function main(): void {
-  log.info("nova-worker started — no jobs registered yet (Story 1.4)");
-  // No pg-boss jobs yet — keep the event loop alive so the systemd unit stays
-  // running and the SIGTERM path below stays reachable.
-  keepAlive = setInterval(() => {}, 2 ** 30);
+async function main(): Promise<void> {
+  // Master key: worker-only (AD-3). A web process reading this variable is a
+  // hardening violation — nothing in src/app or src/components may require it.
+  const masterKey = decodeMasterKey(requireEnv("NOVA_MASTER_KEY"));
+
+  registerProvider("openrouter", createOpenRouterAdapter());
+  registerProvider("wavespeed", createWaveSpeedAdapter());
+
+  const worker = await startKeyJobsWorker({
+    ingest: createIngestHandler({ masterKey }),
+    test: createTestHandler({ masterKey }),
+  });
+  stop = worker.stop;
+
+  log.info("nova-worker started — key-ingest + key-test queues running");
 }
 
-process.on("SIGTERM", () => {
+process.on("SIGTERM", async () => {
   log.info("nova-worker received SIGTERM, shutting down");
-  if (keepAlive) clearInterval(keepAlive);
-  process.exit(0);
+  try {
+    await stop?.();
+  } finally {
+    process.exit(0);
+  }
 });
 
-main();
+void main().catch((error) => {
+  log.error("nova-worker failed to start", { error });
+  process.exit(1);
+});

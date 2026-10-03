@@ -14,12 +14,12 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 
-import { canCreateUser } from "@/core/auth/single-account";
-import { createLogger } from "@/core/observability/logger";
-import { optionalEnv, requireEnv } from "@/core/shared/env";
+import { canCreateUser } from "../../core/auth/single-account";
+import { createLogger } from "../../core/observability/logger";
+import { optionalEnv, requireEnv } from "../../core/shared/env";
 
-import { db } from "@/adapters/persistence/db";
-import { accounts, sessions, users, verifications } from "@/adapters/persistence/schema";
+import { db } from "../persistence/db";
+import { accounts, sessions, users, verifications } from "../persistence/schema";
 
 import { uuidv7 } from "./uuid-v7";
 

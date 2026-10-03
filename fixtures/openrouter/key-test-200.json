@@ -1,0 +1,9 @@
+{
+  "data": {
+    "label": "nova-fixture-key",
+    "limit": 10,
+    "usage": 2.5,
+    "disabled": false,
+    "disabled_reason": null
+  }
+}

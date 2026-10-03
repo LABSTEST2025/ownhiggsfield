@@ -67,17 +67,12 @@ const HEXAGONAL_BOUNDARY_CALLERS = [
   },
 ];
 
-// Caller rules minus the adapters group — the shape of the two scoped
-// exceptions below (Story 1.2): only the adapters/auth group opens, never the
-// database-client or provider-SDK groups.
-const HEXAGONAL_BOUNDARY_CALLERS_WITHOUT_ADAPTERS = HEXAGONAL_BOUNDARY_CALLERS.filter(
-  (rule) => !rule.group.includes("**/adapters/**"),
-);
-
-// The adapters group narrowed to adapters/auth only (gitignore-style negated
-// patterns, per the no-restricted-imports `patterns.group` contract): the two
-// scoped exception files may import @/adapters/auth/* and nothing else under
-// adapters — truly mirroring the CALLER_EXCEPTIONS of tests/architecture.test.ts.
+// Caller rules minus the adapters group — the shape of the scoped exceptions
+// below (Stories 1.2/1.3): only the register/composition modules open, never
+// the database-client or provider-SDK groups.
+// The adapters group narrowed to the whole auth subtree for the auth route
+// handler only (Story 1.2): the composition root imports the better-auth
+// instance itself, not just the register module.
 const HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY = HEXAGONAL_BOUNDARY_CALLERS.map((rule) =>
   rule.group.includes("**/adapters/**")
     ? {
@@ -94,6 +89,93 @@ const HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY = HEXAGONAL_BOUNDARY_CALLERS.map((rul
       }
     : rule,
 );
+
+// The adapters group narrowed to the two side-effect register modules (Stories
+// 1.2 + 1.3) for the root layout. Gitignore semantics inside
+// no-restricted-imports cannot re-include a file whose parent directory is
+// excluded, so each opened subtree needs the sandwich: re-include the
+// directory, re-exclude its children, re-include the exact module. Only
+// '@/adapters/auth/register' and '@/adapters/persistence/register' open —
+// DB clients, provider SDKs and other adapter imports stay forbidden here.
+// Mirrors the CALLER_EXCEPTIONS of tests/architecture.test.ts.
+const HEXAGONAL_BOUNDARY_CALLERS_LAYOUT_REGISTER_ONLY = HEXAGONAL_BOUNDARY_CALLERS.map(
+  (rule) =>
+    rule.group.includes("**/adapters/**")
+      ? {
+          ...rule,
+          group: [
+            ...rule.group,
+            "!**/adapters/auth",
+            "**/adapters/auth/**",
+            "!**/adapters/auth/register",
+            "!@/adapters/auth/register",
+            "!**/adapters/persistence",
+            "**/adapters/persistence/**",
+            "!**/adapters/persistence/register",
+            "!@/adapters/persistence/register",
+          ],
+        }
+      : rule,
+);
+
+// The adapters group narrowed to the four worker composition-root modules
+// (Story 1.3) — same sandwich recipe per opened subtree: persistence register,
+// pg-boss queue adapter, and the two provider adapters. The provider-SDK rule
+// gets the wavespeed sandwich too (its 'wavespeed*' pattern matches the
+// adapters/wavespeed directory itself). Nothing else opens for the worker.
+// Mirrors the CALLER_EXCEPTIONS of tests/architecture.test.ts.
+function withWorkerCompositionExceptions(rule) {
+  const opensAdapterModule =
+    rule.group.includes("**/adapters/**") || rule.group.includes("wavespeed*");
+  if (!opensAdapterModule) return rule;
+  return {
+    ...rule,
+    group: [
+      ...rule.group,
+      "!**/adapters/persistence",
+      "**/adapters/persistence/**",
+      "!**/adapters/persistence/register",
+      "!**/adapters/queue",
+      "**/adapters/queue/**",
+      "!**/adapters/queue/pg-boss-queue",
+      "!**/adapters/openrouter",
+      "**/adapters/openrouter/**",
+      "!**/adapters/openrouter/adapter",
+      "!**/adapters/wavespeed",
+      "**/adapters/wavespeed/**",
+      "!**/adapters/wavespeed/adapter",
+    ],
+  };
+}
+
+const HEXAGONAL_BOUNDARY_CALLERS_WORKER_ROOT_ONLY =
+  HEXAGONAL_BOUNDARY_CALLERS.map(withWorkerCompositionExceptions);
+
+// Same two-register sandwich as the layout, for the Story 1.3 key surfaces
+// that execute outside the render path (route handlers and server actions
+// never render the root layout, so the port registrations must ride in the
+// files themselves): /api/keys and the key server actions. Mirrors the
+// CALLER_EXCEPTIONS of tests/architecture.test.ts.
+function withSessionAndKeyStoreRegisterExceptions(rule) {
+  if (!rule.group.includes("**/adapters/**")) return rule;
+  return {
+    ...rule,
+    group: [
+      ...rule.group,
+      "!**/adapters/auth",
+      "**/adapters/auth/**",
+      "!**/adapters/auth/register",
+      "!@/adapters/auth/register",
+      "!**/adapters/persistence",
+      "**/adapters/persistence/**",
+      "!**/adapters/persistence/register",
+      "!@/adapters/persistence/register",
+    ],
+  };
+}
+
+const HEXAGONAL_BOUNDARY_CALLERS_KEYS_REGISTER_ONLY =
+  HEXAGONAL_BOUNDARY_CALLERS.map(withSessionAndKeyStoreRegisterExceptions);
 
 const eslintConfig = [
   {
@@ -145,15 +227,47 @@ const eslintConfig = [
     },
   },
   {
-    // Hexagonal-boundary exception #2 (Story 1.2): the root layout's
-    // side-effect import of '@/adapters/auth/register' registers the session
-    // port so every server render goes through core. Only @/adapters/auth/*
-    // imports open (negated patterns above); DB clients, provider SDKs and
-    // other adapters stay forbidden here. Mirrored by the CALLER_EXCEPTIONS
-    // in tests/architecture.test.ts.
+    // Hexagonal-boundary exception #2 (Stories 1.2 + 1.3): the root layout's
+    // side-effect imports of '@/adapters/auth/register' (session port) and
+    // '@/adapters/persistence/register' (key store + jobs ports) — so every
+    // server render and every key mutation goes through core. Only these two
+    // register modules open; other adapters, DB clients and provider SDKs
+    // stay forbidden here. Mirrored by the CALLER_EXCEPTIONS in
+    // tests/architecture.test.ts.
     files: ["src/app/layout.tsx"],
     rules: {
-      "no-restricted-imports": ["error", { patterns: HEXAGONAL_BOUNDARY_CALLERS_AUTH_ONLY }],
+      "no-restricted-imports": [
+        "error",
+        { patterns: HEXAGONAL_BOUNDARY_CALLERS_LAYOUT_REGISTER_ONLY },
+      ],
+    },
+  },
+  {
+    // Hexagonal-boundary exceptions #5 and #6 (Story 1.3): the key route
+    // handler and the key server actions execute outside the render path —
+    // they register the session + key/jobs ports themselves via the two
+    // register modules. Mirrored by the CALLER_EXCEPTIONS in
+    // tests/architecture.test.ts.
+    files: ["src/app/api/keys/route.ts", "src/app/actions/keys.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: HEXAGONAL_BOUNDARY_CALLERS_KEYS_REGISTER_ONLY },
+      ],
+    },
+  },
+  {
+    // Hexagonal-boundary exception #4 (Story 1.3): the worker composition root
+    // — the one worker file allowed to import the persistence register, the
+    // pg-boss queue adapter and the two provider adapters. Every other
+    // src/worker/** file (handlers included) stays core/ports only. Mirrored
+    // by the CALLER_EXCEPTIONS in tests/architecture.test.ts.
+    files: ["src/worker/index.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: HEXAGONAL_BOUNDARY_CALLERS_WORKER_ROOT_ONLY },
+      ],
     },
   },
 ];

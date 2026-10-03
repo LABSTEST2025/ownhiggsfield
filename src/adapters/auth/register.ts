@@ -5,7 +5,7 @@
  * tests/architecture.test.ts — so every server render has the port
  * registered before any surface reads the session.
  */
-import { registerAuthGateway } from "@/core/auth/registry";
+import { registerAuthGateway } from "../../core/auth/registry";
 
 import { createSessionReader } from "./session-reader";
 

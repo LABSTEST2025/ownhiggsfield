@@ -1,0 +1,6 @@
+{
+  "error": {
+    "message": "Invalid key (fixture)",
+    "code": 401
+  }
+}

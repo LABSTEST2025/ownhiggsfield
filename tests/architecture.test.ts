@@ -53,10 +53,18 @@ const CALLER_RULES: Rule[] = FORBIDDEN_RULES.slice(0, 7);
 // with the file-scoped overrides in eslint.config.mjs:
 //   1. src/app/api/auth/[...all]/route.ts — the composition root; the one
 //      place a route handler may import @/adapters/auth/* (better-auth).
-//   2. src/app/layout.tsx — the side-effect import of '@/adapters/auth/register'
-//      that registers the session port for every server render.
-// Only the adapters group opens for these files, and only for these exact
-// files: anything else importing adapters stays a violation.
+//   2. src/app/layout.tsx — the side-effect imports of '@/adapters/auth/register'
+//      (session port, Story 1.2) and '@/adapters/persistence/register' (key
+//      store + jobs ports, Story 1.3) that register the ports for every
+//      server render / key mutation.
+//   3. src/worker/index.ts — the worker composition root; the one worker file
+//      allowed to import the persistence register, the pg-boss queue adapter
+//      and the two provider adapters (Story 1.3).
+//   4. src/app/api/keys/route.ts + src/app/actions/keys.ts — the key surfaces
+//      execute outside the render path, so they register the session +
+//      key/jobs ports via the two register modules themselves (Story 1.3).
+// Only the adapters group opens for these files, and only these exact modules:
+// anything else importing adapters stays a violation.
 const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
   {
     file: /src[\\/]app[\\/]api[\\/]auth[\\/]\[\.\.\.all\][\\/]route\.ts$/,
@@ -64,7 +72,16 @@ const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
   },
   {
     file: /src[\\/]app[\\/]layout\.tsx$/,
-    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/auth\/register$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
+  },
+  {
+    file: /src[\\/]worker[\\/]index\.ts$/,
+    allowedSource:
+      /(?:@\/|\.{1,2}\/)adapters\/(?:persistence\/register|queue\/pg-boss-queue|openrouter\/adapter|wavespeed\/adapter)$/,
+  },
+  {
+    file: /src[\\/]app[\\/](?:api[\\/]keys[\\/]route\.ts|actions[\\/]keys\.ts)$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
   },
 ]
 
@@ -137,12 +154,12 @@ describe("hexagonal boundary (src/core purity)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("keeps the scoped caller exceptions narrow: non-exception callers and non-auth imports still fail", () => {
+  it("keeps the scoped caller exceptions narrow: non-exception callers and non-register imports still fail", () => {
     const allow = (file: string, source: string) =>
       CALLER_EXCEPTIONS.some(
         (exception) => exception.file.test(file) && exception.allowedSource.test(source),
       );
-    // A caller outside the two exception files is still a violation.
+    // A caller outside the exception files is still a violation.
     expect(
       findCoreBoundaryViolations(
         [
@@ -155,7 +172,7 @@ describe("hexagonal boundary (src/core purity)", () => {
         allow,
       ),
     ).toHaveLength(1);
-    // An exception file importing a non-auth adapter is still a violation.
+    // An exception file importing a non-adapter-module source is still a violation.
     expect(
       findCoreBoundaryViolations(
         [
@@ -168,7 +185,7 @@ describe("hexagonal boundary (src/core purity)", () => {
         allow,
       ),
     ).toHaveLength(1);
-    // The layout may only import the register module, not the auth instance.
+    // The layout may only import the register modules, not the auth instance.
     expect(
       findCoreBoundaryViolations(
         [
@@ -181,7 +198,50 @@ describe("hexagonal boundary (src/core purity)", () => {
         allow,
       ),
     ).toHaveLength(1);
-    // The two exceptions themselves pass.
+    // The worker root may import the four composition modules only.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/worker/index.ts",
+            content: "import { db } from '@/adapters/persistence/db';\n",
+          },
+          {
+            path: "src/worker/index.ts",
+            content: "import { queue } from '@/adapters/queue/other-queue';\n",
+          },
+          {
+            path: "src/worker/handlers.ts",
+            content: "import { createPgBossQueue } from '../adapters/queue/pg-boss-queue';\n",
+          },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toHaveLength(3);
+    // The key route/action exceptions open for the two register modules only,
+    // and only in those two files.
+    expect(
+      findCoreBoundaryViolations(
+        [
+          {
+            path: "src/app/api/keys/route.ts",
+            content: "import { auth } from '@/adapters/auth/better-auth';\n",
+          },
+          {
+            path: "src/app/api/keys/route.ts",
+            content: "import { db } from '@/adapters/persistence/db';\n",
+          },
+          {
+            path: "src/app/api/other/route.ts",
+            content: "import '@/adapters/persistence/register';\n",
+          },
+        ],
+        CALLER_RULES,
+        allow,
+      ),
+    ).toHaveLength(3);
+    // The exceptions themselves pass.
     expect(
       findCoreBoundaryViolations(
         [
@@ -190,6 +250,29 @@ describe("hexagonal boundary (src/core purity)", () => {
             content: "import { auth } from '@/adapters/auth/better-auth';\n",
           },
           { path: "src/app/layout.tsx", content: "import '@/adapters/auth/register';\n" },
+          {
+            path: "src/app/layout.tsx",
+            content: "import '@/adapters/persistence/register';\n",
+          },
+          {
+            path: "src/worker/index.ts",
+            content: [
+              "import { createOpenRouterAdapter } from '../adapters/openrouter/adapter';\n",
+              "import { createWaveSpeedAdapter } from '../adapters/wavespeed/adapter';\n",
+              "import { startKeyJobsWorker } from '../adapters/queue/pg-boss-queue';\n",
+              "import '../adapters/persistence/register';\n",
+            ].join(""),
+          },
+          {
+            path: "src/app/api/keys/route.ts",
+            content:
+              "import '@/adapters/auth/register';\nimport '@/adapters/persistence/register';\n",
+          },
+          {
+            path: "src/app/actions/keys.ts",
+            content:
+              "import '@/adapters/auth/register';\nimport '@/adapters/persistence/register';\n",
+          },
         ],
         CALLER_RULES,
         allow,
@@ -197,13 +280,14 @@ describe("hexagonal boundary (src/core purity)", () => {
     ).toEqual([]);
   });
 
-  it("pins the root layout's register side-effect import (auth gateway registration)", () => {
-    // The gateway registration rides a side-effect import in the root layout
-    // (boundary exception #2). A plausible cleanup would delete it — and every
-    // server render would throw "Auth gateway not registered" with all suites
-    // green. Pinned here so the cleanup cannot pass unnoticed.
+  it("pins the root layout's register side-effect imports (port registration)", () => {
+    // The port registrations ride side-effect imports in the root layout
+    // (boundary exceptions #2 and #3). A plausible cleanup would delete them
+    // — and every server render or key mutation would throw "not registered"
+    // with all suites green. Pinned here so the cleanup cannot pass unnoticed.
     const layout = readFileSync(resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
     expect(layout).toMatch(/import\s+['"]@\/adapters\/auth\/register['"]/);
+    expect(layout).toMatch(/import\s+['"]@\/adapters\/persistence\/register['"]/);
   });
 
   it("reports a violation naming the file when core imports an adapter", () => {

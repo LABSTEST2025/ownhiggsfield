@@ -4,7 +4,7 @@
  * import the auth adapter (scoped hexagonal-boundary exception, mirrored in
  * eslint.config.mjs and tests/architecture.test.ts).
  */
-import type { SessionReader, SessionUser } from "@/ports/session-reader";
+import type { SessionReader, SessionUser } from "../../ports/session-reader";
 
 import { auth } from "./better-auth";
 

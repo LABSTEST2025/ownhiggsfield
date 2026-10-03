@@ -7,6 +7,16 @@
     "outDir": "dist-worker",
     "rootDir": "src"
   },
-  "include": ["src/worker/**/*.ts", "src/core/**/*.ts"],
-  "exclude": ["node_modules", "dist-worker", "**/*.test.ts"]
+  "include": [
+    "src/worker/**/*.ts",
+    "src/core/**/*.ts",
+    "src/ports/**/*.ts",
+    "src/adapters/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist-worker",
+    "**/*.test.ts",
+    "src/adapters/auth"
+  ]
 }

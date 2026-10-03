@@ -23,7 +23,11 @@ Deux services systemd **sous deux utilisateurs distincts**, depuis
 | `nova-web.service` | `nova-web` | `node /srv/nova/app/server.js` | `/etc/nova/nova-web.env` |
 | `nova-worker.service` | `nova-worker` | `node /srv/nova/app/dist-worker/worker/index.js` | `/etc/nova/nova-worker.env` |
 
-`nova-worker.env` porte la clé maîtresse du coffre à partir de la Story 1.3.
+`nova-worker.env` porte la clé maîtresse du coffre (Story 1.3, AD-3) —
+**lisible par le worker uniquement** : elle n'apparaît jamais dans
+`nova-web.env` ni dans l'environnement du processus web (le web ne chiffre ni
+ne déchiffre jamais). Génération : `openssl rand -base64 32`. Sauvegarde
+chiffrée hors-hôte obligatoire.
 
 ### Authentification (Story 1.2)
 

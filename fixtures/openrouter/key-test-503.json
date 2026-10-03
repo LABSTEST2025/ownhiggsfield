@@ -1,0 +1,6 @@
+{
+  "error": {
+    "message": "Upstream unavailable (fixture)",
+    "code": 503
+  }
+}

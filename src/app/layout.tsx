@@ -9,6 +9,11 @@ import { getOptionalSession } from "@/core/auth/session";
 // Scoped in eslint.config.mjs; mirrored by tests/architecture.test.ts.
 import "@/adapters/auth/register";
 
+// Hexagonal-boundary exception #3 (Story 1.3): side-effect registration of the
+// key store + jobs ports so every key mutation goes through core. Same scoped
+// mechanism; mirrored by tests/architecture.test.ts.
+import "@/adapters/persistence/register";
+
 import "./globals.css";
 
 export const metadata: Metadata = {

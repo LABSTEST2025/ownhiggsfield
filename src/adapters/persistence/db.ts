@@ -9,8 +9,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { createLogger } from "@/core/observability/logger";
-import { requireEnv } from "@/core/shared/env";
+import { createLogger } from "../../core/observability/logger";
+import { requireEnv } from "../../core/shared/env";
 
 import * as schema from "./schema";
 
@@ -31,3 +31,14 @@ pool.on("error", (error) => {
 });
 
 export const db = drizzle(pool, { schema });
+
+/**
+ * Pool getter for the queue adapter (Story 1.3): pg-boss shares the same
+ * Postgres; the cancel-in-flight path needs a raw query over the pg-boss job
+ * table to find live jobs for a keyId. The worker must NOT import `db`
+ * directly — it goes through the registered KeyStore and this pool getter via
+ * the queue adapter.
+ */
+export function getPool(): Pool {
+  return pool;
+}

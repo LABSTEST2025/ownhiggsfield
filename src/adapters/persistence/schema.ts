@@ -84,6 +84,36 @@ export const accounts = pgTable(
   }),
 );
 
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Catalog provider id ("wavespeed" | "openrouter"). */
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    /** Last 4 characters only — the key is never re-displayed in clear (FR-2). */
+    last4: text("last4").notNull(),
+    /** base64 nonce||XChaCha20-Poly1305 blob; null while pending (AD-3). */
+    ciphertext: text("ciphertext"),
+    /** base64 blob sealing the per-key data key with NOVA_MASTER_KEY; null while pending. */
+    wrappedDataKey: text("wrapped_data_key"),
+    /** pending | active | failed — closed vocabulary. */
+    status: text("status").notNull().default("pending"),
+    /** Classified test-error code (core/errors taxonomy); null once active or for internal failures. */
+    lastTestCode: text("last_test_code"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    apiKeysUserIdIdx: index("api_keys_user_id_idx").on(table.userId),
+    // Deliberately NO unique on (user_id, provider): multiple keys per provider
+    // are supported (epic context, FR-1).
+  }),
+);
+
 export const verifications = pgTable("verifications", {
   id: text("id").primaryKey(),
   identifier: text("identifier").notNull(),

@@ -1,0 +1,107 @@
+/**
+ * Story 1.3 — Key panel UI (UX-DR14): add form with guided provider link,
+ * capped-key recommendation, masked paste field, list rows (status icon+label,
+ * mono last-4), inline rename, delete confirmation, toasts (roles + distinct
+ * key-error vs job-error styling). renderToString + vi.mock("next/navigation")
+ * per house idiom; the actions are mocked (server-only surface).
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderToString } from "react-dom/server";
+
+import type { SafeKeyRecord } from "../src/ports/key-store.port";
+
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => {
+    throw new Error(`NEXT_REDIRECT:${path}`);
+  },
+}));
+
+vi.mock("../src/app/actions/keys", () => ({
+  addKeyAction: vi.fn(),
+  renameKeyAction: vi.fn(),
+  deleteKeyAction: vi.fn(),
+  keysSnapshotAction: vi.fn(),
+}));
+
+const { KeyPanel } = await import("../src/components/key-panel");
+const { ToastViewport } = await import("../src/components/toast");
+
+const ACTIVE_KEY: SafeKeyRecord = {
+  id: "key-1",
+  provider: "openrouter",
+  label: "OpenRouter principal",
+  last4: "a1b2",
+  status: "active",
+  lastTestCode: null,
+  createdAt: new Date("2026-10-03T12:00:00Z").toISOString(),
+};
+
+const PENDING_KEY: SafeKeyRecord = { ...ACTIVE_KEY, id: "key-2", label: "WaveSpeed test", provider: "wavespeed", status: "pending" };
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("KeyPanel (Story 1.3)", () => {
+  it("renders the add form with both providers and the masked paste field", () => {
+    const html = renderToString(<KeyPanel initialKeys={[]} />);
+    expect(html).toContain("Connect / Clés");
+    expect(html).toContain("OpenRouter");
+    expect(html).toContain("WaveSpeedAI");
+    expect(html).toContain('type="password"');
+    expect(html).toContain("Tester et connecter");
+  });
+
+  it("shows the guided link and the capped-key recommendation once a provider is selected", () => {
+    // defaultProvider keeps the guided link reachable in a static render.
+    const html = renderToString(<KeyPanel initialKeys={[]} defaultProvider="openrouter" />);
+    expect(html).toContain("https://openrouter.ai/settings/keys");
+    expect(html).toContain("plafond de crédit limité");
+  });
+
+  it("lists rows with provider, label, mono last-4 and status icon+label — never the key", () => {
+    const html = renderToString(<KeyPanel initialKeys={[ACTIVE_KEY, PENDING_KEY]} />);
+    expect(html).toContain("OpenRouter principal");
+    // React SSR splits static and dynamic text with a comment node.
+    expect(html).toContain("••••");
+    expect(html).toContain("a1b2");
+    expect(html).toContain("font-mono");
+    expect(html).toContain("Connectée");
+    expect(html).toContain("Test en cours");
+    expect(html).not.toContain("sk-");
+  });
+
+  it("exposes inline rename and a delete confirmation (no direct destructive action)", () => {
+    const html = renderToString(<KeyPanel initialKeys={[ACTIVE_KEY]} />);
+    expect(html).toContain("Renommer");
+    expect(html).toContain("Supprimer");
+    // Confirmation replaces the row action before any deletion call.
+    expect(html).not.toContain("Confirmer");
+  });
+
+  it("shows the French empty state when no key is connected", () => {
+    const html = renderToString(<KeyPanel initialKeys={[]} />);
+    expect(html).toContain("Aucune clé connectée");
+  });
+});
+
+describe("ToastViewport (Story 1.3)", () => {
+  it("uses role=status for pending/success and role=alert for failures", () => {
+    const html = renderToString(
+      <ToastViewport
+        toasts={[
+          { id: "1", kind: "pending", title: "Test en cours…" },
+          { id: "2", kind: "success", title: "Clé connectée." },
+          { id: "3", kind: "key-error", title: "La clé a été refusée par le fournisseur." },
+          { id: "4", kind: "job-error", title: "Une erreur est survenue pendant le test de la clé." },
+        ]}
+      />,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain("aria-live");
+    // Distinct treatments: key icon vs job icon + label word, never colour alone.
+    expect(html).toContain("Clé");
+    expect(html).toContain("Tâche");
+  });
+});
