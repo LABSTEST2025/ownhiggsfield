@@ -53,6 +53,7 @@ function makeStore(record: EncryptedKeyRecord | null): KeyStore & {
     getOwned: vi.fn(async () => null),
     rename: vi.fn(async () => null),
     delete: vi.fn(async () => true),
+    findAnyActiveKeyByProvider: vi.fn(async () => null),
   };
 }
 
@@ -69,6 +70,7 @@ function makeJobs(): JobsPort & {
     enqueueKeyBalance: vi.fn(async () => "job-balance-1"),
     getBalanceJobResult: vi.fn(async () => ({ state: "pending" }) as const),
     cancelKeyJobs: vi.fn(async () => {}),
+    enqueueCatalogSync: vi.fn(async () => {}),
   };
 }
 
@@ -140,7 +142,13 @@ describe("test handler (connect-time test, keyId only)", () => {
       cancel: async () => {},
       getBillingRecords: async () => [],
     };
-    registerProvider("openrouter", port);
+    registerProvider("openrouter", {
+      port,
+      fetchCatalog: async () => {
+        throw new Error("stub");
+      },
+      getParameterSchema: () => null,
+    });
     return port;
   }
 

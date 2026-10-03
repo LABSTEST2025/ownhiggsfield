@@ -129,5 +129,23 @@ export function createDrizzleKeyStore(database: DrizzleDb = db): KeyStore {
         .returning({ id: apiKeys.id });
       return deleted.length > 0;
     },
+
+    async findAnyActiveKeyByProvider(provider: string): Promise<EncryptedKeyRecord | null> {
+      // Worker-only path (Story 2.2): full row including vault material —
+      // newest active key first, one is enough for a provider-scoped read.
+      const [row] = await database
+        .select()
+        .from(apiKeys)
+        .where(and(eq(apiKeys.provider, provider), eq(apiKeys.status, "active")))
+        .orderBy(desc(apiKeys.createdAt))
+        .limit(1);
+      if (!row) return null;
+      return {
+        ...toSafe(row),
+        userId: row.userId,
+        ciphertext: row.ciphertext,
+        wrappedDataKey: row.wrappedDataKey,
+      };
+    },
   };
 }

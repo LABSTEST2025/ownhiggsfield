@@ -211,3 +211,23 @@ describe("microsFromUsd (round half-even, AD-2)", () => {
     expect(() => microsFromUsd(Number.NaN)).toThrow(RangeError);
   });
 });
+
+describe("provider modules (Story 2.2)", () => {
+  it("pins the module shape: port + fetchCatalog + adapter-exported parameter schema (AD-10)", async () => {
+    const { createOpenRouterModule } = await import("../src/adapters/openrouter/module");
+    const { createWaveSpeedModule } = await import("../src/adapters/wavespeed/module");
+    const openRouter = createOpenRouterModule();
+    const waveSpeed = createWaveSpeedModule();
+    // Compile-time pins: the module factories satisfy ProviderModule exactly.
+    void (openRouter satisfies import("../src/core/providers/registry").ProviderModule);
+    void (waveSpeed satisfies import("../src/core/providers/registry").ProviderModule);
+    expect(openRouter.port.id).toBe("openrouter");
+    expect(waveSpeed.port.id).toBe("wavespeed");
+    expect(typeof openRouter.fetchCatalog).toBe("function");
+    expect(typeof waveSpeed.fetchCatalog).toBe("function");
+    // The schema authority is exported from the adapter (AD-10) — a closed
+    // schema for the synced ids, never derived from catalog rows.
+    expect(openRouter.getParameterSchema("openrouter/any-fixture")).not.toBeNull();
+    expect(waveSpeed.getParameterSchema("wavespeed-ai/any-fixture")).not.toBeNull();
+  });
+});

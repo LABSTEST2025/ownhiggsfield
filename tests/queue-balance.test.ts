@@ -14,6 +14,7 @@ const bossMocks = vi.hoisted(() => ({
   getJobById: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
   work: vi.fn(async (_name?: string, _opts?: object, _handler?: unknown) => {}),
   stop: vi.fn(async () => {}),
+  schedule: vi.fn(async (_name?: string, _cron?: string, _data?: unknown, _options?: object) => {}),
 }));
 
 vi.mock("pg-boss", () => ({
@@ -24,6 +25,7 @@ vi.mock("pg-boss", () => ({
     getJobById = bossMocks.getJobById;
     work = bossMocks.work;
     stop = bossMocks.stop;
+    schedule = bossMocks.schedule;
   },
 }));
 
@@ -126,6 +128,7 @@ describe("key-balance queue adapter (Story 1.4)", () => {
       ingest: vi.fn(async () => {}),
       test: vi.fn(async () => {}),
       balance: handler,
+      catalogSync: vi.fn(async () => {}),
     });
 
     const balanceWork = bossMocks.work.mock.calls.find((call) => call[0] === KEY_BALANCE_QUEUE);
@@ -138,5 +141,28 @@ describe("key-balance queue adapter (Story 1.4)", () => {
       balanceMicroUsd: null,
     });
     expect(handler).toHaveBeenCalledWith([{ jobId: "job-1", payload: { keyId: "key-1" } }]);
+  });
+
+  it("pins the catalog-sync queue: daily 03:07 UTC cron + singleton, immediate enqueue (Story 2.2)", async () => {
+    await startKeyJobsWorker({
+      ingest: vi.fn(async () => {}),
+      test: vi.fn(async () => {}),
+      balance: vi.fn(async () => ({ kind: "deleted" }) as const),
+      catalogSync: vi.fn(async () => {}),
+    });
+
+    // The daily schedule: queue name, cron string, UTC-pinned, one at a time.
+    const scheduleCall = bossMocks.schedule.mock.calls.at(-1);
+    expect(scheduleCall![0]).toBe("catalog-sync");
+    expect(scheduleCall![1]).toBe("7 3 * * *");
+    expect(scheduleCall![3]).toMatchObject({ tz: "UTC", singletonKey: "catalog-sync" });
+
+    // The boot bootstrap goes through the same queue with the same singleton.
+    const queue = createPgBossQueue();
+    await queue.enqueueCatalogSync();
+    const [name, data, options] = bossMocks.send.mock.calls.at(-1)!;
+    expect(name).toBe("catalog-sync");
+    expect(data).toBeNull();
+    expect(options).toMatchObject({ retryLimit: 0, singletonKey: "catalog-sync" });
   });
 });

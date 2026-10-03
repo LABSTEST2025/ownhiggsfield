@@ -1,0 +1,208 @@
+"use client";
+
+import { useState } from "react";
+
+import { isProviderId, PROVIDER_CATALOG } from "@/core/providers/catalog";
+import { errorsByParameter, validateAgainstSchema } from "@/core/providers/validate";
+import type {
+  CatalogModelRow,
+  ParameterField,
+  ParameterSchema,
+} from "@/ports/catalog.port";
+
+/**
+ * Parameter chips row (Story 2.2, UX-DR9 / DESIGN.md §4.2): one row —
+ * Model · ratio · duration · output count — generated from the
+ * adapter-exported parameter schema (AD-10: schema data is the ONLY
+ * validation authority; catalog rows are display metadata). Controls are
+ * native <select>s styled as chips (12 px text, 5/10 padding, radius 8,
+ * 1 px interactive border; label secondary + value mono) — accessible and
+ * keyboard-reachable for free, no popover machinery (UX docs leave chip
+ * interaction unspecified).
+ *
+ * Model change: values are KEPT, never silently reset (§10 open question
+ * stays unprescribed). A kept value the new schema no longer accepts flags
+ * the chip: warning border + ⚠ icon + a French explanation under the row —
+ * never color-only, never removed.
+ *
+ * No Generate button, no prompt bar, no launch path (Stories 2.3–2.5).
+ */
+
+export interface ParameterChipsProps {
+  /** Active synced image models (display metadata only). */
+  models: readonly CatalogModelRow[];
+  /** Adapter-exported schema per providerModelId (server-fed via core). */
+  schemas: Readonly<Record<string, ParameterSchema>>;
+  /**
+   * Seed selections — the KEPT values the flagging contract is observed on
+   * (a kept value the selected model's schema refuses is flagged, never
+   * reset). Absent = start from the schema defaults.
+   */
+  initialValues?: Record<string, unknown>;
+}
+
+const CHIP_CLASS =
+  "flex items-center gap-1.5 rounded-control border border-border-interactive bg-surface px-[10px] py-[5px] transition-colors duration-150";
+const CHIP_INVALID_CLASS =
+  "flex items-center gap-1.5 rounded-control border border-status-warning bg-surface px-[10px] py-[5px] transition-colors duration-150";
+const SELECT_CLASS =
+  "appearance-none bg-transparent font-mono text-xs text-text outline-none";
+/** Shared id of the French-explanation list (aria-describedby target). */
+const CHIPS_MESSAGES_ID = "parameter-chips-messages";
+
+/** French label of a provider id (optgroup heading of the model chip). */
+export function providerLabel(provider: string): string {
+  return isProviderId(provider) ? PROVIDER_CATALOG[provider].label : provider;
+}
+
+/**
+ * Options of one chip control, current value KEPT: when the schema no longer
+ * contains the value, it is appended so the operator still SEES the kept
+ * value — the validator flags it (never silently removed or reset).
+ */
+export function chipOptions(field: ParameterField, keptValue: unknown): string[] {
+  const options = field.kind === "select" ? [...field.options] : rangeOptions(field.min, field.max);
+  const value = keptValue === undefined || keptValue === null ? null : String(keptValue);
+  if (value !== null && !options.includes(value)) options.push(value);
+  return options;
+}
+
+function rangeOptions(min: number, max: number): string[] {
+  const options: string[] = [];
+  for (let value = min; value <= max; value += 1) options.push(String(value));
+  return options;
+}
+
+/** Effective params validated: kept values win, schema defaults fill the rest. */
+export function effectiveParams(
+  schema: ParameterSchema,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  for (const field of schema.fields) {
+    params[field.id] = values[field.id] ?? field.default;
+  }
+  return params;
+}
+
+/**
+ * Model-change handling, extracted for the unit pin: every previously
+ * selected value is KEPT (never a reset — the §10 open question stays
+ * unprescribed); the new model's validator flags what it no longer accepts.
+ */
+export function onModelChange(values: Record<string, unknown>): Record<string, unknown> {
+  return values;
+}
+
+/**
+ * Field-change handling, extracted for the unit pin: a number chip converts
+ * the raw select string to a real Number (an integer money-safety habit — a
+ * raw string would make every value perpetually invalid); selects keep the
+ * string.
+ */
+export function onFieldChange(
+  values: Record<string, unknown>,
+  field: ParameterField,
+  raw: string,
+): Record<string, unknown> {
+  return {
+    ...values,
+    [field.id]: field.kind === "number" ? Number(raw) : raw,
+  };
+}
+
+export function ParameterChips({ models, schemas, initialValues }: ParameterChipsProps) {
+  const [modelId, setModelId] = useState<string | null>(models[0]?.providerModelId ?? null);
+  // Selections survive model changes — values are kept, never reset.
+  const [values, setValues] = useState<Record<string, unknown>>(initialValues ?? {});
+
+  const schema = modelId !== null ? (schemas[modelId] ?? null) : null;
+  const fields = schema?.fields ?? [];
+  const params = schema ? effectiveParams(schema, values) : {};
+  const validation = schema ? validateAgainstSchema(schema, params) : ({ ok: true } as const);
+  const messages = validation.ok ? {} : errorsByParameter(validation.errors);
+
+  const groups: { provider: string; label: string; models: CatalogModelRow[] }[] = [];
+  for (const model of models) {
+    const group = groups.find((entry) => entry.provider === model.provider);
+    if (group) group.models.push(model);
+    else groups.push({ provider: model.provider, label: providerLabel(model.provider), models: [model] });
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Model chip — grouped by provider (optgroups = native, accessible). */}
+        <label className={CHIP_CLASS}>
+          <span className="text-xs text-text-secondary">Modèle</span>
+          <select
+            aria-label="Modèle"
+            className={SELECT_CLASS}
+            value={modelId ?? ""}
+            onChange={(event) => {
+              setModelId(event.target.value);
+              setValues((current) => onModelChange(current));
+            }}
+          >
+            {groups.map((group) => (
+              <optgroup key={group.provider} label={group.label}>
+                {group.models.map((model) => (
+                  <option key={model.providerModelId} value={model.providerModelId}>
+                    {model.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+
+        {/* One chip per schema field, in schema order. */}
+        {schema !== null &&
+          fields.map((field) => {
+            const value = params[field.id];
+            const invalid = messages[field.id] !== undefined;
+            return (
+              <label
+                key={field.id}
+                className={invalid ? CHIP_INVALID_CLASS : CHIP_CLASS}
+              >
+                <span className="text-xs text-text-secondary">{field.label}</span>
+                {invalid && <span aria-hidden="true" className="text-xs text-status-warning">⚠</span>}
+                <select
+                  aria-label={field.label}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={invalid ? CHIPS_MESSAGES_ID : undefined}
+                  className={SELECT_CLASS}
+                  value={value === undefined || value === null ? "" : String(value)}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    setValues((current) => onFieldChange(current, field, raw));
+                  }}
+                >
+                  {chipOptions(field, value).map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+      </div>
+
+      {/* French explanations under the row — icon + text, never color-only.
+          The id is referenced by aria-describedby from every invalid select,
+          so the flag and its reason are programmatically associated. */}
+      {Object.keys(messages).length > 0 && (
+        <ul id={CHIPS_MESSAGES_ID} className="flex flex-col gap-1" aria-live="polite">
+          {Object.entries(messages).map(([parameter, message]) => (
+            <li key={parameter} className="flex items-center gap-1.5 text-xs text-status-warning">
+              <span aria-hidden="true">⚠</span>
+              <span>{message}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

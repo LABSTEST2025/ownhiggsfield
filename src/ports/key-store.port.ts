@@ -72,4 +72,12 @@ export interface KeyStore {
 
   /** Deletes the row (with ciphertext + wrapped data key) immediately; true when a row was removed. */
   delete(keyId: string, userId: string): Promise<boolean>;
+
+  /**
+   * Worker-only sync path (Story 2.2): the newest `active` key row of a
+   * provider WITH vault material, or null when none exists. Full-record shape
+   * for the same reason as `getEncryptedRecord` — never returned to a web
+   * surface. Only ONE key is needed for a provider-scoped catalog read.
+   */
+  findAnyActiveKeyByProvider(provider: string): Promise<EncryptedKeyRecord | null>;
 }

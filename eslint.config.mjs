@@ -113,6 +113,12 @@ const HEXAGONAL_BOUNDARY_CALLERS_LAYOUT_REGISTER_ONLY = HEXAGONAL_BOUNDARY_CALLE
             "**/adapters/persistence/**",
             "!**/adapters/persistence/register",
             "!@/adapters/persistence/register",
+            // Story 2.2: the provider-modules register (parameter-schema reads
+            // through the registry — never fetchCatalog).
+            "!**/adapters/providers",
+            "**/adapters/providers/**",
+            "!**/adapters/providers/register",
+            "!@/adapters/providers/register",
           ],
         }
       : rule,
@@ -140,10 +146,10 @@ function withWorkerCompositionExceptions(rule) {
       "!**/adapters/queue/pg-boss-queue",
       "!**/adapters/openrouter",
       "**/adapters/openrouter/**",
-      "!**/adapters/openrouter/adapter",
+      "!**/adapters/openrouter/module",
       "!**/adapters/wavespeed",
       "**/adapters/wavespeed/**",
-      "!**/adapters/wavespeed/adapter",
+      "!**/adapters/wavespeed/module",
     ],
   };
 }

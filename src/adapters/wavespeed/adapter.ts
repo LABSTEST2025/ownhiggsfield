@@ -121,8 +121,9 @@ function headers(key: string): HeadersInit {
   return { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
 }
 
-/** Envelope-first classification shared by submit/poll/cancel/billings. */
-async function fetchEnvelope<T>(url: string, init: RequestInit): Promise<WaveSpeedEnvelope<T>> {
+/** Envelope-first classification shared by submit/poll/cancel/billings (and
+ *  the Story 2.2 catalog fetch). */
+export async function fetchEnvelope<T>(url: string, init: RequestInit): Promise<WaveSpeedEnvelope<T>> {
   let response: Response;
   try {
     response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });

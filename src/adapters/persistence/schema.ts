@@ -15,7 +15,16 @@
  * to the drizzle adapter with `usePlural: true` (house table naming).
  */
 import { sql } from "drizzle-orm";
-import { boolean, index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  index,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 
 export const users = pgTable(
   "users",
@@ -111,6 +120,57 @@ export const apiKeys = pgTable(
     apiKeysUserIdIdx: index("api_keys_user_id_idx").on(table.userId),
     // Deliberately NO unique on (user_id, provider): multiple keys per provider
     // are supported (epic context, FR-1).
+  }),
+);
+
+/**
+ * Synced provider catalog (Story 2.2). DELIBERATE EXCEPTION to the `user_id`
+ * convention (documented in drizzle/README.md): the catalog is provider-global
+ * — the daily sync is a system job, not operator data; every operator reads
+ * the same active rows. `providers.synced_at` is bumped ONLY by a successful
+ * replace (a failed fetch never touches the previous catalog).
+ */
+export const providers = pgTable("providers", {
+  /** Catalog provider id ("openrouter" | "wavespeed"). */
+  providerId: text("provider_id").primaryKey(),
+  /** French display label (from the core provider catalog). */
+  label: text("label").notNull(),
+  /** Last successful catalog sync (UTC); null until the first one lands. */
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
+});
+
+export const providerModels = pgTable(
+  "provider_models",
+  {
+    id: text("id").primaryKey(),
+    providerId: text("provider_id")
+      .notNull()
+      .references(() => providers.providerId, { onDelete: "cascade" }),
+    /** Provider-side model path/id as returned by the provider's API. */
+    providerModelId: text("provider_model_id").notNull(),
+    label: text("label").notNull(),
+    /** image | video (closed CatalogModality vocabulary). */
+    modality: text("modality").notNull(),
+    /** Soft-deactivation (models absent from a sync payload) — never deleted. */
+    isActive: boolean("is_active").notNull().default(true),
+    /** Branded micro-USD (converted exactly once at the adapter edge); null when unpriced. */
+    priceMicroUsd: bigint("price_micro_usd", { mode: "number" }),
+    /** Verbatim provider pricing payload (Story 2.3 rawPricing). */
+    rawPricing: jsonb("raw_pricing"),
+    firstSyncedAt: timestamp("first_synced_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    // The sync upserts by (provider, providerModelId) — this pair is the
+    // natural key of the catalog (Story 2.2 idempotency contract).
+    providerModelsProviderModelUnique: uniqueIndex("provider_models_provider_model_unique").on(
+      table.providerId,
+      table.providerModelId,
+    ),
+    providerModelsActiveModalityIdx: index("provider_models_active_modality_idx").on(
+      table.isActive,
+      table.modality,
+    ),
   }),
 );
 

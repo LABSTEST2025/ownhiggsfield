@@ -1,0 +1,194 @@
+/**
+ * Story 2.2 — parameter chips: the row renders from the adapter-exported
+ * SCHEMA DATA (AD-10), native selects with schema options, invalid
+ * combinations flagged live (warning border + ⚠ icon + French message, never
+ * color-only) with the value KEPT, model-change invalidation, and the pure
+ * helpers the component renders from (house idiom: extracted logic is
+ * unit-tested, markup is SSR-pinned).
+ */
+import { describe, expect, it } from "vitest";
+import { renderToString } from "react-dom/server";
+
+import { microUsd } from "../src/core/shared/micro-usd";
+import type { CatalogModelRow, ParameterSchema } from "../src/ports/catalog.port";
+
+const { ParameterChips, chipOptions, effectiveParams, providerLabel, onModelChange, onFieldChange } = await import(
+  "../src/components/parameter-chips"
+);
+const { validateAgainstSchema, errorsByParameter } = await import("../src/core/providers/validate");
+
+const IMAGE_SCHEMA: ParameterSchema = {
+  fields: [
+    { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9", "21:9"], default: "1:1" },
+    { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+  ],
+};
+
+/** Video-style schema carrying the duration chip (rendered when the schema provides it). */
+const FULL_SCHEMA: ParameterSchema = {
+  fields: [
+    { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
+    { id: "duration", label: "Durée", kind: "select", options: ["5", "10"], default: "5" },
+    { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 2, default: 1 },
+  ],
+};
+
+const MODEL_OR: CatalogModelRow = {
+  provider: "openrouter",
+  providerModelId: "openrouter/z-image-fixture",
+  label: "Z-Image Fixture",
+  modality: "image",
+  priceMicroUsd: microUsd(10_000),
+};
+const MODEL_WS: CatalogModelRow = {
+  provider: "wavespeed",
+  providerModelId: "wavespeed-ai/z-image/turbo",
+  label: "Z-Image Turbo",
+  modality: "image",
+  priceMicroUsd: null,
+};
+
+function render(
+  overrides: {
+    models?: CatalogModelRow[];
+    schemas?: Record<string, ParameterSchema>;
+    initialValues?: Record<string, unknown>;
+  } = {},
+): string {
+  return renderToString(
+    <ParameterChips
+      models={overrides.models ?? [MODEL_OR, MODEL_WS]}
+      schemas={overrides.schemas ?? { [MODEL_OR.providerModelId]: IMAGE_SCHEMA, [MODEL_WS.providerModelId]: IMAGE_SCHEMA }}
+      initialValues={overrides.initialValues}
+    />,
+  );
+}
+
+describe("ParameterChips (Story 2.2)", () => {
+  it("renders the chips row from schema data — model chip grouped by provider, schema options", () => {
+    const html = render();
+    // Chip styling per UX-DR9: 12 px text, 5/10 padding, radius 8, 1 px
+    // interactive border; label secondary + value mono.
+    expect(html).toContain("rounded-control");
+    expect(html).toContain("border-border-interactive");
+    expect(html).toContain("px-[10px] py-[5px]");
+    expect(html).toContain("text-xs text-text-secondary");
+    expect(html).toContain("font-mono text-xs");
+    // Model chip: optgroups labelled with the French provider name.
+    expect(html).toContain("Modèle");
+    expect(html).toContain('label="OpenRouter"');
+    expect(html).toContain('label="WaveSpeedAI"');
+    expect(html).toContain("Z-Image Fixture");
+    expect(html).toContain("Z-Image Turbo");
+    // Schema options reach the native selects.
+    expect(html).toMatch(/<option[^>]*>1:1<\/option>/);
+    expect(html).toMatch(/<option[^>]*>16:9<\/option>/);
+    expect(html).toMatch(/<option[^>]*>21:9<\/option>/);
+    // output_count range 1..4 from the schema (min/max), not hand-built.
+    expect(html).toMatch(/<option[^>]*>4<\/option>/);
+  });
+
+  it("renders one chip per schema field in schema order — incl. duration when provided", () => {
+    const html = render({
+      models: [MODEL_OR],
+      schemas: { [MODEL_OR.providerModelId]: FULL_SCHEMA },
+    });
+    const ratioPos = html.indexOf(">Ratio</span>");
+    const durationPos = html.indexOf(">Durée</span>");
+    const countPos = html.indexOf(">Nombre d&#x27;images</span>");
+    expect(Math.min(ratioPos, durationPos, countPos)).toBeGreaterThan(html.indexOf("Modèle"));
+    expect(ratioPos).toBeLessThan(durationPos);
+    expect(durationPos).toBeLessThan(countPos);
+    expect(html).toMatch(/<option[^>]*>10<\/option>/);
+  });
+
+  it("flags an invalid kept value: warning border + ⚠ icon + French message, value kept", () => {
+    // 4:3 is not in the OpenRouter schema options — the kept value is flagged.
+    const html = render({ models: [MODEL_OR], schemas: { [MODEL_OR.providerModelId]: IMAGE_SCHEMA }, initialValues: { ratio: "4:3" } });
+    // Warning border + icon + text — never color-only.
+    expect(html).toContain("border-status-warning");
+    expect(html).toContain("⚠");
+    expect(html).toContain(
+      "Paramètre invalide : ratio « 4:3 » n&#x27;est pas accepté par ce modèle.",
+    );
+    expect(html).toContain("aria-invalid");
+    // The flag is programmatically linked to its reason (aria-describedby →
+    // the id'd French-explanation list).
+    expect(html).toContain('aria-describedby="parameter-chips-messages"');
+    expect(html).toContain('id="parameter-chips-messages"');
+    // The value is KEPT — visible and selected in the select, never silently
+    // removed/reset.
+    expect(html).toMatch(/<option[^>]*>4:3<\/option>/);
+    expect(html).toMatch(/<option[^>]*selected[^>]*>4:3<\/option>/);
+  });
+
+  it("an invalid number value is flagged with its bounded range message", () => {
+    const result = validateAgainstSchema(IMAGE_SCHEMA, { output_count: 8, ratio: "1:1" });
+    expect(result).toEqual({
+      ok: false,
+      errors: [{ parameter: "output_count", message: "Paramètre invalide : nombre d'images doit être entre 1 et 4." }],
+    });
+  });
+
+  it("kept values fill from the schema defaults before validation (no default = valid)", () => {
+    expect(effectiveParams(IMAGE_SCHEMA, {})).toEqual({ ratio: "1:1", output_count: 1 });
+    expect(validateAgainstSchema(IMAGE_SCHEMA, effectiveParams(IMAGE_SCHEMA, {}))).toEqual({ ok: true });
+  });
+
+  it("model-change invalidation: the new schema flags the kept value, nothing is reset", () => {
+    // Operator picked 4:3 on the OpenRouter model, then switched to a model
+    // whose schema refuses it. Values are kept as-is; the validator flags.
+    const kept = { ratio: "4:3" };
+    const otherSchema: ParameterSchema = {
+      fields: [{ id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" }],
+    };
+    const validation = validateAgainstSchema(otherSchema, effectiveParams(otherSchema, kept));
+    expect(validation).toEqual({
+      ok: false,
+      errors: [
+        {
+          parameter: "ratio",
+          message: "Paramètre invalide : ratio « 4:3 » n'est pas accepté par ce modèle.",
+        },
+      ],
+    });
+    // The kept value stays selectable (flagged) in the new chip — never removed.
+    expect(chipOptions(otherSchema.fields[0]!, "4:3")).toEqual(["1:1", "16:9", "4:3"]);
+    // errorsByParameter keys the message onto the offending chip only.
+    expect(errorsByParameter(validation.ok ? [] : validation.errors)).toEqual({
+      ratio: "Paramètre invalide : ratio « 4:3 » n'est pas accepté par ce modèle.",
+    });
+  });
+
+  it("chipOptions appends only the kept value outside the schema range (number kind)", () => {
+    const field = IMAGE_SCHEMA.fields[1]!;
+    expect(chipOptions(field, 8)).toEqual(["1", "2", "3", "4", "8"]);
+    expect(chipOptions(field, 2)).toEqual(["1", "2", "3", "4"]);
+    expect(chipOptions(field, undefined)).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("onModelChange keeps every previously selected value (never a reset — §10)", () => {
+    const kept = { ratio: "16:9", output_count: 3 };
+    // The exact wiring the component's model select uses — the values object
+    // is returned untouched: a silent reset on model change is pinned out.
+    expect(onModelChange(kept)).toBe(kept);
+  });
+
+  it("onFieldChange converts a number chip's raw string to a real Number, keeps selects as strings", () => {
+    const countField = IMAGE_SCHEMA.fields[1]!;
+    expect(onFieldChange({ ratio: "1:1" }, countField, "3")).toEqual({ ratio: "1:1", output_count: 3 });
+    // A raw string would make the value perpetually invalid at runtime —
+    // the conversion is the pin.
+    const converted = onFieldChange({}, countField, "2").output_count;
+    expect(typeof converted).toBe("number");
+
+    const ratioField = IMAGE_SCHEMA.fields[0]!;
+    expect(onFieldChange({}, ratioField, "16:9")).toEqual({ ratio: "16:9" });
+  });
+
+  it("unknown provider ids label the optgroup with the raw id (never crash)", () => {
+    expect(providerLabel("openrouter")).toBe("OpenRouter");
+    expect(providerLabel("wavespeed")).toBe("WaveSpeedAI");
+    expect(providerLabel("future-provider")).toBe("future-provider");
+  });
+});

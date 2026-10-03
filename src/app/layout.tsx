@@ -14,6 +14,12 @@ import "@/adapters/auth/register";
 // mechanism; mirrored by tests/architecture.test.ts.
 import "@/adapters/persistence/register";
 
+// Hexagonal-boundary exception #5 (Story 2.2): side-effect registration of the
+// two provider modules so the Créer surface reads the adapter-exported
+// parameter schemas through the registry. The web process NEVER calls
+// fetchCatalog. Same scoped mechanism; mirrored by tests/architecture.test.ts.
+import "@/adapters/providers/register";
+
 import "./globals.css";
 
 export const metadata: Metadata = {

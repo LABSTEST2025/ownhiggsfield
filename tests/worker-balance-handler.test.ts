@@ -47,6 +47,7 @@ function makeStore(record: EncryptedKeyRecord | null): KeyStore {
     getOwned: vi.fn(async () => null),
     rename: vi.fn(async () => null),
     delete: vi.fn(async () => true),
+    findAnyActiveKeyByProvider: vi.fn(async () => null),
   };
 }
 
@@ -69,7 +70,13 @@ function registerProviderPort(impl: Partial<ProviderPort>) {
     cancel: async () => {},
     getBillingRecords: async () => [],
   };
-  registerProvider("openrouter", port);
+  registerProvider("openrouter", {
+    port,
+    fetchCatalog: async () => {
+      throw new Error("stub");
+    },
+    getParameterSchema: () => null,
+  });
   return port;
 }
 

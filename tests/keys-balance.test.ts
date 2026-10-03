@@ -37,6 +37,7 @@ function makeStore(list: SafeKeyRecord[]): KeyStore & { listForUser: ReturnType<
     getOwned: vi.fn(),
     rename: vi.fn(),
     delete: vi.fn(),
+    findAnyActiveKeyByProvider: vi.fn(async () => null),
   };
 }
 
@@ -56,6 +57,7 @@ function makeJobs(results: Array<BalanceJobResult | "throw"> = []): JobsPort & {
       return next ?? { state: "pending" };
     }),
     cancelKeyJobs: vi.fn(async () => {}),
+    enqueueCatalogSync: vi.fn(async () => {}),
   };
 }
 

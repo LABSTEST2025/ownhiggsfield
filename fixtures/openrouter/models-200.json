@@ -1,0 +1,65 @@
+{
+  "data": [
+    {
+      "id": "openrouter/z-image-fixture",
+      "name": "Z-Image Fixture",
+      "architecture": {
+        "output_modalities": ["image"],
+        "input_modalities": ["text", "image"]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.000002",
+        "request": "0",
+        "image": "0.01"
+      },
+      "supported_parameters": ["temperature", "top_p"],
+      "context_length": 8192
+    },
+    {
+      "id": "openrouter/pixflow-fixture",
+      "name": "PixFlow Fixture",
+      "architecture": {
+        "output_modalities": ["image"],
+        "input_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "request": "0"
+      },
+      "supported_parameters": ["temperature"],
+      "context_length": 4096
+    },
+    {
+      "id": "openrouter/chat-model-fixture",
+      "name": "Chat Model Fixture (no image modality)",
+      "architecture": {
+        "output_modalities": ["text"],
+        "input_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.0000005",
+        "completion": "0.0000015",
+        "request": "0"
+      },
+      "supported_parameters": ["temperature", "top_p", "max_tokens"],
+      "context_length": 128000
+    },
+    {
+      "id": "openrouter/multimodal-chat-fixture",
+      "name": "Multimodal Chat Fixture (input image, text output)",
+      "architecture": {
+        "output_modalities": ["text"],
+        "input_modalities": ["text", "image"]
+      },
+      "pricing": {
+        "prompt": "0.0000002",
+        "completion": "0.0000004",
+        "request": "0"
+      },
+      "supported_parameters": ["temperature"],
+      "context_length": 64000
+    }
+  ]
+}

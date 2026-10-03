@@ -8,18 +8,25 @@
  * queues.
  *
  * Scoped hexagonal-boundary exception (mirrored in eslint.config.mjs and
- * tests/architecture.test.ts): exactly this file may import the four
- * adapter/composition modules — persistence register, queue adapter, and the
- * two provider adapters. Everything else in src/worker/** stays core/ports
+ * tests/architecture.test.ts): exactly this file may import the adapter/
+ * composition modules — persistence register, queue adapter, and the two
+ * provider modules (Story 2.2: modules, not bare ports — port + catalog
+ * fetch + parameter schema). Everything else in src/worker/** stays core/ports
  * only, like app and components.
  */
 import { registerProvider } from "../core/providers/registry";
 import { requireEnv } from "../core/shared/env";
 import { decodeMasterKey } from "../core/vault";
-import { createOpenRouterAdapter } from "../adapters/openrouter/adapter";
-import { createWaveSpeedAdapter } from "../adapters/wavespeed/adapter";
+import { createOpenRouterModule } from "../adapters/openrouter/module";
+import { createWaveSpeedModule } from "../adapters/wavespeed/module";
 import { startKeyJobsWorker } from "../adapters/queue/pg-boss-queue";
-import { createBalanceHandler, createIngestHandler, createTestHandler } from "./handlers";
+import {
+  bootstrapCatalogSync,
+  createBalanceHandler,
+  createCatalogSyncHandler,
+  createIngestHandler,
+  createTestHandler,
+} from "./handlers";
 import "../adapters/persistence/register";
 
 import { createLogger } from "../core/observability/logger";
@@ -33,17 +40,23 @@ async function main(): Promise<void> {
   // hardening violation — nothing in src/app or src/components may require it.
   const masterKey = decodeMasterKey(requireEnv("NOVA_MASTER_KEY"));
 
-  registerProvider("openrouter", createOpenRouterAdapter());
-  registerProvider("wavespeed", createWaveSpeedAdapter());
+  // Story 2.2: full ProviderModules (port + fetchCatalog + parameter schema).
+  registerProvider("openrouter", createOpenRouterModule());
+  registerProvider("wavespeed", createWaveSpeedModule());
 
   const worker = await startKeyJobsWorker({
     ingest: createIngestHandler({ masterKey }),
     test: createTestHandler({ masterKey }),
     balance: createBalanceHandler({ masterKey }),
+    catalogSync: createCatalogSyncHandler({ masterKey }),
   });
   stop = worker.stop;
 
-  log.info("nova-worker started — key-ingest + key-test + key-balance queues running");
+  // First-run bootstrap (Story 2.2): an empty/stale catalog enqueues an
+  // immediate sync — the daily cron alone would wait until 03:07 UTC.
+  await bootstrapCatalogSync();
+
+  log.info("nova-worker started — key-ingest + key-test + key-balance + catalog-sync queues running");
 }
 
 process.on("SIGTERM", async () => {

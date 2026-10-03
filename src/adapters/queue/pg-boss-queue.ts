@@ -1,6 +1,6 @@
 /**
  * JobsPort implementation over pg-boss (Stories 1.3–1.4) — queue infra stays
- * in this adapter. Three dedicated queues:
+ * in this adapter. Four dedicated queues:
  *
  *  - `key-ingest`: the single sanctioned transit of key material
  *    ({ keyId, key }) at entry. No retries (retryLimit: 0). pg-boss v12
@@ -9,6 +9,9 @@
  *    persists past the job's active life) is the minimum retention: 1 second
  *    after completion. Handlers never throw, so jobs complete and get swept.
  *  - `key-test`: the connect-time test — keyId only, never key material.
+ *  - `catalog-sync` (Story 2.2): the daily provider-catalog sync — scheduled
+ *    by `boss.schedule` at worker start (03:07 UTC cron) and enqueued once at
+ *    boot when the catalog is stale (first-run bootstrap). No payload.
  *  - `key-balance` (Story 1.4): the live-balance read — keyId only. The
  *    handler's returned outcome is stored as the job output (pg-boss v12:
  *    a batch-1 work handler's return value = the job output, manager.js) and
@@ -26,6 +29,7 @@ import type {
   BalanceJobHandler,
   BalanceJobOutput,
   BalanceJobResult,
+  CatalogSyncJobHandler,
   IngestJobHandler,
   JobsPort,
   KeyBalanceMessage,
@@ -39,6 +43,7 @@ import { getPool } from "../persistence/db";
 export const KEY_INGEST_QUEUE = "key-ingest";
 export const KEY_TEST_QUEUE = "key-test";
 export const KEY_BALANCE_QUEUE = "key-balance";
+export const CATALOG_SYNC_QUEUE = "catalog-sync";
 
 const KEY_JOB_SEND_OPTIONS = {
   retryLimit: 0,
@@ -60,6 +65,26 @@ const KEY_BALANCE_SEND_OPTIONS = {
   deleteAfterSeconds: 30,
   expireInSeconds: 120,
 } as const;
+
+/**
+ * Catalog sync (Story 2.2): no retries (the handler itself never throws and a
+ * failed provider keeps its previous catalog — retrying immediately would
+ * just re-hit the same outage), short retention after completion, and a
+ * longer expiry than the key jobs (two provider fetches with 10 s network
+ * timeouts must not expire mid-run).
+ */
+const CATALOG_SYNC_SEND_OPTIONS = {
+  retryLimit: 0,
+  deleteAfterSeconds: 1,
+  expireInSeconds: 600,
+  // A cron occurrence and a boot-bootstrap enqueue must never run as two
+  // concurrent syncs — interleaved replaces could deactivate each other's
+  // just-upserted rows. One sync at a time (pg-boss singletonKey).
+  singletonKey: "catalog-sync",
+} as const;
+
+/** Daily cron — 03:07 UTC (off midnight, low EU-traffic hour; decision recorded). */
+const CATALOG_SYNC_CRON = "7 3 * * *";
 
 const globalScope = globalThis as { __nova_pgBoss__?: Promise<PgBoss> };
 
@@ -84,6 +109,7 @@ async function getBoss(): Promise<PgBoss> {
       [KEY_INGEST_QUEUE, KEY_JOB_SEND_OPTIONS],
       [KEY_TEST_QUEUE, KEY_JOB_SEND_OPTIONS],
       [KEY_BALANCE_QUEUE, KEY_BALANCE_SEND_OPTIONS],
+      [CATALOG_SYNC_QUEUE, CATALOG_SYNC_SEND_OPTIONS],
     ] as const) {
       await boss.createQueue(queue, { ...options });
     }
@@ -114,6 +140,11 @@ export function createPgBossQueue(): JobsPort {
     async enqueueKeyBalance(keyId: string): Promise<string | null> {
       const boss = await getBoss();
       return boss.send(KEY_BALANCE_QUEUE, { keyId }, { ...KEY_BALANCE_SEND_OPTIONS });
+    },
+
+    async enqueueCatalogSync(): Promise<void> {
+      const boss = await getBoss();
+      await boss.send(CATALOG_SYNC_QUEUE, null, { ...CATALOG_SYNC_SEND_OPTIONS });
     },
 
     /**
@@ -193,6 +224,7 @@ export async function startKeyJobsWorker(handlers: {
   ingest: IngestJobHandler;
   test: TestJobHandler;
   balance: BalanceJobHandler;
+  catalogSync: CatalogSyncJobHandler;
 }): Promise<{ stop: () => Promise<void> }> {
   const boss = await getBoss();
 
@@ -221,6 +253,19 @@ export async function startKeyJobsWorker(handlers: {
       payload: job.data as { keyId: string },
     }));
     return handlers.balance(batch);
+  });
+
+  // Catalog sync (Story 2.2): payload-less batch-1 work + the daily cron
+  // schedule (first pg-boss cron use — scheduling stays in the queue adapter).
+  await boss.work<Record<string, unknown>>(CATALOG_SYNC_QUEUE, { batchSize: 1 }, async (jobs: Job<Record<string, unknown>>[]) => {
+    const batch = jobs.map((job: Job<Record<string, unknown>>) => ({ jobId: job.id }));
+    await handlers.catalogSync(batch);
+  });
+  // The daily cron is pinned to UTC — otherwise "03:07" silently drifts with
+  // the host timezone (pg-boss v12 ScheduleOptions.tz).
+  await boss.schedule(CATALOG_SYNC_QUEUE, CATALOG_SYNC_CRON, null, {
+    ...CATALOG_SYNC_SEND_OPTIONS,
+    tz: "UTC",
   });
 
   return {

@@ -1,0 +1,23 @@
+{
+  "code": 200,
+  "message": "OK",
+  "data": [
+    {
+      "id": "wavespeed-ai/z-image/turbo",
+      "name": "Z-Image Turbo (fixture)",
+      "modality": "image",
+      "pricing": {
+        "price": 0.02,
+        "currency": "USD"
+      }
+    },
+    {
+      "id": "wavespeed-ai/qwen-image/text-to-image",
+      "name": "Qwen-Image (fixture)",
+      "modality": "image"
+    },
+    {
+      "name": "Entrée sans identifiant (fixture) — ignorée par l'adaptateur"
+    }
+  ]
+}

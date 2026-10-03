@@ -1,32 +1,60 @@
 /**
  * Per-process provider registry (Story 1.3). The worker composition root
- * registers the two adapters; web never registers or calls a provider port
- * (no client-side provider calls, no web-side key use).
+ * registers the two adapters; web never calls a provider port (no client-side
+ * provider calls, no web-side key use).
+ *
+ * Story 2.2: the registered value grows from the bare `ProviderPort` to a
+ * `ProviderModule` — the port plus the adapter-level catalog fetch and the
+ * adapter-exported parameter schema (AD-10: the schema authority lives in the
+ * adapter). The worker registers the full modules and runs `fetchCatalog`
+ * inside the catalog-sync job; the web process registers the same module
+ * objects (composition root src/adapters/providers/register.ts) but NEVER
+ * calls `fetchCatalog` — no key, no provider call from web. `getProviderPort`
+ * keeps serving the port view to the Story 1.3/1.4 key handlers (Story 2.1's
+ * `GenerationRequest.providerModelId` comment points here).
  */
+import type { ProviderCatalogSnapshot, ParameterSchema } from "../../ports/catalog.port";
 import type { ProviderPort } from "../../ports/provider.port";
 
 import { isProviderId, type ProviderId } from "./catalog";
 
 const PROVIDER_REGISTRY_KEY = "__nova_providerRegistry__";
 
-type ProviderRegistry = Partial<Record<ProviderId, ProviderPort>>;
+/**
+ * One provider's adapter surface: the generation port (Story 2.1, untouched)
+ * plus the Story 2.2 catalog concerns. `fetchCatalog(null)` is valid for
+ * keyless (public) endpoints; `getParameterSchema` returns the closed
+ * schema for a synced model id, or null when the adapter has none.
+ */
+export interface ProviderModule {
+  port: ProviderPort;
+  fetchCatalog(key: string | null): Promise<ProviderCatalogSnapshot>;
+  getParameterSchema(providerModelId: string): ParameterSchema | null;
+}
+
+type ProviderRegistry = Partial<Record<ProviderId, ProviderModule>>;
 
 interface RegistryGlobal {
   __nova_providerRegistry__?: ProviderRegistry;
 }
 
-export function registerProvider(id: ProviderId, port: ProviderPort): void {
+export function registerProvider(id: ProviderId, providerModule: ProviderModule): void {
   const registry = ((globalThis as RegistryGlobal)[PROVIDER_REGISTRY_KEY] ??= {});
-  registry[id] = port;
+  registry[id] = providerModule;
 }
 
 /** Throws when the provider id is unknown to the catalog or unregistered. */
-export function getProviderPort(provider: string): ProviderPort {
-  const port = ((globalThis as RegistryGlobal)[PROVIDER_REGISTRY_KEY] ??= {})[
+export function getProviderModule(provider: string): ProviderModule {
+  const providerModule = ((globalThis as RegistryGlobal)[PROVIDER_REGISTRY_KEY] ??= {})[
     provider as ProviderId
   ];
-  if (!port || !isProviderId(provider)) {
-    throw new Error(`Provider port not registered for "${provider}". Register the adapter in the worker composition root (src/worker/index.ts).`);
+  if (!providerModule || !isProviderId(provider)) {
+    throw new Error(`Provider module not registered for "${provider}". Register the adapter in the composition roots (src/worker/index.ts, src/adapters/providers/register.ts).`);
   }
-  return port;
+  return providerModule;
+}
+
+/** Port view for the Story 1.3/1.4 key handlers — the module's generation port. */
+export function getProviderPort(provider: string): ProviderPort {
+  return getProviderModule(provider).port;
 }

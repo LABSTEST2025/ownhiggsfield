@@ -20,3 +20,10 @@ Fixture → endpoint mapping (the recorded verification, Story 1.3 practice):
 - `openrouter/videos-submit-202.json` — POST /api/v1/videos
 - `openrouter/videos-poll-*.json` — GET /api/v1/videos/{id}
 - `openrouter/chat-completions-200.json` — POST /api/v1/chat/completions
+- `openrouter/models-200.json` — GET /api/v1/models (PUBLIC, keyless —
+  verified live 2026-10-03; `architecture.output_modalities` filter +
+  string-decimal `pricing` mapping, Story 2.2)
+- `wavespeed/models-200.json` — GET /api/v3/models (Bearer REQUIRED — keyless
+  verified 401; ASSUMED envelope/entry shape, To-verify on first live sync:
+  envelope `code` 200, entry `{ id, name, modality, pricing: { price, currency } }`,
+  Story 2.2)

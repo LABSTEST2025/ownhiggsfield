@@ -1,0 +1,106 @@
+/**
+ * Catalog port (Story 2.2) — the single definition of the synced-catalog
+ * vocabulary. Defined BEFORE any adapter/implementation code (AD-2 discipline,
+ * same file-first practice as Story 2.1's ProviderPort).
+ *
+ * Two concerns, one file:
+ *  - `CatalogSource` (adapter-side): `fetchCatalog` pulls a provider's model
+ *    catalog over its public/keyed API and returns a neutral snapshot. It is
+ *    deliberately NOT a `ProviderPort` method — Story 2.1 fixed the v1 port
+ *    shape ("extend, don't re-shape"); catalog/pricing fetch is a system-job
+ *    concern, reached through the `ProviderModule` registry value instead.
+ *  - `CatalogStore` (persistence-side): the idempotent, additive-safe write
+ *    path (upsert by (provider, providerModelId), soft-deactivate absent
+ *    models, NEVER delete) plus the core read paths (active models, staleness).
+ *
+ * AD-10: catalog rows carry DISPLAY metadata only (label, modality, price).
+ * They never validate parameters — the adapter-exported `ParameterSchema`
+ * (also pinned here) is the single validation authority; the generic core
+ * validator (src/core/providers/validate.ts) runs over schema DATA.
+ */
+import type { MicroUsdInt } from "../core/shared/micro-usd";
+
+/** Closed modality of a synced catalog row (video arrives with Story 2.5). */
+export type CatalogModality = "image" | "video";
+
+/**
+ * One model as fetched from a provider API. `priceMicroUsd` was converted
+ * from the provider USD float EXACTLY ONCE at the adapter edge (round
+ * half-even via `microsFromUsd`); `rawPricing` retains the verbatim provider
+ * pricing payload alongside for Story 2.3's estimator/reconciliation.
+ */
+export interface SyncedModel {
+  /** Provider-side model path/id ("openrouter/…", "wavespeed-ai/…"). */
+  providerModelId: string;
+  /** Human label (provider name when exposed, else the id). */
+  label: string;
+  modality: CatalogModality;
+  /** null when the provider payload carries no usable price. */
+  priceMicroUsd: MicroUsdInt | null;
+  /** Verbatim provider pricing payload (never re-parsed for money decisions). */
+  rawPricing: unknown;
+}
+
+/** One provider's catalog as of a fetch (the adapter's `fetchCatalog` output). */
+export interface ProviderCatalogSnapshot {
+  provider: string;
+  models: SyncedModel[];
+  /** When the fetch completed (the store bumps `providers.synced_at` with it). */
+  fetchedAt: Date;
+}
+
+/** Adapter-side fetch contract. `key` is null for keyless (public) endpoints. */
+export type CatalogSource = {
+  fetchCatalog(key: string | null): Promise<ProviderCatalogSnapshot>;
+};
+
+/**
+ * One active catalog row as read by core consumers (the Créer surface).
+ * Display metadata only — no schema, no validation authority (AD-10).
+ */
+export interface CatalogModelRow {
+  provider: string;
+  providerModelId: string;
+  label: string;
+  modality: CatalogModality;
+  priceMicroUsd: MicroUsdInt | null;
+}
+
+/**
+ * Catalog persistence port. Write path contract: `replaceProviderCatalog`
+ * upserts every model of the snapshot by (provider, providerModelId), bumps
+ * the provider's `synced_at`, and soft-deactivates (`is_active: false`) the
+ * models absent from the snapshot — never deletes. The caller invokes it only
+ * after a successful fetch, so a failed provider fetch never touches the
+ * previous catalog.
+ */
+export interface CatalogStore {
+  replaceProviderCatalog(provider: string, models: SyncedModel[]): Promise<void>;
+
+  /** Active rows of one modality (newest sync), for the Créer surface. */
+  listActiveModels(modality: CatalogModality): Promise<CatalogModelRow[]>;
+
+  /**
+   * True when no provider row carries a `synced_at` within the freshness
+   * window (empty catalog or a deployment-day stale one) — the worker's
+   * first-run bootstrap uses it to enqueue an immediate sync.
+   */
+  isCatalogStale(): Promise<boolean>;
+}
+
+/**
+ * Closed parameter-field vocabulary (AD-10 — the schema the ADAPTER exports is
+ * the single validation authority). Closed ids keep the chips row generic: the
+ * core validator and the chips component interpret this data, never a
+ * hand-built per-form validation. Serializable end to end (server → client
+ * props). `label` is the French label shown on the chip.
+ */
+export type ParameterField =
+  | { id: "ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
+  | { id: "duration"; label: string; kind: "select"; options: readonly string[]; default: string }
+  | { id: "output_count"; label: string; kind: "number"; min: number; max: number; default: number };
+
+/** A model's parameter schema — adapter-exported, closed, serializable. */
+export interface ParameterSchema {
+  readonly fields: readonly ParameterField[];
+}

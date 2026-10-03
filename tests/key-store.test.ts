@@ -147,4 +147,24 @@ describe("key store adapter (Story 1.3)", () => {
     expect(chains[0]!.methods).toEqual(["update", "set", "where"]);
     expect(chains[1]!.methods).toEqual(["update", "set", "where"]);
   });
+
+  it("findAnyActiveKeyByProvider (Story 2.2) filters provider+active, newest first, full worker record", async () => {
+    // The real drizzle query must be executed by a test: dropping the active
+    // filter or the vault columns would silently break the WaveSpeed sync
+    // (handler skips, all suites green) — mirror of the getEncryptedRecord pin.
+    const { db, chains } = makeFakeDb([[{ ...ROW, status: "active" }]]);
+    const store = createDrizzleKeyStore(db);
+    const record = await store.findAnyActiveKeyByProvider("openrouter");
+    expect(record).toMatchObject({
+      id: ROW.id,
+      provider: "openrouter",
+      ciphertext: "Y2lwaGVydGV4dA==",
+      wrappedDataKey: "d3JhcHBlZA==",
+    });
+    expect(chains[0]!.methods).toEqual(["select", "from", "where", "orderBy", "limit"]);
+
+    const noKey = makeFakeDb([[]]);
+    const store2 = createDrizzleKeyStore(noKey.db);
+    await expect(store2.findAnyActiveKeyByProvider("wavespeed")).resolves.toBeNull();
+  });
 });

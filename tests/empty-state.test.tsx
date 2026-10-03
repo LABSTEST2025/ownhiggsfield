@@ -44,6 +44,9 @@ function makeKey(status: SafeKeyRecord["status"]): SafeKeyRecord {
 }
 
 const { registerAuthGateway } = await import("../src/core/auth/registry");
+const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
+const { registerProvider } = await import("../src/core/providers/registry");
+const { microUsd } = await import("../src/core/shared/micro-usd");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -110,16 +113,91 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     expect(html).not.toContain("Prêt à créer");
   });
 
-  it("renders the neutral placeholder when an active key is connected (no misleading Connect CTA)", async () => {
+  it("renders the neutral placeholder when an active key is connected but the catalog is empty (Story 2.2)", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
     listKeysMock.mockResolvedValue([makeKey("active")]);
+    registerCatalogStore({
+      replaceProviderCatalog: vi.fn(),
+      listActiveModels: vi.fn(async () => []),
+      isCatalogStale: vi.fn(async () => true),
+    });
 
     const html = await renderCreer();
-    expect(html).toContain("Prêt à créer");
-    expect(html).toContain("Votre clé est connectée");
+    expect(html).toContain("Catalogue en cours de synchronisation…");
     expect(html).not.toContain("Connect / Clés");
     expect(html).not.toContain("<a");
+  });
+
+  it("renders the parameter chips when an active key + synced catalog exist (Story 2.2)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    listKeysMock.mockResolvedValue([makeKey("active")]);
+    registerCatalogStore({
+      replaceProviderCatalog: vi.fn(),
+      listActiveModels: vi.fn(async () => [
+        {
+          provider: "openrouter",
+          providerModelId: "openrouter/z-image-fixture",
+          label: "Z-Image Fixture",
+          modality: "image" as const,
+          priceMicroUsd: microUsd(10_000),
+        },
+      ]),
+      isCatalogStale: vi.fn(async () => false),
+    });
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task",
+        poll: async () => ({ status: "completed" as const, outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => {
+        throw new Error("web never fetches the catalog");
+      },
+      getParameterSchema: () => ({
+        fields: [
+          { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
+        ],
+      }),
+    });
+
+    const html = await renderCreer();
+    // The chips row is the surface — no misleading Connect CTA, no placeholder.
+    expect(html).toContain("Modèle");
+    expect(html).toContain("Z-Image Fixture");
+    expect(html).toMatch(/<option[^>]*>1:1<\/option>/);
+    expect(html).not.toContain("Connect / Clés");
+    expect(html).not.toContain("<a");
+  });
+
+  it("renders the info line when models exist but the catalog is stale (Story 2.2)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    listKeysMock.mockResolvedValue([makeKey("active")]);
+    registerCatalogStore({
+      replaceProviderCatalog: vi.fn(),
+      listActiveModels: vi.fn(async () => [
+        {
+          provider: "openrouter",
+          providerModelId: "openrouter/z-image-fixture",
+          label: "Z-Image Fixture",
+          modality: "image" as const,
+          priceMicroUsd: microUsd(10_000),
+        },
+      ]),
+      isCatalogStale: vi.fn(async () => true),
+    });
+
+    const html = await renderCreer();
+    // Models exist but the catalog is stale — the info line replaces the
+    // chips (the || isCatalogStale() half of the branch, never short-circuited).
+    expect(html).toContain("Catalogue en cours de synchronisation…");
+    expect(html).not.toContain("Z-Image Fixture");
+    expect(html).not.toContain("Connect / Clés");
   });
 });
 

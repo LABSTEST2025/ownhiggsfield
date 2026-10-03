@@ -63,6 +63,10 @@ const CALLER_RULES: Rule[] = FORBIDDEN_RULES.slice(0, 7);
 //   4. src/app/api/keys/route.ts + src/app/actions/keys.ts — the key surfaces
 //      execute outside the render path, so they register the session +
 //      key/jobs ports via the two register modules themselves (Story 1.3).
+//   5. src/app/layout.tsx — extended in Story 2.2 with the side-effect import
+//      of '@/adapters/providers/register' (the two provider modules — the web
+//      process reads adapter parameter schemas through the registry, it never
+//      calls fetchCatalog).
 // Only the adapters group opens for these files, and only these exact modules:
 // anything else importing adapters stays a violation.
 const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
@@ -72,12 +76,12 @@ const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
   },
   {
     file: /src[\\/]app[\\/]layout\.tsx$/,
-    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence|providers)\/register$/,
   },
   {
     file: /src[\\/]worker[\\/]index\.ts$/,
     allowedSource:
-      /(?:@\/|\.{1,2}\/)adapters\/(?:persistence\/register|queue\/pg-boss-queue|openrouter\/adapter|wavespeed\/adapter)$/,
+      /(?:@\/|\.{1,2}\/)adapters\/(?:persistence\/register|queue\/pg-boss-queue|openrouter\/module|wavespeed\/module)$/,
   },
   {
     file: /src[\\/]app[\\/](?:api[\\/]keys[\\/]route\.ts|actions[\\/]keys\.ts)$/,
@@ -185,7 +189,8 @@ describe("hexagonal boundary (src/core purity)", () => {
         allow,
       ),
     ).toHaveLength(1);
-    // The layout may only import the register modules, not the auth instance.
+    // The layout may only import the register modules — not the auth
+    // instance, nor a provider module file directly.
     expect(
       findCoreBoundaryViolations(
         [
@@ -193,11 +198,15 @@ describe("hexagonal boundary (src/core purity)", () => {
             path: "src/app/layout.tsx",
             content: "import { auth } from '@/adapters/auth/better-auth';\n",
           },
+          {
+            path: "src/app/layout.tsx",
+            content: "import { createOpenRouterModule } from '@/adapters/openrouter/module';\n",
+          },
         ],
         CALLER_RULES,
         allow,
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     // The worker root may import the four composition modules only.
     expect(
       findCoreBoundaryViolations(
@@ -255,10 +264,14 @@ describe("hexagonal boundary (src/core purity)", () => {
             content: "import '@/adapters/persistence/register';\n",
           },
           {
+            path: "src/app/layout.tsx",
+            content: "import '@/adapters/providers/register';\n",
+          },
+          {
             path: "src/worker/index.ts",
             content: [
-              "import { createOpenRouterAdapter } from '../adapters/openrouter/adapter';\n",
-              "import { createWaveSpeedAdapter } from '../adapters/wavespeed/adapter';\n",
+              "import { createOpenRouterModule } from '../adapters/openrouter/module';\n",
+              "import { createWaveSpeedModule } from '../adapters/wavespeed/module';\n",
               "import { startKeyJobsWorker } from '../adapters/queue/pg-boss-queue';\n",
               "import '../adapters/persistence/register';\n",
             ].join(""),
@@ -282,12 +295,14 @@ describe("hexagonal boundary (src/core purity)", () => {
 
   it("pins the root layout's register side-effect imports (port registration)", () => {
     // The port registrations ride side-effect imports in the root layout
-    // (boundary exceptions #2 and #3). A plausible cleanup would delete them
-    // — and every server render or key mutation would throw "not registered"
-    // with all suites green. Pinned here so the cleanup cannot pass unnoticed.
+    // (boundary exceptions #2 and #3, extended with the provider modules in
+    // Story 2.2). A plausible cleanup would delete them — and every server
+    // render or key mutation would throw "not registered" with all suites
+    // green. Pinned here so the cleanup cannot pass unnoticed.
     const layout = readFileSync(resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
     expect(layout).toMatch(/import\s+['"]@\/adapters\/auth\/register['"]/);
     expect(layout).toMatch(/import\s+['"]@\/adapters\/persistence\/register['"]/);
+    expect(layout).toMatch(/import\s+['"]@\/adapters\/providers\/register['"]/);
   });
 
   it("reports a violation naming the file when core imports an adapter", () => {

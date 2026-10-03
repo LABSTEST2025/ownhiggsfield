@@ -1,0 +1,172 @@
+/**
+ * Story 2.2 — CatalogStore Drizzle adapter over a scripted mock db (house
+ * idiom of tests/key-store.test.ts): replaceProviderCatalog upserts the
+ * provider row (synced_at bump) then the models, soft-deactivates the models
+ * absent from the payload (never deletes), listActiveModels filters active
+ * rows of one modality, isCatalogStale reads the freshness window.
+ *
+ * The fake db records method NAMES and ARGUMENTS (Story 2.2 review patch):
+ * chain-shape assertions alone cannot catch a regressed deactivation
+ * predicate (set isActive:true, inverted/dropped notInArray) or an upsert
+ * missing the price columns — arguments can.
+ */
+import { describe, expect, it } from "vitest";
+
+// The persistence adapter module graph reads DATABASE_URL at import time
+// (db.ts requireEnv posture) — set a dummy value before the dynamic import;
+// the fake db passed to the factory never opens a connection.
+process.env.DATABASE_URL = process.env.DATABASE_URL ?? "postgres://test:test@localhost:5432/test";
+
+interface Chain {
+  methods: string[];
+  /** First argument of every method call, aligned with `methods`. */
+  args: unknown[];
+}
+
+function makeFakeDb(results: unknown[]): { db: any; chains: Chain[] } {
+  const chains: Chain[] = [];
+  let step = 0;
+  function start(name: string): any {
+    const methods: string[] = [name];
+    const args: unknown[] = [];
+    const chain: Chain = { methods, args };
+    chains.push(chain);
+    function node(): any {
+      return new Proxy(function () {}, {
+        get(_target, prop) {
+          if (prop === "then") {
+            return (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+              Promise.resolve(results[step++]).then(resolve, reject);
+          }
+          if (prop === "catch") {
+            return (reject: (e: unknown) => unknown) => Promise.resolve(results[step++]).catch(reject);
+          }
+          return (...callArgs: unknown[]) => {
+            methods.push(String(prop));
+            args.push(callArgs[0]);
+            return node();
+          };
+        },
+        apply() {
+          return node();
+        },
+      });
+    }
+    return node();
+  }
+  const db = {
+    insert: () => start("insert"),
+    select: () => start("select"),
+    update: () => start("update"),
+    delete: () => start("delete"),
+    // drizzle transaction: the callback receives the SAME recording proxy —
+    // the store must write provider row + models + deactivation on ONE tx.
+    transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(db),
+  };
+  return { db, chains };
+}
+
+const { createDrizzleCatalogStore } = await import("../src/adapters/persistence/catalog-store");
+
+const MODEL_A = {
+  providerModelId: "openrouter/z-image-fixture",
+  label: "Z-Image Fixture",
+  modality: "image" as const,
+  priceMicroUsd: 10_000 as never,
+  rawPricing: { image: "0.01" },
+};
+const MODEL_B = { ...MODEL_A, providerModelId: "wavespeed-ai/z-image/turbo", label: "Z-Image Turbo" };
+
+describe("catalog store adapter (Story 2.2)", () => {
+  it("replaceProviderCatalog upserts the provider row and every model, then deactivates absent ones", async () => {
+    // 1 transaction + 1 provider upsert + 2 model upserts + 1 deactivate update.
+    const { db, chains } = makeFakeDb([[], [], [], []]);
+    const store = createDrizzleCatalogStore(db);
+
+    await store.replaceProviderCatalog("openrouter", [MODEL_A, MODEL_B]);
+
+    // 1 provider upsert + 2 model upserts + 1 deactivate update, all inside
+    // ONE db.transaction (the fake db replays the callback on the same
+    // recording proxy — the statements below ran on that tx).
+    expect(chains).toHaveLength(4);
+    expect(chains[0]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
+    expect(chains[1]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
+    expect(chains[2]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
+    expect(chains[3]!.methods).toEqual(["update", "set", "where"]);
+
+    // Provider upsert bumps synced_at (a Date) — the replace contract.
+    // args[0] = the values object (the initial insert(table) call is the
+    // chain's name, not a recorded arg); args[1] = the conflict set.
+    const providerValues = chains[0]!.args[0] as Record<string, unknown>;
+    expect(providerValues.providerId).toBe("openrouter");
+    expect(providerValues.syncedAt).toBeInstanceOf(Date);
+
+    // Model upserts carry the full payload (a dropped price column would
+    // starve the Story 2.3 estimator while every suite stays green).
+    const modelValues = chains[1]!.args[0] as Record<string, unknown>;
+    expect(modelValues).toMatchObject({
+      providerId: "openrouter",
+      providerModelId: MODEL_A.providerModelId,
+      label: MODEL_A.label,
+      modality: "image",
+      isActive: true,
+      priceMicroUsd: 10_000,
+      rawPricing: { image: "0.01" },
+    });
+    expect((chains[1]!.args[0] as Record<string, unknown>).lastSyncedAt).toBeInstanceOf(Date);
+
+    // The deactivation sets isActive FALSE (never true, never a delete) and
+    // carries a where predicate (the notInArray-scoped SQL — opaque object,
+    // asserted present).
+    expect(chains[3]!.args[0]).toEqual({ isActive: false });
+    expect(chains[3]!.args[1]).toBeDefined();
+  });
+
+  it("an empty payload deactivates the whole provider catalog (no notInArray predicate)", async () => {
+    const { db, chains } = makeFakeDb([[], []]);
+    const store = createDrizzleCatalogStore(db);
+
+    await store.replaceProviderCatalog("openrouter", []);
+
+    expect(chains).toHaveLength(2);
+    expect(chains[0]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
+    expect(chains[1]!.methods).toEqual(["update", "set", "where"]);
+    expect(chains[1]!.args[0]).toEqual({ isActive: false });
+  });
+
+  it("listActiveModels returns active rows of the requested modality, ordered provider+label", async () => {
+    const row = {
+      provider: "openrouter",
+      providerModelId: MODEL_A.providerModelId,
+      label: MODEL_A.label,
+      modality: "image",
+      priceMicroUsd: 10_000,
+    };
+    const { db, chains } = makeFakeDb([[row]]);
+    const store = createDrizzleCatalogStore(db);
+
+    const rows = await store.listActiveModels("image");
+    expect(rows).toEqual([row]);
+    // Deterministic chip order across syncs (Story 2.2 review patch).
+    expect(chains[0]!.methods).toEqual(["select", "from", "where", "orderBy"]);
+  });
+
+  it("isCatalogStale is true with no provider row or a stale sync, false with a fresh one", async () => {
+    const empty = makeFakeDb([[]]);
+    const store1 = createDrizzleCatalogStore(empty.db);
+    await expect(store1.isCatalogStale()).resolves.toBe(true);
+
+    const fresh = makeFakeDb([[{ syncedAt: new Date(Date.now() - 60_000) }]]);
+    const store2 = createDrizzleCatalogStore(fresh.db);
+    await expect(store2.isCatalogStale()).resolves.toBe(false);
+
+    const stale = makeFakeDb([[{ syncedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) }]]);
+    const store3 = createDrizzleCatalogStore(stale.db);
+    await expect(store3.isCatalogStale()).resolves.toBe(true);
+
+    // synced_at null (created, never synced) counts as stale.
+    const neverSynced = makeFakeDb([[{ syncedAt: null }]]);
+    const store4 = createDrizzleCatalogStore(neverSynced.db);
+    await expect(store4.isCatalogStale()).resolves.toBe(true);
+  });
+});

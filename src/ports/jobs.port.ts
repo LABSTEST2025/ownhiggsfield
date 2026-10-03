@@ -12,6 +12,10 @@
  *    handler's return value in pgboss.job.output); the web reads it through
  *    getBalanceJobResult and the row is swept by retention (deleteAfterSeconds).
  *    Transient infra transit — no domain table ever holds a balance (AD-10).
+ *  - catalog-sync (Story 2.2): the daily catalog sync — scheduled as a cron
+ *    (03:07 UTC) by the queue adapter at worker start, plus immediate boot
+ *    bootstrap enqueues. No payload, no key material (keyId resolution +
+ *    decryption happen inside the handler).
  */
 import type { ProviderErrorCode } from "../core/errors";
 import type { MicroUsdInt } from "../core/shared/micro-usd";
@@ -31,6 +35,11 @@ export interface KeyBalanceMessage {
   payload: { keyId: string };
 }
 
+/** Catalog sync carries no payload — the handler reads the registry itself. */
+export interface CatalogSyncMessage {
+  jobId: string;
+}
+
 export type IngestJobHandler = (batch: KeyIngestMessage[]) => Promise<void>;
 export type TestJobHandler = (batch: KeyTestMessage[]) => Promise<void>;
 
@@ -45,6 +54,9 @@ export type BalanceJobOutput =
   | { kind: "deleted" };
 
 export type BalanceJobHandler = (batch: KeyBalanceMessage[]) => Promise<BalanceJobOutput>;
+
+/** Catalog sync handler (Story 2.2): batch-1, never throws, keeps the catalog on error. */
+export type CatalogSyncJobHandler = (batch: CatalogSyncMessage[]) => Promise<void>;
 
 /** Closed read shape for the web's bounded poll of a balance job. */
 export type BalanceJobResult =
@@ -71,4 +83,11 @@ export interface JobsPort {
 
   /** Cancels queued/running ingest+test+balance jobs for this keyId (key deletion path). */
   cancelKeyJobs(keyId: string): Promise<void>;
+
+  /**
+   * Enqueues an immediate catalog sync (Story 2.2 first-run bootstrap): the
+   * worker calls this when the catalog is empty/stale at boot — the daily
+   * cron (03:07 UTC) alone would leave the catalog empty until then.
+   */
+  enqueueCatalogSync(): Promise<void>;
 }
