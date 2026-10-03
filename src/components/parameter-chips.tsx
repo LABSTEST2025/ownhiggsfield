@@ -2,8 +2,11 @@
 
 import { useState } from "react";
 
+import { estimateGeneration } from "@/core/cost/estimate";
 import { isProviderId, PROVIDER_CATALOG } from "@/core/providers/catalog";
 import { errorsByParameter, validateAgainstSchema } from "@/core/providers/validate";
+
+import { GenerateButton } from "@/components/generate-button";
 import type {
   CatalogModelRow,
   ParameterField,
@@ -25,7 +28,11 @@ import type {
  * the chip: warning border + ⚠ icon + a French explanation under the row —
  * never color-only, never removed.
  *
- * No Generate button, no prompt bar, no launch path (Stories 2.3–2.5).
+ * Story 2.3 mounts the Generate button under the chips/messages: the
+ * selected `CatalogModelRow` and the effective params feed the pure core
+ * estimator (`estimateGeneration` — the AD-5 sole-writer) on every chip
+ * change, synchronously, no network. No prompt bar, no launch path
+ * (Stories 2.4–2.5): the button is enabled-but-inert until Story 2.5.
  */
 
 export interface ParameterChipsProps {
@@ -122,6 +129,16 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
   const validation = schema ? validateAgainstSchema(schema, params) : ({ ok: true } as const);
   const messages = validation.ok ? {} : errorsByParameter(validation.errors);
 
+  // Story 2.3: the live estimate — the selected row's per-output price × the
+  // effective output count, recomputed synchronously on every chip change
+  // (pure core call, no network). No selected row (empty model list) or an
+  // unpriced row degrades to the « Prix indisponible » fallback, never a
+  // crash and never a locally re-derived price (AD-5 sole-writer).
+  const selectedModel = models.find((model) => model.providerModelId === modelId) ?? null;
+  const estimate = selectedModel
+    ? estimateGeneration(selectedModel, params)
+    : ({ kind: "unpriced" } as const);
+
   const groups: { provider: string; label: string; models: CatalogModelRow[] }[] = [];
   for (const model of models) {
     const group = groups.find((entry) => entry.provider === model.provider);
@@ -203,6 +220,10 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
           ))}
         </ul>
       )}
+      {/* Story 2.3: the Generate button with the live cost estimate inside
+          (label/gating/warning matrix in generate-button.tsx). Inert until
+          Story 2.5 — no onClick, no launch path yet. */}
+      <GenerateButton estimate={estimate} />
     </div>
   );
 }

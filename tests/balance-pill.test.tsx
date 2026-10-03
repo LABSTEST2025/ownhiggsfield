@@ -31,6 +31,8 @@ const VALUE_VIEW = {
 
 const LOW_VIEW = { ...VALUE_VIEW, micros: microUsd(950_000), lowBalance: true };
 
+const WHOLE_VIEW = { ...VALUE_VIEW, micros: microUsd(12_000_000) };
+
 const NOT_EXPOSED_VIEW = { state: "not-exposed" as const };
 
 const UNAVAILABLE_VIEW = { state: "unavailable" as const };
@@ -61,6 +63,16 @@ describe("BalancePill (Story 1.4)", () => {
     expect(html).toContain("size-[7px]");
     expect(html).toContain("Solde · openrouter · OpenRouter principal");
     expect(html).not.toContain("Solde bas");
+  });
+
+  it("pins the whole-dollar balance display (shared formatUsd change): exact strings, no « ,00 » tail", () => {
+    const html = render(WHOLE_VIEW);
+    // Accessible name and display string both show « 12 $ » — the integral
+    // branch of formatUsd (Story 2.3 golden « il manque 4 $ ») must not
+    // regress the pill into « 12,00 $ ».
+    expect(html).toMatch(/Solde · openrouter · OpenRouter principal · 12\s\$/);
+    expect(html).toMatch(/12\s\$/);
+    expect(html).not.toMatch(/12,00/);
   });
 
   it("renders the low-balance state with warning color + ⚠ icon + label (never color-only)", () => {

@@ -48,9 +48,16 @@ export function microsFromUsd(amount: number): MicroUsdInt {
  * Product copy is French and every number is rendered in a monospace face.
  */
 export function formatUsd(micros: MicroUsdInt, locale: string = "fr-FR"): string {
+  const usd = microsToUsd(micros);
   return new Intl.NumberFormat(locale, {
     style: "currency",
     currency: "USD",
     currencyDisplay: "narrowSymbol",
-  }).format(microsToUsd(micros));
+    // Sub-cent precision up to milli-dollars (Story 2.3 golden estimate
+    // label « Générer · 0,019 $ ») and whole amounts without a « ,00 »
+    // tail (Story 2.3 golden shortfall « il manque 4 $ »); cent amounts
+    // keep their two decimals (Story 1.4 golden « 12,40 $ »).
+    minimumFractionDigits: Number.isInteger(usd) ? 0 : 2,
+    maximumFractionDigits: 3,
+  }).format(usd);
 }

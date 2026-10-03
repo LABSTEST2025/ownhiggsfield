@@ -16,6 +16,15 @@ describe("MicroUsdInt", () => {
     expect(formatUsd(microUsd(12_400_000)).replace(/\s/g, " ")).toBe("12,40 $");
   });
 
+  it("keeps two decimals for cent amounts, adds a third for sub-cent micros (Story 2.3 golden « 0,019 $ »)", () => {
+    expect(formatUsd(microUsd(950_000)).replace(/\s/g, " ")).toBe("0,95 $");
+    expect(formatUsd(microUsd(19_000)).replace(/\s/g, " ")).toBe("0,019 $");
+  });
+
+  it("drops the « ,00 » tail on whole amounts (Story 2.3 golden shortfall « 4 $ »)", () => {
+    expect(formatUsd(microUsd(4_000_000)).replace(/\s/g, " ")).toBe("4 $");
+  });
+
   it("rejects non-integer and negative amounts", () => {
     expect(() => microUsd(1.5)).toThrow(RangeError);
     expect(() => microUsd(-1)).toThrow(RangeError);

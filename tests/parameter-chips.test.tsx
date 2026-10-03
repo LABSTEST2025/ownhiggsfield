@@ -6,8 +6,14 @@
  * helpers the component renders from (house idiom: extracted logic is
  * unit-tested, markup is SSR-pinned).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
+
+// The mounted Generate button reuses the balance read path (balance-pill
+// idiom): the real action is never called in tests — mocked before import.
+vi.mock("@/app/actions/keys", () => ({
+  balanceSnapshotAction: vi.fn(async () => ({ ok: true, data: null })),
+}));
 
 import { microUsd } from "../src/core/shared/micro-usd";
 import type { CatalogModelRow, ParameterSchema } from "../src/ports/catalog.port";
@@ -190,5 +196,30 @@ describe("ParameterChips (Story 2.2)", () => {
     expect(providerLabel("openrouter")).toBe("OpenRouter");
     expect(providerLabel("wavespeed")).toBe("WaveSpeedAI");
     expect(providerLabel("future-provider")).toBe("future-provider");
+  });
+});
+
+describe("ParameterChips — Story 2.3: the mounted Generate button", () => {
+  it("mounts under the row with the live estimate of the selected row + effective params", () => {
+    // MODEL_OR first (selected), price 10 000 micros, output_count default 1
+    // → « Générer · 0,01 $ »; changing the count re-derives through the core
+    // estimator (10 000 × 3), never a local re-computation.
+    expect(render()).toMatch(/Générer/);
+    expect(render()).toMatch(/0,01\s\$/);
+    const counted = render({ initialValues: { output_count: 3 } });
+    expect(counted).toMatch(/0,03\s\$/);
+    expect(counted).not.toMatch(/0,01\s\$/);
+    // The accent button shape per DESIGN.md §4.2.
+    expect(render()).toContain("bg-accent");
+    expect(render()).toContain("font-mono opacity-75");
+  });
+
+  it("an unpriced selected model renders the disabled « Prix indisponible » fallback", () => {
+    const html = render({ models: [MODEL_WS] });
+    expect(html).toContain("Prix indisponible");
+    // The disabled attribute itself (house pin), not a weak substring any
+    // occurrence (e.g. a class name) would satisfy.
+    expect(html).toContain('disabled=""');
+    expect(html).not.toMatch(/Générer/);
   });
 });
