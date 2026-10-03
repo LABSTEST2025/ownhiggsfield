@@ -46,7 +46,7 @@ development_status:
   epic-2: in-progress
   2-1-connecteurs-contrat-providerport: done
   2-2-catalogue-synchronisé-formulaires-de-paramètres: done
-  2-3-estimation-de-coût-live-dans-le-bouton-générer: backlog
+  2-3-estimation-de-coût-live-dans-le-bouton-générer: done
   2-4-prompt-bar-avec-références-typées: backlog
   2-5-lancement-serveur-cycle-de-vie-des-jobs: backlog
   2-6-suivi-live-job-strip-cartes-5-états-notification: backlog
