@@ -38,7 +38,7 @@ development_status:
   epic-1: in-progress
   1-1-scaffold-hexagonal-déploiement-eu: done
   1-2-connexion-opérateur-compte-unique: done
-  1-3-ajout-et-test-immédiat-d-une-clé-api: backlog
+  1-3-ajout-et-test-immédiat-d-une-clé-api: done
   1-4-solde-live-dans-la-balance-pill: backlog
   1-5-empty-state-de-premier-lancement: backlog
   epic-1-retrospective: optional
