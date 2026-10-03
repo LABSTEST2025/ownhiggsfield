@@ -1,0 +1,3233 @@
+diff --git a/.env.example b/.env.example
+index 306fb7d..43c4954 100644
+--- a/.env.example
++++ b/.env.example
+@@ -17,6 +17,16 @@ PORT=3000
+ HOSTNAME=127.0.0.1
+ NODE_ENV=production
+ 
++# --- Authentification (Story 1.2, AD-8 — mieux-auth/better-auth 1.6) ---
++# Processus web uniquement (le worker ne gère aucune session).
++BETTER_AUTH_SECRET=replace-me
++BETTER_AUTH_URL=http://localhost:3000
++GOOGLE_CLIENT_ID=replace-me
++GOOGLE_CLIENT_SECRET=replace-me
++# Optionnel : durcit le compte unique — le premier compte doit alors
++# correspondre exactement à cet email. Laisser vide en dev bootstrap.
++NOVA_OPERATOR_EMAIL=
++
+ # --- Worker (pg-boss) ---
+ WORKER_CONCURRENCY=4
+ # Clé maîtresse du coffre : fournie uniquement via /etc/nova/nova-worker.env
+diff --git a/.npmrc b/.npmrc
+new file mode 100644
+index 0000000..521a9f7
+--- /dev/null
++++ b/.npmrc
+@@ -0,0 +1 @@
++legacy-peer-deps=true
+diff --git a/.vitest/json/output.json b/.vitest/json/output.json
+index 14dfbd1..3827071 100644
+--- a/.vitest/json/output.json
++++ b/.vitest/json/output.json
+@@ -1 +1 @@
+-{"numTotalTestSuites":3,"numPassedTestSuites":3,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":6,"numPassedTests":6,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"snapshot":{"added":0,"failure":false,"filesAdded":0,"filesRemoved":0,"filesRemovedList":[],"filesUnmatched":0,"filesUpdated":0,"matched":0,"total":0,"unchecked":0,"uncheckedKeysByFile":[],"unmatched":0,"updated":0,"didUpdate":false},"startTime":1790958226723,"success":true,"testResults":[{"assertionResults":[{"ancestorTitles":["logger redaction"],"fullName":"logger redaction redacts secret-named keys in meta and in child bindings","status":"passed","title":"redacts secret-named keys in meta and in child bindings","duration":9.65572800000001,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["logger redaction"],"fullName":"logger redaction redacts key-shaped string values wherever they appear (meta and message)","status":"passed","title":"redacts key-shaped string values wherever they appear (meta and message)","duration":1.6207969999999818,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["logger redaction"],"fullName":"logger redaction protects reserved record fields from meta clobbering","status":"passed","title":"protects reserved record fields from meta clobbering","duration":0.5087290000000166,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["logger redaction"],"fullName":"logger redaction serializes Error instances with name, message and stack","status":"passed","title":"serializes Error instances with name, message and stack","duration":6.078624999999988,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["logger redaction"],"fullName":"logger redaction does not throw on unserializable (circular) meta","status":"passed","title":"does not throw on unserializable (circular) meta","duration":1.788185999999996,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["createDefaultRedactor"],"fullName":"createDefaultRedactor redacts OpenRouter and Stripe-shaped values","status":"passed","title":"redacts OpenRouter and Stripe-shaped values","duration":3.4666799999999967,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]}],"startTime":1790958227365,"endTime":1790958227388.4668,"status":"passed","message":"","name":"/home/hermes/coding/ownhiggsfield-pi/tests/logger.test.ts"}]}
+\ No newline at end of file
++{"numTotalTestSuites":3,"numPassedTestSuites":3,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":6,"numPassedTests":6,"numFailedTests":0,"numPendingTests":0,"numTodoTests":0,"snapshot":{"added":0,"failure":false,"filesAdded":0,"filesRemoved":0,"filesRemovedList":[],"filesUnmatched":0,"filesUpdated":0,"matched":0,"total":0,"unchecked":0,"uncheckedKeysByFile":[],"unmatched":0,"updated":0,"didUpdate":false},"startTime":1790983496149,"success":true,"testResults":[{"assertionResults":[{"ancestorTitles":["requireEnv"],"fullName":"requireEnv throws with a .env.example pointer when the variable is missing","status":"passed","title":"throws with a .env.example pointer when the variable is missing","duration":26.447255999999925,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["requireEnv"],"fullName":"requireEnv throws with a .env.example pointer when the variable is blank","status":"passed","title":"throws with a .env.example pointer when the variable is blank","duration":58.05597400000033,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["requireEnv"],"fullName":"requireEnv returns the trimmed value when set","status":"passed","title":"returns the trimmed value when set","duration":3.9844050000001516,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["optionalEnv"],"fullName":"optionalEnv reads as unset when the variable is missing","status":"passed","title":"reads as unset when the variable is missing","duration":5.042815999999675,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["optionalEnv"],"fullName":"optionalEnv reads as unset when the variable is blank (bootstrap-friendly dev)","status":"passed","title":"reads as unset when the variable is blank (bootstrap-friendly dev)","duration":11.121226000000206,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]},{"ancestorTitles":["optionalEnv"],"fullName":"optionalEnv returns the trimmed value when set","status":"passed","title":"returns the trimmed value when set","duration":0.4663260000002083,"failureMessages":[],"meta":{},"tags":[],"benchmarks":[]}],"startTime":1790983500131,"endTime":1790983500242.4663,"status":"passed","message":"","name":"/home/hermes/coding/ownhiggsfield-pi/tests/env.test.ts"}]}
+\ No newline at end of file
+diff --git a/README.md b/README.md
+index fdc3983..688d934 100644
+--- a/README.md
++++ b/README.md
+@@ -37,6 +37,15 @@ npm run db:generate # génère une migration drizzle-kit (schéma dans src/adapt
+ npm run db:push     # pousse le schéma vers DATABASE_URL (dev jetable uniquement)
+ ```
+ 
++Note dépendances : `.npmrc` fixe `legacy-peer-deps=true` — les plages
++peerOptionnelles de better-auth 1.6 (`vitest ^2‖^3‖^4`) entrent en conflit
++avec la pile verrouillée (vitest 5) ; la décision validée garde vitest 5, donc
++`npm ci` doit reproduire ce drapeau (rôle du `.npmrc` committé). Conséquence :
++`vite` (pair de vitest 5, non installé par le mode legacy) et `pg` (driver
++requis par `drizzle-orm/node-postgres`) sont des dépendances explicites.
++`drizzle-orm` est sur `^0.45.2` — voir Spec Change Log de la story 1.2 (le
++pairage 0.31.4/0.31.11 était déjà cassé, `db:generate` inutilisable).
++
+ ## Développement local
+ 
+ Postgres **jetable** (docker ou branche Neon) — voir `deploy/README.md` :
+diff --git a/deploy/README.md b/deploy/README.md
+index 5220575..c43f2ca 100644
+--- a/deploy/README.md
++++ b/deploy/README.md
+@@ -25,6 +25,18 @@ Deux services systemd **sous deux utilisateurs distincts**, depuis
+ 
+ `nova-worker.env` porte la clé maîtresse du coffre à partir de la Story 1.3.
+ 
++### Authentification (Story 1.2)
++
++Le processus web porte les variables better-auth 1.6 (AD-8), documentées dans
++`nova-web.env.template` et `.env.example` : `BETTER_AUTH_SECRET`,
++`BETTER_AUTH_URL` (URL publique derrière le reverse proxy TLS),
++`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (OAuth Google, URI de redirection
++`<BETTER_AUTH_URL>/api/auth/callback/google` à enregistrer dans la console
++Google), et `NOVA_OPERATOR_EMAIL` (optionnel — durcit le compte unique en
++épinglant l'identité opérateur). Toutes sont lues via `requireEnv` : un
++processus web démarré sans elles échoue bruyamment. Le worker n'a besoin
++d'aucune variable d'authentification dans cette story.
++
+ ### Règle EnvironmentFile
+ 
+ `/etc/nova/nova-worker.env` est **root:root, mode 0600** : systemd (PID 1) le
+diff --git a/deploy/nova-web.env.template b/deploy/nova-web.env.template
+index ab26c34..5883a12 100644
+--- a/deploy/nova-web.env.template
++++ b/deploy/nova-web.env.template
+@@ -7,6 +7,15 @@ HOSTNAME=127.0.0.1
+ # Neon Postgres UE — sslmode=require (AD-7)
+ DATABASE_URL=postgres://user:password@ep-host.eu-central-1.aws.neon.tech/neondb?sslmode=require
+ 
++# Authentification better-auth 1.6 (Story 1.2, AD-8) — échoue bruyamment via
++# requireEnv si absent (src/adapters/auth/better-auth.ts).
++BETTER_AUTH_SECRET=replace-me
++BETTER_AUTH_URL=https://nova.exemple.fr
++GOOGLE_CLIENT_ID=replace-me
++GOOGLE_CLIENT_SECRET=replace-me
++# Optionnel — durcit le compte unique (compte opérateur épinglé).
++NOVA_OPERATOR_EMAIL=
++
+ # Scaleway Object Storage UE — bucket privé (AD-7)
+ SCALEWAY_S3_ENDPOINT=https://s3.fr-par.scw.cloud
+ SCALEWAY_S3_REGION=fr-par
+diff --git a/deploy/nova-worker.env.template b/deploy/nova-worker.env.template
+index 5e993f7..82b42a6 100644
+--- a/deploy/nova-worker.env.template
++++ b/deploy/nova-worker.env.template
+@@ -4,6 +4,9 @@
+ # install -o root -g root -m 0600 nova-worker.env.template /etc/nova/nova-worker.env
+ NODE_ENV=production
+ 
++# Aucune variable d'authentification (Story 1.2) : les sessions vivent dans le
++# processus web uniquement ; le worker ne déchiffre rien dans cette story.
++
+ # Neon Postgres UE — sslmode=require (AD-7)
+ DATABASE_URL=postgres://user:password@ep-host.eu-central-1.aws.neon.tech/neondb?sslmode=require
+ 
+diff --git a/drizzle/0000_romantic_ravenous.sql b/drizzle/0000_romantic_ravenous.sql
+new file mode 100644
+index 0000000..88b0eb8
+--- /dev/null
++++ b/drizzle/0000_romantic_ravenous.sql
+@@ -0,0 +1,52 @@
++CREATE TABLE "accounts" (
++	"id" text PRIMARY KEY NOT NULL,
++	"user_id" text NOT NULL,
++	"account_id" text NOT NULL,
++	"provider_id" text NOT NULL,
++	"access_token" text,
++	"refresh_token" text,
++	"id_token" text,
++	"access_token_expires_at" timestamp with time zone,
++	"refresh_token_expires_at" timestamp with time zone,
++	"scope" text,
++	"password" text,
++	"created_at" timestamp with time zone NOT NULL,
++	"updated_at" timestamp with time zone NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE "sessions" (
++	"id" text PRIMARY KEY NOT NULL,
++	"user_id" text NOT NULL,
++	"token" text NOT NULL,
++	"expires_at" timestamp with time zone NOT NULL,
++	"ip_address" text,
++	"user_agent" text,
++	"created_at" timestamp with time zone NOT NULL,
++	"updated_at" timestamp with time zone NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE "users" (
++	"id" text PRIMARY KEY NOT NULL,
++	"name" text NOT NULL,
++	"email" text NOT NULL,
++	"email_verified" boolean NOT NULL,
++	"image" text,
++	"created_at" timestamp with time zone NOT NULL,
++	"updated_at" timestamp with time zone NOT NULL
++);
++--> statement-breakpoint
++CREATE TABLE "verifications" (
++	"id" text PRIMARY KEY NOT NULL,
++	"identifier" text NOT NULL,
++	"value" text NOT NULL,
++	"expires_at" timestamp with time zone NOT NULL,
++	"created_at" timestamp with time zone NOT NULL,
++	"updated_at" timestamp with time zone NOT NULL
++);
++--> statement-breakpoint
++ALTER TABLE "accounts" ADD CONSTRAINT "accounts_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
++ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
++CREATE INDEX "accounts_user_id_idx" ON "accounts" USING btree ("user_id");--> statement-breakpoint
++CREATE UNIQUE INDEX "sessions_token_unique" ON "sessions" USING btree ("token");--> statement-breakpoint
++CREATE INDEX "sessions_user_id_idx" ON "sessions" USING btree ("user_id");--> statement-breakpoint
++CREATE UNIQUE INDEX "users_email_unique" ON "users" USING btree ("email");
+diff --git a/drizzle/README.md b/drizzle/README.md
+index 47ff15a..03712d5 100644
+--- a/drizzle/README.md
++++ b/drizzle/README.md
+@@ -7,4 +7,6 @@ Table conventions (locked):
+ - table names `snake_case` **plural**; TS field names `camelCase`
+ - primary keys: UUID v7 stored as `text`
+ - timestamps: `timestamptz`, UTC; ISO 8601 at API edges
+-- every table carries `user_id` from day one (arrives with Story 1.2)
++- every table carries `user_id` from day one (Story 1.2: the better-auth
++  tables already do — `sessions.user_id`, `accounts.user_id`; every future
++  domain table must carry the same column)
+diff --git a/drizzle/meta/0000_snapshot.json b/drizzle/meta/0000_snapshot.json
+new file mode 100644
+index 0000000..0e39bcb
+--- /dev/null
++++ b/drizzle/meta/0000_snapshot.json
+@@ -0,0 +1,366 @@
++{
++  "id": "68730b21-24e1-491e-8c98-53c616e64c33",
++  "prevId": "00000000-0000-0000-0000-000000000000",
++  "version": "7",
++  "dialect": "postgresql",
++  "tables": {
++    "public.accounts": {
++      "name": "accounts",
++      "schema": "",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true
++        },
++        "user_id": {
++          "name": "user_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "account_id": {
++          "name": "account_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "provider_id": {
++          "name": "provider_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "access_token": {
++          "name": "access_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "refresh_token": {
++          "name": "refresh_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "id_token": {
++          "name": "id_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "access_token_expires_at": {
++          "name": "access_token_expires_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "refresh_token_expires_at": {
++          "name": "refresh_token_expires_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "scope": {
++          "name": "scope",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "password": {
++          "name": "password",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        }
++      },
++      "indexes": {
++        "accounts_user_id_idx": {
++          "name": "accounts_user_id_idx",
++          "columns": [
++            {
++              "expression": "user_id",
++              "isExpression": false,
++              "asc": true,
++              "nulls": "last"
++            }
++          ],
++          "isUnique": false,
++          "concurrently": false,
++          "method": "btree",
++          "with": {}
++        }
++      },
++      "foreignKeys": {
++        "accounts_user_id_users_id_fk": {
++          "name": "accounts_user_id_users_id_fk",
++          "tableFrom": "accounts",
++          "tableTo": "users",
++          "columnsFrom": [
++            "user_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "policies": {},
++      "checkConstraints": {},
++      "isRLSEnabled": false
++    },
++    "public.sessions": {
++      "name": "sessions",
++      "schema": "",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true
++        },
++        "user_id": {
++          "name": "user_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "token": {
++          "name": "token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "ip_address": {
++          "name": "ip_address",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "user_agent": {
++          "name": "user_agent",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        }
++      },
++      "indexes": {
++        "sessions_token_unique": {
++          "name": "sessions_token_unique",
++          "columns": [
++            {
++              "expression": "token",
++              "isExpression": false,
++              "asc": true,
++              "nulls": "last"
++            }
++          ],
++          "isUnique": true,
++          "concurrently": false,
++          "method": "btree",
++          "with": {}
++        },
++        "sessions_user_id_idx": {
++          "name": "sessions_user_id_idx",
++          "columns": [
++            {
++              "expression": "user_id",
++              "isExpression": false,
++              "asc": true,
++              "nulls": "last"
++            }
++          ],
++          "isUnique": false,
++          "concurrently": false,
++          "method": "btree",
++          "with": {}
++        }
++      },
++      "foreignKeys": {
++        "sessions_user_id_users_id_fk": {
++          "name": "sessions_user_id_users_id_fk",
++          "tableFrom": "sessions",
++          "tableTo": "users",
++          "columnsFrom": [
++            "user_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "policies": {},
++      "checkConstraints": {},
++      "isRLSEnabled": false
++    },
++    "public.users": {
++      "name": "users",
++      "schema": "",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "email": {
++          "name": "email",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "email_verified": {
++          "name": "email_verified",
++          "type": "boolean",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "image": {
++          "name": "image",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        }
++      },
++      "indexes": {
++        "users_email_unique": {
++          "name": "users_email_unique",
++          "columns": [
++            {
++              "expression": "email",
++              "isExpression": false,
++              "asc": true,
++              "nulls": "last"
++            }
++          ],
++          "isUnique": true,
++          "concurrently": false,
++          "method": "btree",
++          "with": {}
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "policies": {},
++      "checkConstraints": {},
++      "isRLSEnabled": false
++    },
++    "public.verifications": {
++      "name": "verifications",
++      "schema": "",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true
++        },
++        "identifier": {
++          "name": "identifier",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "value": {
++          "name": "value",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "timestamp with time zone",
++          "primaryKey": false,
++          "notNull": true
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "policies": {},
++      "checkConstraints": {},
++      "isRLSEnabled": false
++    }
++  },
++  "enums": {},
++  "schemas": {},
++  "sequences": {},
++  "roles": {},
++  "policies": {},
++  "views": {},
++  "_meta": {
++    "columns": {},
++    "schemas": {},
++    "tables": {}
++  }
++}
+diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
+new file mode 100644
+index 0000000..8a57743
+--- /dev/null
++++ b/drizzle/meta/_journal.json
+@@ -0,0 +1,13 @@
++{
++  "version": "7",
++  "dialect": "postgresql",
++  "entries": [
++    {
++      "idx": 0,
++      "version": "7",
++      "when": 1790967885452,
++      "tag": "0000_romantic_ravenous",
++      "breakpoints": true
++    }
++  ]
++}
+diff --git a/eslint.config.mjs b/eslint.config.mjs
+index 7613ed7..92e4161 100644
+--- a/eslint.config.mjs
++++ b/eslint.config.mjs
+@@ -67,6 +67,13 @@ const HEXAGONAL_BOUNDARY_CALLERS = [
+   },
+ ];
+ 
++// Caller rules minus the adapters group — the shape of the two scoped
++// exceptions below (Story 1.2): only the adapters group opens, never the
++// database-client or provider-SDK groups.
++const HEXAGONAL_BOUNDARY_CALLERS_WITHOUT_ADAPTERS = HEXAGONAL_BOUNDARY_CALLERS.filter(
++  (rule) => !rule.group.includes("**/adapters/**"),
++);
++
+ const eslintConfig = [
+   {
+     ignores: [
+@@ -104,6 +111,33 @@ const eslintConfig = [
+       "no-restricted-imports": ["error", { patterns: HEXAGONAL_BOUNDARY_CALLERS }],
+     },
+   },
++  {
++    // Hexagonal-boundary exception #1 (Story 1.2): the auth route handler is
++    // the single composition root — the one place Next must see better-auth.
++    // Glob brackets escaped — they are character classes in eslint globs.
++    // Mirrored by the CALLER_EXCEPTIONS in tests/architecture.test.ts.
++    files: ["src/app/api/auth/\\[...all\\]/route.ts"],
++    rules: {
++      "no-restricted-imports": [
++        "error",
++        { patterns: HEXAGONAL_BOUNDARY_CALLERS_WITHOUT_ADAPTERS },
++      ],
++    },
++  },
++  {
++    // Hexagonal-boundary exception #2 (Story 1.2): the root layout's
++    // side-effect import of '@/adapters/auth/register' registers the session
++    // port so every server render goes through core. Only the adapters group
++    // is opened; DB clients and provider SDKs stay forbidden here.
++    // Mirrored by the CALLER_EXCEPTIONS in tests/architecture.test.ts.
++    files: ["src/app/layout.tsx"],
++    rules: {
++      "no-restricted-imports": [
++        "error",
++        { patterns: HEXAGONAL_BOUNDARY_CALLERS_WITHOUT_ADAPTERS },
++      ],
++    },
++  },
+ ];
+ 
+ export default eslintConfig;
+diff --git a/package-lock.json b/package-lock.json
+index 76e6f50..3467c60 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,10 +8,12 @@
+       "name": "ownhiggsfield-pi",
+       "version": "0.1.0",
+       "dependencies": {
++        "better-auth": "^1.6.33",
+         "clsx": "^2.1.1",
+-        "drizzle-orm": "^0.31.4",
++        "drizzle-orm": "^0.45.3",
+         "geist": "^1.7.2",
+         "next": "^16.3.8",
++        "pg": "^8.23.1",
+         "react": "^19.3.0",
+         "react-dom": "^19.3.0",
+         "tailwind-merge": "^3.0.0",
+@@ -20,6 +22,7 @@
+       "devDependencies": {
+         "@tailwindcss/postcss": "^4.3.3",
+         "@types/node": "^22.10.0",
++        "@types/pg": "^8.23.1",
+         "@types/react": "^19.3.0",
+         "@types/react-dom": "^19.3.0",
+         "drizzle-kit": "^0.31.11",
+@@ -27,6 +30,7 @@
+         "eslint-config-next": "^16.3.8",
+         "tailwindcss": "^4.3.3",
+         "typescript": "^5.9.3",
++        "vite": "^8.3.2",
+         "vitest": "^5.0.3"
+       },
+       "engines": {
+@@ -286,6 +290,135 @@
+         "node": ">=6.9.0"
+       }
+     },
++    "node_modules/@better-auth/core": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/core/-/core-1.6.33.tgz",
++      "integrity": "sha512-DTadFTdcEad+IAmcJAEVGjD+6wtjt8BkLqmfBdRK+AeYOHaKy/gwtSlmxDuHKfsRaOmn1P8/gtEi/L5wVeEojQ==",
++      "license": "MIT",
++      "dependencies": {
++        "@opentelemetry/semantic-conventions": "^1.39.0",
++        "@standard-schema/spec": "^1.1.0",
++        "zod": "^4.3.6"
++      },
++      "peerDependencies": {
++        "@better-auth/utils": "0.4.2",
++        "@better-fetch/fetch": "1.3.1",
++        "@opentelemetry/api": "^1.9.0",
++        "better-call": "1.4.0",
++        "jose": "^6.1.0",
++        "kysely": "^0.28.5 || ^0.29.0",
++        "nanostores": "^1.0.1"
++      },
++      "peerDependenciesMeta": {
++        "@opentelemetry/api": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/@better-auth/drizzle-adapter": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/drizzle-adapter/-/drizzle-adapter-1.6.33.tgz",
++      "integrity": "sha512-/BXRx0FoqoWKV3LZLWjnPJHHGvXEZro7goVzzV7K7ZPZG+PbBa+HYN+eJuXSMFb3JCwJEhW+JNLHWekzHQnTLA==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "drizzle-orm": "^0.45.2"
++      },
++      "peerDependenciesMeta": {
++        "drizzle-orm": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/@better-auth/kysely-adapter": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/kysely-adapter/-/kysely-adapter-1.6.33.tgz",
++      "integrity": "sha512-CUYXGxJhx29iilmCr2jdzWBGg/Iq1XjghGlRO15N5SsR+hz8KOGob57UFMVtHEQAhN3tcdgJNllx/ZLmNCyO/A==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "kysely": "^0.28.17 || ^0.29.0"
++      },
++      "peerDependenciesMeta": {
++        "kysely": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/@better-auth/memory-adapter": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/memory-adapter/-/memory-adapter-1.6.33.tgz",
++      "integrity": "sha512-vw8uuW+zWUd4TLNnmtlwIiUb4jcj/mAopKWohv7ojDR6Esha7ZkM6EsW8W1PVdRhAfLiHeGqh0RvNtFm5mNDjQ==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2"
++      }
++    },
++    "node_modules/@better-auth/mongo-adapter": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/mongo-adapter/-/mongo-adapter-1.6.33.tgz",
++      "integrity": "sha512-JxAENypnmQbYcNboePWafLaP2egLgKQYoKPnZ8dNvaV50/h/dSlBDn1KaUrEMkJWjRXQ2rwgJzUl2yvGxQUZow==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "mongodb": "^6.0.0 || ^7.0.0"
++      },
++      "peerDependenciesMeta": {
++        "mongodb": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/@better-auth/prisma-adapter": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/prisma-adapter/-/prisma-adapter-1.6.33.tgz",
++      "integrity": "sha512-wloYc35VpI7tjuWgOckB4GVX8y0Ow12ER5CfSqc55K88BefgRtR3brruZ9GhHSll+ZIxjf/0p5IGa+z8rKUR2Q==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "@prisma/client": "^5.0.0 || ^6.0.0 || ^7.0.0",
++        "prisma": "^5.0.0 || ^6.0.0 || ^7.0.0"
++      },
++      "peerDependenciesMeta": {
++        "@prisma/client": {
++          "optional": true
++        },
++        "prisma": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/@better-auth/telemetry": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/@better-auth/telemetry/-/telemetry-1.6.33.tgz",
++      "integrity": "sha512-k8BmE90sWIXlst84zyvCjWoXuftdujCmevlDDI86zXg81Pl+F2AZFPZFXzWkqaNmecnUjbm9bohNGCY6JonWQQ==",
++      "license": "MIT",
++      "peerDependencies": {
++        "@better-auth/core": "^1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "@better-fetch/fetch": "1.3.1"
++      }
++    },
++    "node_modules/@better-auth/utils": {
++      "version": "0.4.2",
++      "resolved": "https://registry.npmjs.org/@better-auth/utils/-/utils-0.4.2.tgz",
++      "integrity": "sha512-AUxrvu+HaaODsUyzDxFgwd/8RZ1yZaYo42LXKSrU2oGgR38pS1ij8nqQKNgtTWoYGpNevNXtCfgTy6loHveW9A==",
++      "license": "MIT",
++      "dependencies": {
++        "@noble/hashes": "^2.0.1"
++      }
++    },
++    "node_modules/@better-fetch/fetch": {
++      "version": "1.3.1",
++      "resolved": "https://registry.npmjs.org/@better-fetch/fetch/-/fetch-1.3.1.tgz",
++      "integrity": "sha512-ABkD1WhyfPZprKRQI3bhATjeiFuNWC9PXhfGWqL+sg/gKrM977oFrYkdb4msM3hgUGonr7KlOsOFT5TU2rht9g==",
++      "license": "MIT"
++    },
+     "node_modules/@drizzle-team/brocli": {
+       "version": "0.10.2",
+       "resolved": "https://registry.npmjs.org/@drizzle-team/brocli/-/brocli-0.10.2.tgz",
+@@ -2164,6 +2297,30 @@
+         "node": ">= 10"
+       }
+     },
++    "node_modules/@noble/ciphers": {
++      "version": "2.4.0",
++      "resolved": "https://registry.npmjs.org/@noble/ciphers/-/ciphers-2.4.0.tgz",
++      "integrity": "sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 20.19.0"
++      },
++      "funding": {
++        "url": "https://paulmillr.com/funding/"
++      }
++    },
++    "node_modules/@noble/hashes": {
++      "version": "2.4.0",
++      "resolved": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.4.0.tgz",
++      "integrity": "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 20.19.0"
++      },
++      "funding": {
++        "url": "https://paulmillr.com/funding/"
++      }
++    },
+     "node_modules/@nodelib/fs.scandir": {
+       "version": "2.1.5",
+       "resolved": "https://registry.npmjs.org/@nodelib/fs.scandir/-/fs.scandir-2.1.5.tgz",
+@@ -2212,13 +2369,21 @@
+         "node": ">=12.4.0"
+       }
+     },
++    "node_modules/@opentelemetry/semantic-conventions": {
++      "version": "1.43.0",
++      "resolved": "https://registry.npmjs.org/@opentelemetry/semantic-conventions/-/semantic-conventions-1.43.0.tgz",
++      "integrity": "sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg==",
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">=14"
++      }
++    },
+     "node_modules/@oxc-project/types": {
+       "version": "0.152.0",
+       "resolved": "https://registry.npmjs.org/@oxc-project/types/-/types-0.152.0.tgz",
+       "integrity": "sha512-oM/5rLBm2tPkg0iBgkH/FOeR3PCDpY19GTgAZjMFM8h9WI9VW7cLgzp6nwtarYKmovavIQZ+Fe/RKX/8C8O/Rw==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "funding": {
+         "url": "https://github.com/sponsors/oxc-project"
+       }
+@@ -2236,7 +2401,6 @@
+       "os": [
+         "android"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2254,7 +2418,6 @@
+       "os": [
+         "android"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2272,7 +2435,6 @@
+       "os": [
+         "darwin"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2290,7 +2452,6 @@
+       "os": [
+         "darwin"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2308,7 +2469,6 @@
+       "os": [
+         "freebsd"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2326,7 +2486,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2344,7 +2503,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2362,7 +2520,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2380,7 +2537,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2398,7 +2554,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2416,7 +2571,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2434,7 +2588,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2452,7 +2605,6 @@
+       "os": [
+         "openharmony"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2470,7 +2622,6 @@
+       "os": [
+         "win32"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2488,7 +2639,6 @@
+       "os": [
+         "win32"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": "^20.19.0 || >=22.12.0"
+       }
+@@ -2498,8 +2648,7 @@
+       "resolved": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.0.1.tgz",
+       "integrity": "sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==",
+       "dev": true,
+-      "license": "MIT",
+-      "peer": true
++      "license": "MIT"
+     },
+     "node_modules/@rtsao/scc": {
+       "version": "1.1.0",
+@@ -2508,6 +2657,12 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/@standard-schema/spec": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz",
++      "integrity": "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==",
++      "license": "MIT"
++    },
+     "node_modules/@swc/helpers": {
+       "version": "0.5.23",
+       "resolved": "https://registry.npmjs.org/@swc/helpers/-/helpers-0.5.23.tgz",
+@@ -2848,11 +3003,23 @@
+         "undici-types": "~6.21.0"
+       }
+     },
++    "node_modules/@types/pg": {
++      "version": "8.23.1",
++      "resolved": "https://registry.npmjs.org/@types/pg/-/pg-8.23.1.tgz",
++      "integrity": "sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@types/node": "*",
++        "pg-protocol": "*",
++        "pg-types": "^2.2.0"
++      }
++    },
+     "node_modules/@types/react": {
+       "version": "19.3.0",
+       "resolved": "https://registry.npmjs.org/@types/react/-/react-19.3.0.tgz",
+       "integrity": "sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==",
+-      "devOptional": true,
++      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "csstype": "^3.2.2"
+@@ -3850,6 +4017,140 @@
+         "node": ">=6.0.0"
+       }
+     },
++    "node_modules/better-auth": {
++      "version": "1.6.33",
++      "resolved": "https://registry.npmjs.org/better-auth/-/better-auth-1.6.33.tgz",
++      "integrity": "sha512-QkVKOmJw/LQ3HjIib2wx2Td0xB9EuPgw0ARYPKeFu3niN0VSBW32j4QwfewFZOQi5Hb/jOB6U+wdvtBhF7+URw==",
++      "license": "MIT",
++      "dependencies": {
++        "@better-auth/core": "1.6.33",
++        "@better-auth/drizzle-adapter": "1.6.33",
++        "@better-auth/kysely-adapter": "1.6.33",
++        "@better-auth/memory-adapter": "1.6.33",
++        "@better-auth/mongo-adapter": "1.6.33",
++        "@better-auth/prisma-adapter": "1.6.33",
++        "@better-auth/telemetry": "1.6.33",
++        "@better-auth/utils": "0.4.2",
++        "@better-fetch/fetch": "1.3.1",
++        "@noble/ciphers": "^2.1.1",
++        "@noble/hashes": "^2.0.1",
++        "better-call": "1.4.0",
++        "defu": "^6.1.4",
++        "jose": "^6.1.3",
++        "kysely": "^0.28.17 || ^0.29.0",
++        "nanostores": "^1.1.1",
++        "zod": "^4.3.6"
++      },
++      "peerDependencies": {
++        "@lynx-js/react": "*",
++        "@prisma/client": "^5.0.0 || ^6.0.0 || ^7.0.0",
++        "@sveltejs/kit": "^2.0.0",
++        "@tanstack/react-start": "^1.0.0",
++        "@tanstack/solid-start": "^1.0.0",
++        "better-sqlite3": "^12.0.0",
++        "drizzle-kit": ">=0.31.4",
++        "drizzle-orm": "^0.45.2",
++        "mongodb": "^6.0.0 || ^7.0.0",
++        "mysql2": "^3.0.0",
++        "next": "^14.0.0 || ^15.0.0 || ^16.0.0",
++        "pg": "^8.0.0",
++        "prisma": "^5.0.0 || ^6.0.0 || ^7.0.0",
++        "react": "^18.0.0 || ^19.0.0",
++        "react-dom": "^18.0.0 || ^19.0.0",
++        "solid-js": "^1.0.0",
++        "svelte": "^4.0.0 || ^5.0.0",
++        "vitest": "^2.0.0 || ^3.0.0 || ^4.0.0",
++        "vue": "^3.0.0"
++      },
++      "peerDependenciesMeta": {
++        "@lynx-js/react": {
++          "optional": true
++        },
++        "@prisma/client": {
++          "optional": true
++        },
++        "@sveltejs/kit": {
++          "optional": true
++        },
++        "@tanstack/react-start": {
++          "optional": true
++        },
++        "@tanstack/solid-start": {
++          "optional": true
++        },
++        "better-sqlite3": {
++          "optional": true
++        },
++        "drizzle-kit": {
++          "optional": true
++        },
++        "drizzle-orm": {
++          "optional": true
++        },
++        "mongodb": {
++          "optional": true
++        },
++        "mysql2": {
++          "optional": true
++        },
++        "next": {
++          "optional": true
++        },
++        "pg": {
++          "optional": true
++        },
++        "prisma": {
++          "optional": true
++        },
++        "react": {
++          "optional": true
++        },
++        "react-dom": {
++          "optional": true
++        },
++        "solid-js": {
++          "optional": true
++        },
++        "svelte": {
++          "optional": true
++        },
++        "vitest": {
++          "optional": true
++        },
++        "vue": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/better-call": {
++      "version": "1.4.0",
++      "resolved": "https://registry.npmjs.org/better-call/-/better-call-1.4.0.tgz",
++      "integrity": "sha512-bBKOT4vv1kZLDgxVePdilk/Jwkn+dtRRsmi3DzHcDP+WnswyVl6dR59l2HEeP/0cB+bDoopASAesWDPIdd/zZA==",
++      "license": "MIT",
++      "dependencies": {
++        "@better-auth/utils": "^0.5.0",
++        "@better-fetch/fetch": "^1.3.1",
++        "rou3": "^0.9.1",
++        "set-cookie-parser": "^3.1.2"
++      },
++      "peerDependencies": {
++        "zod": "^4.0.0"
++      },
++      "peerDependenciesMeta": {
++        "zod": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/better-call/node_modules/@better-auth/utils": {
++      "version": "0.5.0",
++      "resolved": "https://registry.npmjs.org/@better-auth/utils/-/utils-0.5.0.tgz",
++      "integrity": "sha512-BL8W4EfIZFwlu0r54m3v1ztjDhu6dDe/amLTm0xybmbZaNgYUqhD3SjpAsnq0q8YD6/ki4iwIgxJNLP/N3TxiA==",
++      "license": "MIT",
++      "dependencies": {
++        "@noble/hashes": "^2.0.1"
++      }
++    },
+     "node_modules/brace-expansion": {
+       "version": "1.1.21",
+       "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.21.tgz",
+@@ -4090,7 +4391,7 @@
+       "version": "3.2.3",
+       "resolved": "https://registry.npmjs.org/csstype/-/csstype-3.2.3.tgz",
+       "integrity": "sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==",
+-      "devOptional": true,
++      "dev": true,
+       "license": "MIT"
+     },
+     "node_modules/damerau-levenshtein": {
+@@ -4215,6 +4516,12 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/defu": {
++      "version": "6.1.7",
++      "resolved": "https://registry.npmjs.org/defu/-/defu-6.1.7.tgz",
++      "integrity": "sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==",
++      "license": "MIT"
++    },
+     "node_modules/detect-libc": {
+       "version": "2.1.2",
+       "resolved": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+@@ -4739,36 +5046,38 @@
+       }
+     },
+     "node_modules/drizzle-orm": {
+-      "version": "0.31.4",
+-      "resolved": "https://registry.npmjs.org/drizzle-orm/-/drizzle-orm-0.31.4.tgz",
+-      "integrity": "sha512-VGD9SH9aStF2z4QOTnVlVX/WghV/EnuEzTmsH3fSVp2E4fFgc8jl3viQrS/XUJx1ekW4rVVLJMH42SfGQdjX3Q==",
++      "version": "0.45.3",
++      "resolved": "https://registry.npmjs.org/drizzle-orm/-/drizzle-orm-0.45.3.tgz",
++      "integrity": "sha512-CAloER21cDdcgZ1OmjrZX82EeRNsdP+y0onX/eyoYDaYzki/adrAa91lzM5jWh7zZPK4qUbw/6LGv9J+A+uizA==",
+       "license": "Apache-2.0",
+       "peerDependencies": {
+         "@aws-sdk/client-rds-data": ">=3",
+-        "@cloudflare/workers-types": ">=3",
+-        "@electric-sql/pglite": ">=0.1.1",
+-        "@libsql/client": "*",
+-        "@neondatabase/serverless": ">=0.1",
++        "@cloudflare/workers-types": ">=4",
++        "@electric-sql/pglite": ">=0.2.0",
++        "@libsql/client": ">=0.10.0",
++        "@libsql/client-wasm": ">=0.10.0",
++        "@neondatabase/serverless": ">=0.10.0",
++        "@netlify/db": ">=0.4.0",
+         "@op-engineering/op-sqlite": ">=2",
+         "@opentelemetry/api": "^1.4.1",
+-        "@planetscale/database": ">=1",
++        "@planetscale/database": ">=1.13",
+         "@prisma/client": "*",
+         "@tidbcloud/serverless": "*",
+         "@types/better-sqlite3": "*",
+         "@types/pg": "*",
+-        "@types/react": ">=18",
+         "@types/sql.js": "*",
++        "@upstash/redis": ">=1.34.7",
+         "@vercel/postgres": ">=0.8.0",
+         "@xata.io/client": "*",
+         "better-sqlite3": ">=7",
+         "bun-types": "*",
+-        "expo-sqlite": ">=13.2.0",
++        "expo-sqlite": ">=14.0.0",
++        "gel": ">=2",
+         "knex": "*",
+         "kysely": "*",
+         "mysql2": ">=2",
+         "pg": ">=8",
+         "postgres": ">=3",
+-        "react": ">=18",
+         "sql.js": ">=1",
+         "sqlite3": ">=5"
+       },
+@@ -4785,9 +5094,15 @@
+         "@libsql/client": {
+           "optional": true
+         },
++        "@libsql/client-wasm": {
++          "optional": true
++        },
+         "@neondatabase/serverless": {
+           "optional": true
+         },
++        "@netlify/db": {
++          "optional": true
++        },
+         "@op-engineering/op-sqlite": {
+           "optional": true
+         },
+@@ -4809,10 +5124,10 @@
+         "@types/pg": {
+           "optional": true
+         },
+-        "@types/react": {
++        "@types/sql.js": {
+           "optional": true
+         },
+-        "@types/sql.js": {
++        "@upstash/redis": {
+           "optional": true
+         },
+         "@vercel/postgres": {
+@@ -4830,6 +5145,9 @@
+         "expo-sqlite": {
+           "optional": true
+         },
++        "gel": {
++          "optional": true
++        },
+         "knex": {
+           "optional": true
+         },
+@@ -4848,9 +5166,6 @@
+         "prisma": {
+           "optional": true
+         },
+-        "react": {
+-          "optional": true
+-        },
+         "sql.js": {
+           "optional": true
+         },
+@@ -6598,6 +6913,15 @@
+         "jiti": "lib/jiti-cli.mjs"
+       }
+     },
++    "node_modules/jose": {
++      "version": "6.2.12",
++      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.12.tgz",
++      "integrity": "sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/panva"
++      }
++    },
+     "node_modules/js-tokens": {
+       "version": "4.0.0",
+       "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+@@ -6701,6 +7025,15 @@
+         "json-buffer": "3.0.1"
+       }
+     },
++    "node_modules/kysely": {
++      "version": "0.29.6",
++      "resolved": "https://registry.npmjs.org/kysely/-/kysely-0.29.6.tgz",
++      "integrity": "sha512-hHaB8C/rfzDDtr/t8YZwxAuPJTT0zHyaPoVzcXwDYhYNAgH/4sIfVhi/XLLIY+bL/FqaIJnjATDbi8ObSELmxg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=22.0.0"
++      }
++    },
+     "node_modules/language-subtag-registry": {
+       "version": "0.3.23",
+       "resolved": "https://registry.npmjs.org/language-subtag-registry/-/language-subtag-registry-0.3.23.tgz",
+@@ -7134,6 +7467,21 @@
+         "node": "^10 || ^12 || ^13.7 || ^14 || >=15.0.1"
+       }
+     },
++    "node_modules/nanostores": {
++      "version": "1.5.4",
++      "resolved": "https://registry.npmjs.org/nanostores/-/nanostores-1.5.4.tgz",
++      "integrity": "sha512-4UXY7OAJEK0Y6V3SudBU7cXjAzTDc189R78dDOh0Xbm19gpKYto6WizSg58LJf12lTsRxKSLGyE117OiLpM4DQ==",
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/ai"
++        }
++      ],
++      "license": "MIT",
++      "engines": {
++        "node": "^20.0.0 || >=22.0.0"
++      }
++    },
+     "node_modules/napi-postinstall": {
+       "version": "0.3.4",
+       "resolved": "https://registry.npmjs.org/napi-postinstall/-/napi-postinstall-0.3.4.tgz",
+@@ -7513,6 +7861,95 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/pg": {
++      "version": "8.23.1",
++      "resolved": "https://registry.npmjs.org/pg/-/pg-8.23.1.tgz",
++      "integrity": "sha512-aL96AHANtWjPLDOLqnhx+ngp9+UK7ETEU8VJrDCGvsSSi/mGLcWYsS6Herg7lmaBJe4uwrfqsa7gTEFaSizDoQ==",
++      "license": "MIT",
++      "dependencies": {
++        "pg-connection-string": "^2.14.1",
++        "pg-pool": "^3.14.0",
++        "pg-protocol": "^1.16.1",
++        "pg-types": "2.2.0",
++        "pgpass": "1.0.5"
++      },
++      "engines": {
++        "node": ">= 16.0.0"
++      },
++      "optionalDependencies": {
++        "pg-cloudflare": "^1.4.1"
++      },
++      "peerDependencies": {
++        "pg-native": ">=3.0.1"
++      },
++      "peerDependenciesMeta": {
++        "pg-native": {
++          "optional": true
++        }
++      }
++    },
++    "node_modules/pg-cloudflare": {
++      "version": "1.4.1",
++      "resolved": "https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.4.1.tgz",
++      "integrity": "sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==",
++      "license": "MIT",
++      "optional": true
++    },
++    "node_modules/pg-connection-string": {
++      "version": "2.14.1",
++      "resolved": "https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.14.1.tgz",
++      "integrity": "sha512-qR3kGNPBLpCNtz0evbKA0Y/MRFXwSSdT+pTJvYp/bXTcReZbvX1kzF0IyTc1QnxqF7AZbOeBhNL8R5mYQZV/MA==",
++      "license": "MIT"
++    },
++    "node_modules/pg-int8": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/pg-int8/-/pg-int8-1.0.1.tgz",
++      "integrity": "sha512-WCtabS6t3c8SkpDBUlb1kjOs7l66xsGdKpIPZsg4wR+B3+u9UAum2odSsF9tnvxg80h4ZxLWMy4pRjOsFIqQpw==",
++      "license": "ISC",
++      "engines": {
++        "node": ">=4.0.0"
++      }
++    },
++    "node_modules/pg-pool": {
++      "version": "3.14.0",
++      "resolved": "https://registry.npmjs.org/pg-pool/-/pg-pool-3.14.0.tgz",
++      "integrity": "sha512-gKtPkFdQPU3DksooVLi9LsjZxrsBUZIpa+7aVx+LV5pNh0KzP4Zleud2po+ConrxbuXGBJ6Hfer6hdgpIBpBaw==",
++      "license": "MIT",
++      "peerDependencies": {
++        "pg": ">=8.0"
++      }
++    },
++    "node_modules/pg-protocol": {
++      "version": "1.16.1",
++      "resolved": "https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.16.1.tgz",
++      "integrity": "sha512-p9VOFMiHB/ZbJATetbg+99PxssTVSQRnyuPSQ67mN1+1KBOjZaZ83ZQzltnxPhJwSsC3nwVjJ10DVJlerbFzLg==",
++      "license": "MIT"
++    },
++    "node_modules/pg-types": {
++      "version": "2.2.0",
++      "resolved": "https://registry.npmjs.org/pg-types/-/pg-types-2.2.0.tgz",
++      "integrity": "sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA==",
++      "license": "MIT",
++      "dependencies": {
++        "pg-int8": "1.0.1",
++        "postgres-array": "~2.0.0",
++        "postgres-bytea": "~1.0.0",
++        "postgres-date": "~1.0.4",
++        "postgres-interval": "^1.1.0"
++      },
++      "engines": {
++        "node": ">=4"
++      }
++    },
++    "node_modules/pgpass": {
++      "version": "1.0.5",
++      "resolved": "https://registry.npmjs.org/pgpass/-/pgpass-1.0.5.tgz",
++      "integrity": "sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==",
++      "license": "MIT",
++      "dependencies": {
++        "split2": "^4.1.0"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -7571,6 +8008,45 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/postgres-array": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/postgres-array/-/postgres-array-2.0.0.tgz",
++      "integrity": "sha512-VpZrUqU5A69eQyW2c5CA1jtLecCsN2U/bD6VilrFDWq5+5UIEVO7nazS3TEcHf1zuPYO/sqGvUvW62g86RXZuA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=4"
++      }
++    },
++    "node_modules/postgres-bytea": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/postgres-bytea/-/postgres-bytea-1.0.1.tgz",
++      "integrity": "sha512-5+5HqXnsZPE65IJZSMkZtURARZelel2oXUEO8rH83VS/hxH5vv1uHquPg5wZs8yMAfdv971IU+kcPUczi7NVBQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/postgres-date": {
++      "version": "1.0.7",
++      "resolved": "https://registry.npmjs.org/postgres-date/-/postgres-date-1.0.7.tgz",
++      "integrity": "sha512-suDmjLVQg78nMK2UZ454hAG+OAW+HQPZ6n++TNDUX+L0+uUlLywnoxJKDou51Zm+zTCjrCl0Nq6J9C5hP9vK/Q==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
++    "node_modules/postgres-interval": {
++      "version": "1.2.0",
++      "resolved": "https://registry.npmjs.org/postgres-interval/-/postgres-interval-1.2.0.tgz",
++      "integrity": "sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==",
++      "license": "MIT",
++      "dependencies": {
++        "xtend": "^4.0.0"
++      },
++      "engines": {
++        "node": ">=0.10.0"
++      }
++    },
+     "node_modules/prelude-ls": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/prelude-ls/-/prelude-ls-1.2.1.tgz",
+@@ -7757,7 +8233,6 @@
+       "integrity": "sha512-8wafseiaG80xmXSfqidUNqZcylTlhmPZZt+za2m+js2sFZ8dTNlhIOV2WcbIPx2hgwPBJpEUGFAMZ9bgBBLTSQ==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "@oxc-project/types": "=0.152.0",
+         "@rolldown/pluginutils": "^1.0.0"
+@@ -7786,6 +8261,12 @@
+         "@rolldown/binding-win32-x64-msvc": "1.2.12"
+       }
+     },
++    "node_modules/rou3": {
++      "version": "0.9.2",
++      "resolved": "https://registry.npmjs.org/rou3/-/rou3-0.9.2.tgz",
++      "integrity": "sha512-3SOzvaAg8rkHrXtRjpCvCvbyO5to9oOO27Z/XqHEYXfMRVSw/qMIVdmaOk9W2lcRLtR6dlqTjo9hDeJk70QBYQ==",
++      "license": "MIT"
++    },
+     "node_modules/run-parallel": {
+       "version": "1.2.0",
+       "resolved": "https://registry.npmjs.org/run-parallel/-/run-parallel-1.2.0.tgz",
+@@ -7881,6 +8362,12 @@
+         "semver": "bin/semver.js"
+       }
+     },
++    "node_modules/set-cookie-parser": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmjs.org/set-cookie-parser/-/set-cookie-parser-3.1.2.tgz",
++      "integrity": "sha512-5/r/lTwbJ3zQ+qwdUFZYeRNqda7P5HD8zQKqlSjdGt1/S0cjLAphHusj4Y58ahDtWn/g32xrIS58/ikOvwl0Lw==",
++      "license": "MIT"
++    },
+     "node_modules/set-function-length": {
+       "version": "1.2.2",
+       "resolved": "https://registry.npmjs.org/set-function-length/-/set-function-length-1.2.2.tgz",
+@@ -8122,6 +8609,15 @@
+         "source-map": "^0.6.0"
+       }
+     },
++    "node_modules/split2": {
++      "version": "4.2.0",
++      "resolved": "https://registry.npmjs.org/split2/-/split2-4.2.0.tgz",
++      "integrity": "sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==",
++      "license": "ISC",
++      "engines": {
++        "node": ">= 10.x"
++      }
++    },
+     "node_modules/stable-hash": {
+       "version": "0.0.5",
+       "resolved": "https://registry.npmjs.org/stable-hash/-/stable-hash-0.0.5.tgz",
+@@ -8751,7 +9247,6 @@
+       "integrity": "sha512-SQr1x6W5vVSbROg7vsyXIaxK9b0G7zsT68acdWWRmnBUsgDieLCRG+Rep9WdZgcposvv/GSnr4GUUBqB3vXq6w==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "lightningcss": "^1.33.0",
+         "picomatch": "^4.0.7",
+@@ -8830,7 +9325,6 @@
+       "integrity": "sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==",
+       "dev": true,
+       "license": "MPL-2.0",
+-      "peer": true,
+       "dependencies": {
+         "detect-libc": "^2.0.3"
+       },
+@@ -8868,7 +9362,6 @@
+       "os": [
+         "android"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -8890,7 +9383,6 @@
+       "os": [
+         "darwin"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -8912,7 +9404,6 @@
+       "os": [
+         "darwin"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -8934,7 +9425,6 @@
+       "os": [
+         "freebsd"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -8956,7 +9446,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -8978,7 +9467,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9000,7 +9488,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9022,7 +9509,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9044,7 +9530,6 @@
+       "os": [
+         "linux"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9066,7 +9551,6 @@
+       "os": [
+         "win32"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9088,7 +9572,6 @@
+       "os": [
+         "win32"
+       ],
+-      "peer": true,
+       "engines": {
+         "node": ">= 12.0.0"
+       },
+@@ -9103,7 +9586,6 @@
+       "integrity": "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "engines": {
+         "node": ">=12"
+       },
+@@ -9345,6 +9827,15 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/xtend": {
++      "version": "4.0.2",
++      "resolved": "https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz",
++      "integrity": "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=0.4"
++      }
++    },
+     "node_modules/yallist": {
+       "version": "3.1.1",
+       "resolved": "https://registry.npmjs.org/yallist/-/yallist-3.1.1.tgz",
+diff --git a/package.json b/package.json
+index 04f93d5..cbee644 100644
+--- a/package.json
++++ b/package.json
+@@ -17,10 +17,12 @@
+     "db:push": "drizzle-kit push"
+   },
+   "dependencies": {
++    "better-auth": "^1.6.33",
+     "clsx": "^2.1.1",
+-    "drizzle-orm": "^0.31.4",
++    "drizzle-orm": "^0.45.3",
+     "geist": "^1.7.2",
+     "next": "^16.3.8",
++    "pg": "^8.23.1",
+     "react": "^19.3.0",
+     "react-dom": "^19.3.0",
+     "tailwind-merge": "^3.0.0",
+@@ -29,6 +31,7 @@
+   "devDependencies": {
+     "@tailwindcss/postcss": "^4.3.3",
+     "@types/node": "^22.10.0",
++    "@types/pg": "^8.23.1",
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+     "drizzle-kit": "^0.31.11",
+@@ -36,6 +39,7 @@
+     "eslint-config-next": "^16.3.8",
+     "tailwindcss": "^4.3.3",
+     "typescript": "^5.9.3",
++    "vite": "^8.3.2",
+     "vitest": "^5.0.3"
+   }
+ }
+diff --git a/src/adapters/auth/better-auth.ts b/src/adapters/auth/better-auth.ts
+new file mode 100644
+index 0000000..6049041
+--- /dev/null
++++ b/src/adapters/auth/better-auth.ts
+@@ -0,0 +1,83 @@
++/**
++ * The better-auth 1.6 instance (Story 1.2, AD-8) — the only file that may
++ * instantiate the auth library. It is imported by exactly two scoped
++ * boundary exceptions (mirrored in eslint.config.mjs and
++ * tests/architecture.test.ts):
++ *   1. src/app/api/auth/[...all]/route.ts — the route-handler composition root;
++ *   2. src/adapters/auth/session-reader.ts — implements the session port.
++ *
++ * Environment: BETTER_AUTH_SECRET / BETTER_AUTH_URL / GOOGLE_CLIENT_ID /
++ * GOOGLE_CLIENT_SECRET are required (loud fail via requireEnv);
++ * NOVA_OPERATOR_EMAIL is the optional single-account hard gate.
++ */
++import { betterAuth } from "better-auth";
++import { drizzleAdapter } from "better-auth/adapters/drizzle";
++import { nextCookies } from "better-auth/next-js";
++
++import { canCreateUser } from "@/core/auth/single-account";
++import { createLogger } from "@/core/observability/logger";
++import { optionalEnv, requireEnv } from "@/core/shared/env";
++
++import { db } from "@/adapters/persistence/db";
++import { accounts, sessions, users, verifications } from "@/adapters/persistence/schema";
++
++const logger = createLogger({ service: "nova-web", bindings: { domain: "auth" } });
++
++export const auth = betterAuth({
++  secret: requireEnv("BETTER_AUTH_SECRET"),
++  baseURL: requireEnv("BETTER_AUTH_URL"),
++  // Drizzle persistence over the existing client; house table naming is
++  // snake_case plural (users/sessions/accounts/verifications).
++  database: drizzleAdapter(db, {
++    provider: "pg",
++    // With usePlural (house snake_case-plural table naming), the adapter and
++    // the better-auth core resolve models under their plural keys.
++    schema: { users, sessions, accounts, verifications },
++    usePlural: true,
++  }),
++  // Email + password enabled; no email verification flow in v1 (no SMTP —
++  // requireEmailVerification stays off). Google OAuth is the other way in.
++  emailAndPassword: {
++    enabled: true,
++  },
++  socialProviders: {
++    google: {
++      clientId: requireEnv("GOOGLE_CLIENT_ID"),
++      clientSecret: requireEnv("GOOGLE_CLIENT_SECRET"),
++    },
++  },
++  // Applies Set-Cookie from auth.api calls made inside Server Actions/Route
++  // Handlers (sign-out via the core port clears the browser cookie).
++  plugins: [nextCookies()],
++  databaseHooks: {
++    user: {
++      create: {
++        // Single-account policy (core rule in src/core/auth/single-account.ts):
++        // returning false makes better-auth abort the creation — exactly one
++        // operator account exists in v1, and the hook rejects rather than
++        // silently rewriting data. With NOVA_OPERATOR_EMAIL set, the first
++        // sign-in must match that identity.
++        before: async (user) => {
++          const operatorEmail = optionalEnv("NOVA_OPERATOR_EMAIL");
++          const existing = await db.select({ id: users.id }).from(users).limit(1);
++          const allowed = canCreateUser(existing.length, user.email, operatorEmail);
++          if (!allowed) {
++            logger.warn("User creation rejected by the single-account policy", {
++              requestedEmail: user.email,
++              operatorEmail: operatorEmail !== undefined,
++            });
++            return false;
++          }
++        },
++      },
++    },
++  },
++  // Route better-auth's internal logs through the single logger wrapper
++  // (lint forbids raw console.* under src/); redaction contract applies.
++  logger: {
++    log: (level, message, ...args) => {
++      const meta = args.length > 0 ? { args } : undefined;
++      logger[level](message, meta);
++    },
++  },
++});
+diff --git a/src/adapters/auth/register.ts b/src/adapters/auth/register.ts
+new file mode 100644
+index 0000000..6b02b1d
+--- /dev/null
++++ b/src/adapters/auth/register.ts
+@@ -0,0 +1,12 @@
++/**
++ * Side-effect module registering the session port implementation into the
++ * core registry (Story 1.2). Imported once by src/app/layout.tsx — the second
++ * scoped hexagonal-boundary exception, mirrored in eslint.config.mjs and
++ * tests/architecture.test.ts — so every server render has the port
++ * registered before any surface reads the session.
++ */
++import { registerAuthGateway } from "@/core/auth/registry";
++
++import { createSessionReader } from "./session-reader";
++
++registerAuthGateway(createSessionReader());
+diff --git a/src/adapters/auth/session-reader.ts b/src/adapters/auth/session-reader.ts
+new file mode 100644
+index 0000000..8a1b38a
+--- /dev/null
++++ b/src/adapters/auth/session-reader.ts
+@@ -0,0 +1,30 @@
++/**
++ * SessionReader port implementation over the better-auth instance (Story 1.2).
++ * The only file — besides the route-handler composition root — allowed to
++ * import the auth adapter (scoped hexagonal-boundary exception, mirrored in
++ * eslint.config.mjs and tests/architecture.test.ts).
++ */
++import type { SessionReader, SessionUser } from "@/ports/session-reader";
++
++import { auth } from "./better-auth";
++
++export function createSessionReader(): SessionReader {
++  return {
++    async getSessionUser(headers: Headers): Promise<SessionUser | null> {
++      const result = await auth.api.getSession({ headers });
++      if (!result?.user) return null;
++      return {
++        id: result.user.id,
++        email: result.user.email,
++        name: result.user.name,
++        emailVerified: result.user.emailVerified,
++        image: result.user.image ?? null,
++      };
++    },
++    async revokeSession(headers: Headers): Promise<void> {
++      // Revokes the session server-side and clears the session cookie via the
++      // response headers better-auth sets through the nextCookies plugin path.
++      await auth.api.signOut({ headers });
++    },
++  };
++}
+diff --git a/src/adapters/persistence/db.ts b/src/adapters/persistence/db.ts
+new file mode 100644
+index 0000000..62564bb
+--- /dev/null
++++ b/src/adapters/persistence/db.ts
+@@ -0,0 +1,18 @@
++/**
++ * Drizzle node-postgres client singleton (Story 1.2, AD-8 persistence).
++ *
++ * Module-scope: one pool per process. The web process and the worker each get
++ * their own instance. Fails loudly (requireEnv) when DATABASE_URL is unset —
++ * see .env.example. Neon EU connection uses `sslmode=require`, which
++ * `pg` honours directly from the connection string (AD-7).
++ */
++import { drizzle } from "drizzle-orm/node-postgres";
++import { Pool } from "pg";
++
++import { requireEnv } from "@/core/shared/env";
++
++import * as schema from "./schema";
++
++const pool = new Pool({ connectionString: requireEnv("DATABASE_URL") });
++
++export const db = drizzle(pool, { schema });
+diff --git a/src/adapters/persistence/schema.ts b/src/adapters/persistence/schema.ts
+new file mode 100644
+index 0000000..7c0c0c9
+--- /dev/null
++++ b/src/adapters/persistence/schema.ts
+@@ -0,0 +1,86 @@
++/**
++ * Drizzle schema — better-auth 1.6 auth tables (Story 1.2, AD-8).
++ *
++ * Conventions (locked, see drizzle/README.md):
++ * - table names snake_case PLURAL (`users`, `sessions`, …), TS field camelCase;
++ * - primary keys: UUID stored as `text` (UUIDv7 generated by better-auth);
++ * - timestamps: `timestamptz` (UTC);
++ * - `user_id` from day one: `sessions.userId` / `accounts.userId` reference
++ *   `users.id` — every future domain table must carry the same `user_id` column
++ *   so multi-account (post-v1) stays a schema-compatible extension.
++ *
++ * Field set matches better-auth 1.6 core models exactly (verified in the
++ * installed package: @better-auth/core/dist/db/schema/*.mjs). The
++ * `betterAuth` instance (src/adapters/auth/better-auth.ts) passes this schema
++ * to the drizzle adapter with `usePlural: true` (house table naming).
++ */
++import { boolean, index, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
++
++export const users = pgTable(
++  "users",
++  {
++    id: text("id").primaryKey(),
++    name: text("name").notNull(),
++    email: text("email").notNull(),
++    emailVerified: boolean("email_verified").notNull(),
++    image: text("image"),
++    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
++    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
++  },
++  (table) => ({
++    usersEmailUnique: uniqueIndex("users_email_unique").on(table.email),
++  }),
++);
++
++export const sessions = pgTable(
++  "sessions",
++  {
++    id: text("id").primaryKey(),
++    userId: text("user_id")
++      .notNull()
++      .references(() => users.id, { onDelete: "cascade" }),
++    token: text("token").notNull(),
++    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
++    ipAddress: text("ip_address"),
++    userAgent: text("user_agent"),
++    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
++    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
++  },
++  (table) => ({
++    sessionsTokenUnique: uniqueIndex("sessions_token_unique").on(table.token),
++    sessionsUserIdIdx: index("sessions_user_id_idx").on(table.userId),
++  }),
++);
++
++export const accounts = pgTable(
++  "accounts",
++  {
++    id: text("id").primaryKey(),
++    userId: text("user_id")
++      .notNull()
++      .references(() => users.id, { onDelete: "cascade" }),
++    accountId: text("account_id").notNull(),
++    providerId: text("provider_id").notNull(),
++    accessToken: text("access_token"),
++    refreshToken: text("refresh_token"),
++    idToken: text("id_token"),
++    accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
++    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
++    scope: text("scope"),
++    password: text("password"),
++    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
++    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
++  },
++  (table) => ({
++    accountsUserIdIdx: index("accounts_user_id_idx").on(table.userId),
++  }),
++);
++
++export const verifications = pgTable("verifications", {
++  id: text("id").primaryKey(),
++  identifier: text("identifier").notNull(),
++  value: text("value").notNull(),
++  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
++  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
++  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
++});
+diff --git a/src/app/(protected)/layout.tsx b/src/app/(protected)/layout.tsx
+new file mode 100644
+index 0000000..293a61a
+--- /dev/null
++++ b/src/app/(protected)/layout.tsx
+@@ -0,0 +1,14 @@
++import { requireSession } from "@/core/auth/session";
++
++/**
++ * Authoritative guard for the shell surfaces (Story 1.2): every page in this
++ * group requires a valid server-side session. The proxy cookie check
++ * (src/proxy.ts) is optimistic only — an expired or forged cookie still lands
++ * here and gets redirected to /connexion.
++ */
++export default async function ProtectedLayout({
++  children,
++}: Readonly<{ children: React.ReactNode }>) {
++  await requireSession();
++  return <>{children}</>;
++}
+diff --git a/src/app/(protected)/page.tsx b/src/app/(protected)/page.tsx
+new file mode 100644
+index 0000000..4d5cc5b
+--- /dev/null
++++ b/src/app/(protected)/page.tsx
+@@ -0,0 +1,35 @@
++/**
++ * Landing for the authenticated operator (Story 1.2): the app shell under the
++ * Top bar with a minimal Connect / Clés placeholder — the Connect step is
++ * proposed first (no key → no generation). Story 1.5 replaces this with the
++ * full first-launch empty states; Story 1.3 wires the key panel behind the CTA.
++ */
++export default function LandingPage() {
++  return (
++    <div className="flex min-h-[60vh] items-center justify-center">
++      <section
++        aria-labelledby="connexion-cles-titre"
++        className="w-full max-w-[520px] rounded-panel border border-border bg-surface p-6 text-center"
++      >
++        <h1 id="connexion-cles-titre" className="text-xl font-semibold">
++          Connectez votre première clé
++        </h1>
++        <p className="mx-auto mt-2 max-w-[420px] text-sm text-text-secondary">
++          Aucune clé n&apos;est encore connectée. Ajoutez une clé WaveSpeedAI ou
++          OpenRouter pour lancer votre première génération — le panneau
++          Connect&nbsp;/&nbsp;Clés arrive à la prochaine étape.
++        </p>
++        {/* Placeholder CTA (Story 1.3 wires the key panel): outline, 8 px control
++            radii, accent focus ring inherited from the design tokens. */}
++        <button
++          type="button"
++          disabled
++          title="Le panneau Clés arrive à la prochaine étape."
++          className="mt-6 rounded-control border border-border px-4 py-2 text-sm font-medium text-text-secondary"
++        >
++          Connect / Clés
++        </button>
++      </section>
++    </div>
++  );
++}
+diff --git a/src/app/actions/sign-out.ts b/src/app/actions/sign-out.ts
+new file mode 100644
+index 0000000..46c7785
+--- /dev/null
++++ b/src/app/actions/sign-out.ts
+@@ -0,0 +1,16 @@
++/**
++ * Sign-out server action (Story 1.2, AD-8): every session mutation is
++ * server-only. Revocation goes through the core session module (auth gateway
++ * port); the nextCookies plugin on the better-auth instance applies the
++ * cookie clearing, then the operator is sent back to /connexion.
++ */
++"use server";
++
++import { redirect } from "next/navigation";
++
++import { revokeCurrentSession } from "@/core/auth/session";
++
++export async function signOutAction(): Promise<void> {
++  await revokeCurrentSession();
++  redirect("/connexion");
++}
+diff --git a/src/app/api/auth/[...all]/route.ts b/src/app/api/auth/[...all]/route.ts
+new file mode 100644
+index 0000000..42ba112
+--- /dev/null
++++ b/src/app/api/auth/[...all]/route.ts
+@@ -0,0 +1,14 @@
++/**
++ * Mount point for better-auth (Story 1.2, AD-8): every auth endpoint
++ * (sign-in, sign-out, OAuth callback, …) lives under /api/auth/*.
++ *
++ * Hexagonal-boundary exception #1 — this file is the single composition root,
++ * the one place a route handler may import the auth adapter. Scoped override
++ * in eslint.config.mjs, mirrored by ALLOWED_AUTH_ADAPTER_IMPORTS in
++ * tests/architecture.test.ts.
++ */
++import { toNextJsHandler } from "better-auth/next-js";
++
++import { auth } from "@/adapters/auth/better-auth";
++
++export const { GET, POST } = toNextJsHandler(auth);
+diff --git a/src/app/connexion/page.tsx b/src/app/connexion/page.tsx
+new file mode 100644
+index 0000000..ef4f04e
+--- /dev/null
++++ b/src/app/connexion/page.tsx
+@@ -0,0 +1,23 @@
++import { redirect } from "next/navigation";
++
++import { SignInForm } from "@/components/sign-in-form";
++import { getOptionalSession } from "@/core/auth/session";
++
++/**
++ * French sign-in page (Story 1.2). The authoritative session check happens
++ * here too: an authenticated operator visiting /connexion is sent back to the
++ * app shell (no sign-in loop); an unauthenticated one gets the centered card
++ * on a raised surface (12 px radii, native dark).
++ */
++export default async function ConnexionPage() {
++  const session = await getOptionalSession();
++  if (session) {
++    redirect("/");
++  }
++
++  return (
++    <div className="flex min-h-[70vh] items-center justify-center">
++      <SignInForm />
++    </div>
++  );
++}
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 08a64cb..b1d3795 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -1,7 +1,14 @@
+ import type { Metadata } from "next";
+ import { GeistSans } from "geist/font/sans";
+ import { GeistMono } from "geist/font/mono";
++
+ import { TopBar } from "@/components/top-bar";
++import { getOptionalSession } from "@/core/auth/session";
++// Hexagonal-boundary exception #2 (Story 1.2): side-effect registration of the
++// auth gateway port so every server render can read the session through core.
++// Scoped in eslint.config.mjs; mirrored by tests/architecture.test.ts.
++import "@/adapters/auth/register";
++
+ import "./globals.css";
+ 
+ export const metadata: Metadata = {
+@@ -9,14 +16,19 @@ export const metadata: Metadata = {
+   description: "Studio de génération Nova — socle, bibliothèque et dépenses.",
+ };
+ 
+-export default function RootLayout({
++export default async function RootLayout({
+   children,
+ }: Readonly<{ children: React.ReactNode }>) {
++  // Session reads go through core over the port; unauthenticated visitors see
++  // the brand-only bar (they never reach the shell — the guard redirects).
++  const session = await getOptionalSession();
++  const operator = session ? { name: session.name, email: session.email } : null;
++
+   return (
+     // Native dark only, French product copy (UX-DR4).
+     <html lang="fr" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+       <body className="min-h-dvh bg-app font-sans text-text antialiased">
+-        <TopBar />
++        <TopBar operator={operator} />
+         {/* Locked 1200 px centered content column. */}
+         <main className="mx-auto w-full max-w-[1200px] px-6 py-8">{children}</main>
+       </body>
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+deleted file mode 100644
+index 346904e..0000000
+--- a/src/app/page.tsx
++++ /dev/null
+@@ -1,92 +0,0 @@
+-/**
+- * Status page (Story 1.1): the scaffold's landing surface. Deliberately has no
+- * runtime dependency on provider config — it renders fine with no env vars set.
+- */
+-const STATUS_ITEMS = [
+-  {
+-    state: "Opérationnel" as const,
+-    color: "bg-status-success",
+-    label: "Socle hexagonal",
+-    detail: "src/core · src/ports · src/adapters · src/app · src/worker — frontière vérifiée par test d'architecture.",
+-  },
+-  {
+-    state: "Verrouillé" as const,
+-    color: "bg-status-success",
+-    label: "Design system",
+-    detail: "Palette sombre native, Geist/Inter + mono pour chaque nombre, colonne 1 200 px, rayons 8/12 px, transitions 150–200 ms.",
+-  },
+-  {
+-    state: "En attente" as const,
+-    color: "bg-status-running",
+-    label: "Worker pg-boss",
+-    detail: "Entrée compilable en place ; les tâches arrivent avec le suivi de solde (Story 1.4).",
+-  },
+-  {
+-    state: "Versionné" as const,
+-    color: "bg-status-success",
+-    label: "Déploiement UE",
+-    detail: "Unités systemd (web + worker, utilisateurs séparés) et gabarits d'environnement — jamais exécutés depuis cette story.",
+-  },
+-] as const;
+-
+-export default function StatusPage() {
+-  return (
+-    <div className="space-y-6">
+-      <header className="space-y-2">
+-        <p className="text-sm text-text-tertiary">Socle</p>
+-        <h1 className="text-2xl font-semibold">Nova Studio est prêt.</h1>
+-        <p className="max-w-[720px] text-sm text-text-secondary">
+-          Scaffold hexagonal, design system verrouillé et enveloppe de déploiement UE
+-          en place. Cette page ne dépend d&apos;aucune configuration fournisseur.
+-        </p>
+-      </header>
+-
+-      <section
+-        aria-labelledby="socle-etat"
+-        className="rounded-panel border border-border bg-surface p-6"
+-      >
+-        <h2 id="socle-etat" className="text-lg font-medium">
+-          État du socle
+-        </h2>
+-        <ul className="mt-4 space-y-4">
+-          {STATUS_ITEMS.map((item) => (
+-            <li key={item.label} className="flex items-start gap-3">
+-              {/* Status color always paired with a label, never color alone. */}
+-              <span
+-                aria-hidden="true"
+-                className={`mt-1.5 size-2 shrink-0 rounded-full ${item.color}`}
+-              />
+-              <div>
+-                <p className="text-sm font-medium">
+-                  {item.label}{" "}
+-                  <span className="font-normal text-text-tertiary">
+-                    — {item.state}
+-                  </span>
+-                </p>
+-                <p className="text-sm text-text-secondary">{item.detail}</p>
+-              </div>
+-            </li>
+-          ))}
+-        </ul>
+-      </section>
+-
+-      <section
+-        aria-labelledby="socle-pile"
+-        className="rounded-panel border border-border bg-surface p-6"
+-      >
+-        <h2 id="socle-pile" className="text-lg font-medium">
+-          Pile technique
+-        </h2>
+-        <p className="mt-2 text-sm text-text-secondary">
+-          TypeScript 5 strict · Node 22 · Next.js 16 (sortie standalone) · React 19 ·
+-          Tailwind 4 · shadcn/ui · Drizzle 0.31 · Zod. Configuration 100 % par
+-          variables d&apos;environnement — voir{" "}
+-          <code className="rounded-control bg-raised px-1 py-0.5 font-mono text-xs">
+-            .env.example
+-          </code>
+-          .
+-        </p>
+-      </section>
+-    </div>
+-  );
+-}
+diff --git a/src/components/sign-in-form.tsx b/src/components/sign-in-form.tsx
+new file mode 100644
+index 0000000..0051296
+--- /dev/null
++++ b/src/components/sign-in-form.tsx
+@@ -0,0 +1,132 @@
++"use client";
++
++import { useState } from "react";
++import { useRouter } from "next/navigation";
++
++import { createAuthClient } from "better-auth/react";
++
++/**
++ * Sign-in form (Story 1.2): email/password + « Continuer avec Google », all
++ * client state, no session token ever readable client-side (better-auth keeps
++ * it in an httpOnly cookie). Errors are generic and French — no raw provider,
++ * OAuth or DB text ever reaches the UI (I/O matrix).
++ */
++const authClient = createAuthClient();
++
++export function SignInForm() {
++  const router = useRouter();
++  const [email, setEmail] = useState("");
++  const [password, setPassword] = useState("");
++  const [error, setError] = useState<string | null>(null);
++  const [pending, setPending] = useState<"email" | "google" | null>(null);
++
++  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setError(null);
++    setPending("email");
++    try {
++      const { error } = await authClient.signIn.email({ email, password });
++      if (error) {
++        setError(
++          "Identifiants invalides ou compte non autorisé. Vérifiez votre email et votre mot de passe.",
++        );
++        return;
++      }
++      router.push("/");
++      router.refresh();
++    } finally {
++      setPending(null);
++    }
++  }
++
++  async function handleGoogle() {
++    setError(null);
++    setPending("google");
++    try {
++      const { error } = await authClient.signIn.social({
++        provider: "google",
++        callbackURL: "/",
++      });
++      if (error) {
++        setError("La connexion avec Google a échoué. Réessayez.");
++        setPending(null);
++      }
++    } catch {
++      setError("La connexion avec Google a échoué. Réessayez.");
++      setPending(null);
++    }
++  }
++
++  return (
++    <div className="w-full max-w-[400px] rounded-panel border border-border bg-surface p-6">
++      <h1 className="text-lg font-semibold">Connexion à Nova Studio</h1>
++      <p className="mt-1 text-sm text-text-secondary">
++        Un seul compte opérateur protège les clés et les dépenses.
++      </p>
++
++      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
++        <div className="space-y-1.5">
++          <label htmlFor="email" className="block text-sm font-medium">
++            Email
++          </label>
++          <input
++            id="email"
++            name="email"
++            type="email"
++            autoComplete="email"
++            required
++            value={email}
++            onChange={(event) => setEmail(event.target.value)}
++            className="w-full rounded-control border border-border bg-raised px-3 py-2 text-sm text-text placeholder:text-text-tertiary"
++            placeholder="operateur@exemple.fr"
++          />
++        </div>
++        <div className="space-y-1.5">
++          <label htmlFor="password" className="block text-sm font-medium">
++            Mot de passe
++          </label>
++          <input
++            id="password"
++            name="password"
++            type="password"
++            autoComplete="current-password"
++            required
++            value={password}
++            onChange={(event) => setPassword(event.target.value)}
++            className="w-full rounded-control border border-border bg-raised px-3 py-2 text-sm text-text"
++          />
++        </div>
++
++        {/* Generic French error only — never raw provider/DB/OAuth text. */}
++        {error !== null && (
++          <p role="alert" className="text-sm text-status-error">
++            {error}
++          </p>
++        )}
++
++        <button
++          type="submit"
++          disabled={pending !== null}
++          className="w-full rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-text transition-opacity duration-150 disabled:opacity-60"
++        >
++          {pending === "email" ? "Connexion…" : "Se connecter"}
++        </button>
++      </form>
++
++      <div className="my-4 flex items-center gap-3 text-xs text-text-tertiary">
++        <span className="h-px flex-1 bg-border" />
++        ou
++        <span className="h-px flex-1 bg-border" />
++      </div>
++
++      <button
++        type="button"
++        onClick={handleGoogle}
++        disabled={pending !== null}
++        className="w-full rounded-control border border-border bg-raised px-3 py-2 text-sm font-medium text-text transition-colors duration-150 hover:border-border-interactive disabled:opacity-60"
++      >
++        {pending === "google" ? "Redirection…" : "Continuer avec Google"}
++      </button>
++    </div>
++  );
++}
+diff --git a/src/components/top-bar.tsx b/src/components/top-bar.tsx
+index 56faf5b..64746ad 100644
+--- a/src/components/top-bar.tsx
++++ b/src/components/top-bar.tsx
+@@ -3,19 +3,30 @@
+ import Link from "next/link";
+ import { usePathname } from "next/navigation";
+ 
++import { signOutAction } from "@/app/actions/sign-out";
++
+ /**
+  * Top bar per UX-DR4: brand with accent-highlighted suffix, three destinations
+  * only (Créer · Bibliothèque · Dépenses) with the active one shown as a raised
+  * pill, and the balance-pill slot on the right (live balance arrives in
+  * Story 1.4; until then a dash with a French tooltip).
++ *
++ * Authenticated slot (Story 1.2): operator identity + « Se déconnecter »
++ * server action. Unauthenticated visitors never see the shell — the guard
++ * redirects first; the Top bar then renders the brand alone (sign-in surface).
+  */
++export interface OperatorIdentity {
++  name: string;
++  email: string;
++}
++
+ const NAV_ITEMS = [
+   { href: "/creer", label: "Créer" },
+   { href: "/bibliotheque", label: "Bibliothèque" },
+   { href: "/depenses", label: "Dépenses" },
+ ] as const;
+ 
+-export function TopBar() {
++export function TopBar({ operator }: { operator: OperatorIdentity | null }) {
+   const pathname = usePathname();
+ 
+   return (
+@@ -29,34 +40,56 @@ export function TopBar() {
+           Nova<span className="text-accent">Studio</span>
+         </Link>
+ 
+-        <nav aria-label="Navigation principale" className="flex items-center gap-1">
+-          {NAV_ITEMS.map((item) => {
+-            const isActive = pathname === item.href;
+-            return (
+-              <Link
+-                key={item.href}
+-                href={item.href}
+-                aria-current={isActive ? "page" : undefined}
+-                className={
+-                  isActive
+-                    ? "rounded-control bg-raised border border-border px-3 py-1.5 text-sm font-medium text-text transition-colors duration-150"
+-                    : "rounded-control border border-transparent px-3 py-1.5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:text-text hover:border-border"
+-                }
++        {operator && (
++          <>
++            <nav aria-label="Navigation principale" className="flex items-center gap-1">
++              {NAV_ITEMS.map((item) => {
++                const isActive = pathname === item.href;
++                return (
++                  <Link
++                    key={item.href}
++                    href={item.href}
++                    aria-current={isActive ? "page" : undefined}
++                    className={
++                      isActive
++                        ? "rounded-control bg-raised border border-border px-3 py-1.5 text-sm font-medium text-text transition-colors duration-150"
++                        : "rounded-control border border-transparent px-3 py-1.5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:text-text hover:border-border"
++                    }
++                  >
++                    {item.label}
++                  </Link>
++                );
++              })}
++            </nav>
++
++            <div className="flex items-center gap-3">
++              {/* Balance pill slot — live balance lands in Story 1.4. */}
++              <span
++                title="Connectez une clé pour consulter votre solde."
++                className="flex items-center gap-2 rounded-control border border-border bg-surface px-3 py-1.5 font-mono text-xs text-text-tertiary"
+               >
+-                {item.label}
+-              </Link>
+-            );
+-          })}
+-        </nav>
+-
+-        {/* Balance pill slot — live balance lands in Story 1.4. */}
+-        <span
+-          title="Connectez une clé pour consulter votre solde."
+-          className="flex items-center gap-2 rounded-control border border-border bg-surface px-3 py-1.5 font-mono text-xs text-text-tertiary"
+-        >
+-          <span aria-hidden="true" className="size-2 rounded-full bg-border-interactive" />
+-          <span>—</span>
+-        </span>
++                <span aria-hidden="true" className="size-2 rounded-full bg-border-interactive" />
++                <span>—</span>
++              </span>
++
++              <span
++                title={operator.email}
++                className="hidden max-w-[200px] truncate text-sm text-text-secondary lg:inline"
++              >
++                {operator.email}
++              </span>
++
++              <form action={signOutAction}>
++                <button
++                  type="submit"
++                  className="rounded-control border border-border px-3 py-1.5 text-sm font-medium text-text-secondary transition-colors duration-150 hover:text-text hover:border-border"
++                >
++                  Se déconnecter
++                </button>
++              </form>
++            </div>
++          </>
++        )}
+       </div>
+     </header>
+   );
+diff --git a/src/core/auth/registry.ts b/src/core/auth/registry.ts
+new file mode 100644
+index 0000000..a2893b3
+--- /dev/null
++++ b/src/core/auth/registry.ts
+@@ -0,0 +1,33 @@
++/**
++ * Port registry for the auth gateway (Story 1.2). The implementation is
++ * registered once by a side-effect import (src/adapters/auth/register.ts,
++ * pulled in by src/app/layout.tsx — one of the two scoped hexagonal-boundary
++ * exceptions, mirrored in eslint.config.mjs and tests/architecture.test.ts).
++ *
++ * Stored on `globalThis` so the registration survives Next.js bundle/module
++ * boundaries (route handlers, server actions, layouts may live in separate
++ * chunks of the same process).
++ */
++import type { SessionReader } from "@/ports/session-reader";
++
++const AUTH_GATEWAY_KEY = "__nova_authGateway__";
++
++interface AuthGatewayGlobal {
++  __nova_authGateway__?: SessionReader;
++}
++
++export function registerAuthGateway(gateway: SessionReader): void {
++  (globalThis as AuthGatewayGlobal)[AUTH_GATEWAY_KEY] = gateway;
++}
++
++export function getAuthGateway(): SessionReader {
++  const gateway = (globalThis as AuthGatewayGlobal)[AUTH_GATEWAY_KEY];
++  if (!gateway) {
++    throw new Error(
++      "Auth gateway not registered. The root layout must keep its side-effect " +
++        "import of '@/adapters/auth/register' (scoped boundary exception #2, " +
++        "Story 1.2).",
++    );
++  }
++  return gateway;
++}
+diff --git a/src/core/auth/session.ts b/src/core/auth/session.ts
+new file mode 100644
+index 0000000..8a6b14d
+--- /dev/null
++++ b/src/core/auth/session.ts
+@@ -0,0 +1,36 @@
++/**
++ * The only session API server surfaces may use (Story 1.2). Reads and
++ * revocation go through the registered auth gateway port — never better-auth,
++ * the database, or cookies directly.
++ *
++ * `requireSession()` is the authoritative guard: the proxy cookie-presence
++ * check (src/proxy.ts) is optimistic only and can never grant access on its
++ * own — a forged or expired cookie still lands here and gets redirected.
++ */
++import { redirect } from "next/navigation";
++import { headers } from "next/headers";
++
++import type { SessionUser } from "@/ports/session-reader";
++
++import { getAuthGateway } from "./registry";
++
++/** Session for the current request, or null when unauthenticated. */
++export async function getOptionalSession(): Promise<SessionUser | null> {
++  const requestHeaders = await headers();
++  return getAuthGateway().getSessionUser(requestHeaders);
++}
++
++/** Authoritative guard: redirects unauthenticated visitors to /connexion. */
++export async function requireSession(): Promise<SessionUser> {
++  const user = await getOptionalSession();
++  if (!user) {
++    redirect("/connexion");
++  }
++  return user;
++}
++
++/** Revokes the current session server-side (sign-out server action). */
++export async function revokeCurrentSession(): Promise<void> {
++  const requestHeaders = await headers();
++  await getAuthGateway().revokeSession(requestHeaders);
++}
+diff --git a/src/core/auth/single-account.ts b/src/core/auth/single-account.ts
+new file mode 100644
+index 0000000..a93f189
+--- /dev/null
++++ b/src/core/auth/single-account.ts
+@@ -0,0 +1,24 @@
++/**
++ * Single-account policy (Story 1.2, AD-8): exactly one operator account in v1 —
++ * no registration of other users, no billing, no roles.
++ *
++ * Pure function so the `user.create.before` hook rule (wired in
++ * src/adapters/auth/better-auth.ts) stays unit-testable without better-auth:
++ * - the first account wins (bootstrap-friendly dev when NOVA_OPERATOR_EMAIL is
++ *   unset);
++ * - any creation attempt once a user exists is rejected — the hook refuses,
++ *   it never silently rewrites data;
++ * - with NOVA_OPERATOR_EMAIL set, the operator identity is pinned: creation is
++ *   rejected unless the email matches (case-insensitive).
++ */
++export function canCreateUser(
++  existingCount: number,
++  email: string,
++  operatorEmail: string | undefined,
++): boolean {
++  if (existingCount > 0) return false;
++  if (operatorEmail !== undefined && operatorEmail.trim() !== "") {
++    return email.trim().toLowerCase() === operatorEmail.trim().toLowerCase();
++  }
++  return true;
++}
+diff --git a/src/core/shared/env.ts b/src/core/shared/env.ts
+index 6c498e9..6b5343a 100644
+--- a/src/core/shared/env.ts
++++ b/src/core/shared/env.ts
+@@ -1,6 +1,6 @@
+ /**
+  * Runtime configuration is environment-only (AD-7). Anything that reads
+- * process.env outside here should go through this helper so a missing
++ * process.env outside here should go through these helpers so a missing
+  * variable fails loudly and points at .env.example.
+  */
+ export function requireEnv(name: string): string {
+@@ -16,3 +16,14 @@ export function requireEnv(name: string): string {
+   // must never leak into connection strings.
+   return value.trim();
+ }
++
++/**
++ * Optional counterpart to requireEnv for opt-in gates (Story 1.2: the
++ * NOVA_OPERATOR_EMAIL hard gate). Empty/whitespace values read as unset,
++ * with the same trimming contract as requireEnv.
++ */
++export function optionalEnv(name: string): string | undefined {
++  const value = process.env[name];
++  if (value === undefined || value.trim() === "") return undefined;
++  return value.trim();
++}
+diff --git a/src/ports/session-reader.ts b/src/ports/session-reader.ts
+new file mode 100644
+index 0000000..d3911d0
+--- /dev/null
++++ b/src/ports/session-reader.ts
+@@ -0,0 +1,26 @@
++/**
++ * Session port (Story 1.2, AD-8). Core never touches better-auth or the
++ * database directly: server surfaces read (and revoke) the session through
++ * this port, implemented by src/adapters/auth/session-reader.ts and
++ * registered into src/core/auth/registry.ts.
++ */
++export interface SessionUser {
++  id: string;
++  email: string;
++  name: string;
++  emailVerified: boolean;
++  image: string | null;
++}
++
++/**
++ * Auth gateway over the better-auth session. Reads are the hot path; sign-out
++ * rides the same gateway because revocation is part of the one auth capability
++ * core is allowed to request (keep the port surface minimal — v1 has exactly
++ * one operator account and no roles/billing).
++ */
++export interface SessionReader {
++  /** Resolves the authenticated user for these request headers, or null. */
++  getSessionUser(headers: Headers): Promise<SessionUser | null>;
++  /** Revokes the session carried by these request headers (sign-out). */
++  revokeSession(headers: Headers): Promise<void>;
++}
+diff --git a/src/proxy.ts b/src/proxy.ts
+new file mode 100644
+index 0000000..4d2efec
+--- /dev/null
++++ b/src/proxy.ts
+@@ -0,0 +1,47 @@
++/**
++ * Optimistic auth gate (Story 1.2). Next.js 16 renamed middleware to proxy —
++ * this file lives at the src/ root per the Next 16 proxy convention
++ * (node_modules/next/dist/docs/01-app/01-getting-started/16-proxy.md).
++ *
++ * NOT an auth check: it only tests cookie presence (the proxy runs at the
++ * edge and cannot reach the database). Session forgery or expiry can never be
++ * granted through it — the authoritative gate is requireSession() server-side
++ * (src/core/auth/session.ts). The matcher stays narrow: /api/auth, /connexion
++ * and static assets are excluded.
++ */
++import { NextResponse, type NextRequest } from "next/server";
++
++/**
++ * better-auth session cookie (default name, __Secure- prefixed when served
++ * over HTTPS, ".N" suffixes when chunked). Presence only — never logged,
++ * never forwarded.
++ */
++const SESSION_COOKIE_RE = /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token(?:\.\d+)?=/;
++
++/** Pure predicate — unit-tested in tests/proxy.test.ts. */
++export function hasSessionCookie(cookieHeader: string | null): boolean {
++  return cookieHeader !== null && SESSION_COOKIE_RE.test(cookieHeader);
++}
++
++/** Pure predicate — unit-tested in tests/proxy.test.ts. */
++export function shouldRedirectToSignIn(pathname: string, hasSession: boolean): boolean {
++  if (hasSession) return false;
++  return !(
++    pathname === "/connexion" ||
++    pathname.startsWith("/api/auth/") ||
++    pathname.startsWith("/_next") ||
++    pathname === "/favicon.ico"
++  );
++}
++
++export function proxy(request: NextRequest): NextResponse {
++  const hasSession = hasSessionCookie(request.headers.get("cookie"));
++  if (shouldRedirectToSignIn(request.nextUrl.pathname, hasSession)) {
++    return NextResponse.redirect(new URL("/connexion", request.url));
++  }
++  return NextResponse.next();
++}
++
++export const config = {
++  matcher: ["/((?!connexion|api/auth|_next|favicon.ico).*)"],
++};
+diff --git a/tests/architecture.test.ts b/tests/architecture.test.ts
+index 6ced4fe..61cf194 100644
+--- a/tests/architecture.test.ts
++++ b/tests/architecture.test.ts
+@@ -49,6 +49,25 @@ const FORBIDDEN_RULES: Rule[] = [
+ // database clients/queues, or provider SDKs (mirrors HEXAGONAL_BOUNDARY_CALLERS).
+ const CALLER_RULES: Rule[] = FORBIDDEN_RULES.slice(0, 7);
+ 
++// The two scoped hexagonal-boundary exceptions of Story 1.2 — keep in sync
++// with the file-scoped overrides in eslint.config.mjs:
++//   1. src/app/api/auth/[...all]/route.ts — the composition root; the one
++//      place a route handler may import @/adapters/auth/* (better-auth).
++//   2. src/app/layout.tsx — the side-effect import of '@/adapters/auth/register'
++//      that registers the session port for every server render.
++// Only the adapters group opens for these files, and only for these exact
++// files: anything else importing adapters stays a violation.
++const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
++  {
++    file: /src[\\/]app[\\/]api[\\/]auth[\\/]\[\.\.\.all\][\\/]route\.ts$/,
++    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/auth\//,
++  },
++  {
++    file: /src[\\/]app[\\/]layout\.tsx$/,
++    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/auth\/register$/,
++  },
++]
++
+ // Captures module specifiers from: `from 'x'`, `require('x')`, `import('x')`, bare `import 'x'`.
+ const SOURCE_RE =
+   /\bfrom\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|^\s*import\s*['"]([^'"]+)['"]/gm;
+@@ -56,12 +75,14 @@ const SOURCE_RE =
+ export function findCoreBoundaryViolations(
+   files: { path: string; content: string }[],
+   rules: Rule[] = FORBIDDEN_RULES,
++  allow: (file: string, source: string) => boolean = () => false,
+ ): string[] {
+   const violations: string[] = [];
+   for (const file of files) {
+     for (const match of file.content.matchAll(SOURCE_RE)) {
+       const source = match.slice(1).find((g) => g !== undefined);
+       if (!source) continue;
++      if (allow(file.path, source)) continue;
+       for (const rule of rules) {
+         if (rule.pattern.test(source)) {
+           violations.push(
+@@ -104,10 +125,78 @@ describe("hexagonal boundary (src/core purity)", () => {
+ 
+   it("app, components and worker import adapters/DB clients/SDKs only through core", () => {
+     const files = CALLER_DIRS.flatMap((dir) => collectCoreFiles(dir));
+-    const violations = findCoreBoundaryViolations(files, CALLER_RULES);
++    const violations = findCoreBoundaryViolations(
++      files,
++      CALLER_RULES,
++      // Mirrors the file-scoped eslint overrides (scoped exceptions #1 and #2).
++      (file, source) =>
++        CALLER_EXCEPTIONS.some(
++          (exception) => exception.file.test(file) && exception.allowedSource.test(source),
++        ),
++    );
+     expect(violations).toEqual([]);
+   });
+ 
++  it("keeps the scoped caller exceptions narrow: non-exception callers and non-auth imports still fail", () => {
++    const allow = (file: string, source: string) =>
++      CALLER_EXCEPTIONS.some(
++        (exception) => exception.file.test(file) && exception.allowedSource.test(source),
++      );
++    // A caller outside the two exception files is still a violation.
++    expect(
++      findCoreBoundaryViolations(
++        [
++          {
++            path: "src/app/other/page.tsx",
++            content: "import { db } from '@/adapters/persistence/db';\n",
++          },
++        ],
++        CALLER_RULES,
++        allow,
++      ),
++    ).toHaveLength(1);
++    // An exception file importing a non-auth adapter is still a violation.
++    expect(
++      findCoreBoundaryViolations(
++        [
++          {
++            path: "src/app/layout.tsx",
++            content: "import { db } from '@/adapters/persistence/db';\n",
++          },
++        ],
++        CALLER_RULES,
++        allow,
++      ),
++    ).toHaveLength(1);
++    // The layout may only import the register module, not the auth instance.
++    expect(
++      findCoreBoundaryViolations(
++        [
++          {
++            path: "src/app/layout.tsx",
++            content: "import { auth } from '@/adapters/auth/better-auth';\n",
++          },
++        ],
++        CALLER_RULES,
++        allow,
++      ),
++    ).toHaveLength(1);
++    // The two exceptions themselves pass.
++    expect(
++      findCoreBoundaryViolations(
++        [
++          {
++            path: "src/app/api/auth/[...all]/route.ts",
++            content: "import { auth } from '@/adapters/auth/better-auth';\n",
++          },
++          { path: "src/app/layout.tsx", content: "import '@/adapters/auth/register';\n" },
++        ],
++        CALLER_RULES,
++        allow,
++      ),
++    ).toEqual([]);
++  });
++
+   it("reports a violation naming the file when core imports an adapter", () => {
+     const violations = findCoreBoundaryViolations([
+       {
+diff --git a/tests/env.test.ts b/tests/env.test.ts
+index 291e937..eac0630 100644
+--- a/tests/env.test.ts
++++ b/tests/env.test.ts
+@@ -1,5 +1,5 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
+-import { requireEnv } from "../src/core/shared/env";
++import { optionalEnv, requireEnv } from "../src/core/shared/env";
+ 
+ /** I/O matrix row 1: missing env vars fail loudly, pointing at .env.example. */
+ describe("requireEnv", () => {
+@@ -28,3 +28,31 @@ describe("requireEnv", () => {
+     expect(requireEnv("NOVA_TEST_VAR")).toBe("postgres://localhost:5432/db");
+   });
+ });
++
++/** Story 1.2: optional opt-in gates (NOVA_OPERATOR_EMAIL hard gate). */
++describe("optionalEnv", () => {
++  const ORIGINAL = process.env.NOVA_TEST_VAR;
++
++  afterEach(() => {
++    if (ORIGINAL === undefined) {
++      delete process.env.NOVA_TEST_VAR;
++    } else {
++      process.env.NOVA_TEST_VAR = ORIGINAL;
++    }
++  });
++
++  it("reads as unset when the variable is missing", () => {
++    delete process.env.NOVA_TEST_VAR;
++    expect(optionalEnv("NOVA_TEST_VAR")).toBeUndefined();
++  });
++
++  it("reads as unset when the variable is blank (bootstrap-friendly dev)", () => {
++    process.env.NOVA_TEST_VAR = "   ";
++    expect(optionalEnv("NOVA_TEST_VAR")).toBeUndefined();
++  });
++
++  it("returns the trimmed value when set", () => {
++    process.env.NOVA_TEST_VAR = "  operator@example.fr  ";
++    expect(optionalEnv("NOVA_TEST_VAR")).toBe("operator@example.fr");
++  });
++});
+diff --git a/tests/proxy.test.ts b/tests/proxy.test.ts
+new file mode 100644
+index 0000000..97b046e
+--- /dev/null
++++ b/tests/proxy.test.ts
+@@ -0,0 +1,53 @@
++import { describe, expect, it } from "vitest";
++
++import { hasSessionCookie, shouldRedirectToSignIn, config } from "../src/proxy";
++
++/**
++ * Story 1.2 proxy: optimistic cookie-presence gate. It can never grant access
++ * (the authoritative session check is requireSession server-side); it only
++ * sends cookie-less visitors to /connexion. The matcher stays narrow:
++ * /api/auth, /connexion and static assets are excluded.
++ */
++describe("proxy cookie gate (Story 1.2)", () => {
++  it("detects the better-auth session cookie in a cookie header", () => {
++    expect(hasSessionCookie("better-auth.session_token=abc; other=x")).toBe(true);
++    expect(hasSessionCookie("other=x; better-auth.session_token=abc")).toBe(true);
++  });
++
++  it("detects the __Secure- prefixed and chunked cookie variants", () => {
++    expect(hasSessionCookie("__Secure-better-auth.session_token=abc")).toBe(true);
++    expect(hasSessionCookie("__Secure-better-auth.session_token.1=abc")).toBe(true);
++    expect(hasSessionCookie("better-auth.session_token.0=abc")).toBe(true);
++  });
++
++  it("ignores absent or unrelated cookies (no forgery grant)", () => {
++    expect(hasSessionCookie(null)).toBe(false);
++    expect(hasSessionCookie("")).toBe(false);
++    expect(hasSessionCookie("better-auth_session_token=abc")).toBe(false);
++    expect(hasSessionCookie("some-other.session_token=abc")).toBe(false);
++    expect(hasSessionCookie("better-auth.state=abc")).toBe(false);
++  });
++
++  it("redirects cookie-less visitors on protected paths to /connexion", () => {
++    expect(shouldRedirectToSignIn("/", false)).toBe(true);
++    expect(shouldRedirectToSignIn("/creer", false)).toBe(true);
++    expect(shouldRedirectToSignIn("/bibliotheque", false)).toBe(true);
++  });
++
++  it("never redirects when a session cookie is present", () => {
++    expect(shouldRedirectToSignIn("/", true)).toBe(false);
++    expect(shouldRedirectToSignIn("/depenses", true)).toBe(false);
++  });
++
++  it("excludes /connexion, /api/auth and static assets", () => {
++    expect(shouldRedirectToSignIn("/connexion", false)).toBe(false);
++    expect(shouldRedirectToSignIn("/api/auth/sign-in", false)).toBe(false);
++    expect(shouldRedirectToSignIn("/api/auth/google/callback", false)).toBe(false);
++    expect(shouldRedirectToSignIn("/_next/static/chunk.js", false)).toBe(false);
++    expect(shouldRedirectToSignIn("/favicon.ico", false)).toBe(false);
++  });
++
++  it("keeps the matcher narrow (never runs on /connexion or /api/auth)", () => {
++    expect(config.matcher).toEqual(["/((?!connexion|api/auth|_next|favicon.ico).*)"]);
++  });
++});
+diff --git a/tests/session-guard.test.ts b/tests/session-guard.test.ts
+new file mode 100644
+index 0000000..62b4f85
+--- /dev/null
++++ b/tests/session-guard.test.ts
+@@ -0,0 +1,106 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { renderToString } from "react-dom/server";
++
++import type { SessionReader, SessionUser } from "../src/ports/session-reader";
++import { registerAuthGateway, getAuthGateway } from "../src/core/auth/registry";
++
++/**
++ * Story 1.2 session guard: requireSession is the authoritative gate (the
++ * proxy cookie check is optimistic only) — unauthenticated access redirects
++ * to /connexion, authenticated access returns the session user, and sign-out
++ * goes through the same gateway port.
++ */
++
++const OPERATOR: SessionUser = {
++  id: "user-1",
++  email: "operator@example.fr",
++  name: "Opérateur",
++  emailVerified: true,
++  image: null,
++};
++
++const redirects: string[] = [];
++
++vi.mock("next/navigation", () => ({
++  redirect: (path: string) => {
++    redirects.push(path);
++    throw new Error(`NEXT_REDIRECT:${path}`);
++  },
++}));
++
++vi.mock("next/headers", () => ({
++  headers: async () => new Headers({ cookie: "better-auth.session_token=abc" }),
++}));
++
++// Imported after the mocks so the mocked modules apply.
++const { requireSession, getOptionalSession, revokeCurrentSession } = await import(
++  "../src/core/auth/session"
++);
++
++const gateways: { reader: SessionReader } = { reader: makeReader(null) };
++
++function makeReader(user: SessionUser | null): SessionReader {
++  return {
++    getSessionUser: vi.fn(async () => user),
++    revokeSession: vi.fn(async () => {}),
++  };
++}
++
++afterEach(() => {
++  redirects.length = 0;
++  gateways.reader = makeReader(null);
++});
++
++describe("session guard (authoritative)", () => {
++  it("redirects unauthenticated requests to /connexion", async () => {
++    registerAuthGateway(makeReader(null));
++    await expect(requireSession()).rejects.toThrow("NEXT_REDIRECT:/connexion");
++    expect(redirects).toEqual(["/connexion"]);
++  });
++
++  it("returns the session user when authenticated", async () => {
++    gateways.reader = makeReader(OPERATOR);
++    registerAuthGateway(gateways.reader);
++    await expect(requireSession()).resolves.toEqual(OPERATOR);
++    expect(redirects).toEqual([]);
++  });
++
++  it("getOptionalSession returns null without throwing when unauthenticated", async () => {
++    registerAuthGateway(makeReader(null));
++    await expect(getOptionalSession()).resolves.toBeNull();
++  });
++
++  it("passes the request headers to the gateway (cookie check is not trusted)", async () => {
++    gateways.reader = makeReader(OPERATOR);
++    registerAuthGateway(gateways.reader);
++    await getOptionalSession();
++    const mock = gateways.reader.getSessionUser as ReturnType<typeof vi.fn>;
++    expect(mock.mock.calls[0]?.[0].get("cookie")).toBe("better-auth.session_token=abc");
++  });
++
++  it("revokeCurrentSession goes through the gateway port (sign-out server action)", async () => {
++    registerAuthGateway(gateways.reader);
++    await revokeCurrentSession();
++    expect(gateways.reader.revokeSession).toHaveBeenCalledWith(expect.any(Headers));
++  });
++
++  it("fails loudly when the auth gateway was never registered", async () => {
++    // Simulate a process where the root layout never ran its side-effect
++    // import of '@/adapters/auth/register': the registry key is absent.
++    const globalScope = globalThis as { __nova_authGateway__?: SessionReader };
++    const registered = globalScope.__nova_authGateway__;
++    delete globalScope.__nova_authGateway__;
++    try {
++      await expect(getOptionalSession()).rejects.toThrow(/not registered/);
++    } finally {
++      if (registered) globalScope.__nova_authGateway__ = registered;
++    }
++  });
++});
++
++describe("auth gateway registry", () => {
++  it("getAuthGateway exposes the registered reader", () => {
++    registerAuthGateway(gateways.reader);
++    expect(getAuthGateway()).toBe(gateways.reader);
++  });
++});
+diff --git a/tests/sign-in-page.test.tsx b/tests/sign-in-page.test.tsx
+new file mode 100644
+index 0000000..293e308
+--- /dev/null
++++ b/tests/sign-in-page.test.tsx
+@@ -0,0 +1,32 @@
++import { describe, expect, it, vi } from "vitest";
++import { renderToString } from "react-dom/server";
++
++vi.mock("next/navigation", () => ({
++  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
++}));
++
++import { SignInForm } from "../src/components/sign-in-form";
++
++/**
++ * Story 1.2 sign-in surface: French copy, email + password, Google button,
++ * generic inline errors (never raw provider/DB/OAuth text). Client component
++ * rendered server-side for the assertion.
++ */
++describe("sign-in page (Story 1.2)", () => {
++  it("renders the French email/password form and the Google button", () => {
++    const html = renderToString(<SignInForm />);
++    expect(html).toContain("Connexion à Nova Studio");
++    expect(html).toContain("Se connecter");
++    expect(html).toContain("Continuer avec Google");
++    expect(html).toContain('id="email"');
++    expect(html).toContain('id="password"');
++    expect(html).toContain('type="password"');
++  });
++
++  it("starts with no error message and disabled-free controls", () => {
++    const html = renderToString(<SignInForm />);
++    expect(html).not.toContain('role="alert"');
++    expect(html).toContain('type="email"');
++    expect(html).toContain('autoComplete="current-password"');
++  });
++});
+diff --git a/tests/single-account.test.ts b/tests/single-account.test.ts
+new file mode 100644
+index 0000000..a71c0c0
+--- /dev/null
++++ b/tests/single-account.test.ts
+@@ -0,0 +1,36 @@
++import { describe, expect, it } from "vitest";
++
++import { canCreateUser } from "../src/core/auth/single-account";
++
++/**
++ * Story 1.2 single-account policy (AD-8): exactly one operator account in v1.
++ * Pure rule wired into better-auth's user.create.before hook — unit-tested
++ * here without better-auth.
++ */
++describe("single-account policy (canCreateUser)", () => {
++  it("allows the first bootstrap sign-in when no operator email is pinned", () => {
++    expect(canCreateUser(0, "dev@example.fr", undefined)).toBe(true);
++  });
++
++  it("rejects any creation once a user exists", () => {
++    expect(canCreateUser(1, "other@example.fr", undefined)).toBe(false);
++    expect(canCreateUser(2, "dev@example.fr", undefined)).toBe(false);
++  });
++
++  it("rejects a first sign-in whose email does not match the pinned operator", () => {
++    expect(canCreateUser(0, "intruder@example.fr", "operator@example.fr")).toBe(false);
++  });
++
++  it("allows the first sign-in when the email matches the pinned operator", () => {
++    expect(canCreateUser(0, "operator@example.fr", "operator@example.fr")).toBe(true);
++  });
++
++  it("compares emails case-insensitively and ignores surrounding whitespace", () => {
++    expect(canCreateUser(0, "  Operator@Example.FR ", " operator@example.fr ")).toBe(true);
++  });
++
++  it("treats a blank NOVA_OPERATOR_EMAIL as unset (bootstrap-friendly dev)", () => {
++    expect(canCreateUser(0, "dev@example.fr", "")).toBe(true);
++    expect(canCreateUser(0, "dev@example.fr", "   ")).toBe(true);
++  });
++});
+diff --git a/tests/status-page.test.tsx b/tests/status-page.test.tsx
+index eaa3989..2b728c2 100644
+--- a/tests/status-page.test.tsx
++++ b/tests/status-page.test.tsx
+@@ -1,17 +1,20 @@
+ import { describe, expect, it } from "vitest";
+ import { renderToString } from "react-dom/server";
+-import StatusPage from "../src/app/page";
++import LandingPage from "../src/app/(protected)/page";
+ 
+ /**
+- * I/O Matrix row "Missing balance env (status page)": the scaffold status page
+- * renders with no provider configuration and no env vars set — it must not
+- * throw or depend on runtime config.
++ * Auth-gated landing (Story 1.2): the old scaffold status page gave way to the
++ * operator's landing — a minimal Connect / Clés placeholder (title + line +
++ * outline CTA) that Story 1.5 replaces with the full first-launch empty states.
++ * Rendering itself stays env-free (the session guard lives in the route-group
++ * layout, tested in session-guard.test.ts).
+  */
+-describe("status page (Story 1.1)", () => {
+-  it("renders server-side with no provider config or env vars", () => {
+-    const html = renderToString(<StatusPage />);
+-    expect(html).toContain("Nova Studio est prêt");
+-    expect(html).toContain("État du socle");
+-    expect(html).toContain("Pile technique");
++describe("authenticated landing (Story 1.2)", () => {
++  it("proposes the Connect / Clés step first with an outline CTA", () => {
++    const html = renderToString(<LandingPage />);
++    expect(html).toContain("Connectez votre première clé");
++    expect(html).toContain("Connect / Clés");
++    expect(html).toContain("rounded-panel");
++    expect(html).toContain("disabled");
+   });
+ });
+diff --git a/tests/top-bar.test.tsx b/tests/top-bar.test.tsx
+index b555d22..4d782c2 100644
+--- a/tests/top-bar.test.tsx
++++ b/tests/top-bar.test.tsx
+@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from "vitest";
+ import { renderToString } from "react-dom/server";
+ 
+ /**
+- * UX-DR4: the active destination renders as the raised pill (aria-current="page")
+- * while inactive destinations do not.
++ * UX-DR4 + Story 1.2: the active destination renders as the raised pill
++ * (aria-current="page"); the authenticated slot shows the operator identity
++ * and « Se déconnecter »; unauthenticated visitors never see the shell.
+  */
+ let mockPathname = "/";
+ 
+@@ -13,18 +14,36 @@ vi.mock("next/navigation", () => ({
+ 
+ import { TopBar } from "../src/components/top-bar";
+ 
++const OPERATOR = { name: "Opérateur", email: "operator@example.fr" };
++
+ describe("Top bar active destination (UX-DR4)", () => {
+   it("marks the active destination with aria-current and the raised pill", () => {
+     mockPathname = "/creer";
+-    const html = renderToString(<TopBar />);
++    const html = renderToString(<TopBar operator={OPERATOR} />);
+     expect(html).toContain('aria-current="page"');
+     expect(html).toContain("bg-raised");
+   });
+ 
+-  it("leaves inactive destinations unmarked on the status page", () => {
++  it("leaves inactive destinations unmarked on the landing", () => {
+     mockPathname = "/";
+-    const html = renderToString(<TopBar />);
++    const html = renderToString(<TopBar operator={OPERATOR} />);
+     expect(html).not.toContain('aria-current="page"');
+     expect(html).not.toContain("bg-raised");
+   });
+-});
+\ No newline at end of file
++});
++
++describe("Top bar authenticated slot (Story 1.2)", () => {
++  it("shows the operator identity and the sign-out server action button", () => {
++    const html = renderToString(<TopBar operator={OPERATOR} />);
++    expect(html).toContain("operator@example.fr");
++    expect(html).toContain("Se déconnecter");
++    expect(html).toContain('title="Connectez une clé pour consulter votre solde."');
++  });
++
++  it("renders the brand alone for unauthenticated visitors (no shell)", () => {
++    const html = renderToString(<TopBar operator={null} />);
++    expect(html).not.toContain("Se déconnecter");
++    expect(html).not.toContain("Bibliothèque");
++    expect(html).not.toContain("operator@example.fr");
++  });
++});
+diff --git a/vitest.config.ts b/vitest.config.ts
+new file mode 100644
+index 0000000..a5b3863
+--- /dev/null
++++ b/vitest.config.ts
+@@ -0,0 +1,15 @@
++import { defineConfig } from "vitest/config";
++import { resolve } from "node:path";
++
++// Vitest needs the same `@/*` alias tsconfig.json gives the app, so tests can
++// import src modules (and src modules can import each other) with house paths.
++export default defineConfig({
++  resolve: {
++    alias: {
++      "@": resolve(__dirname, "src"),
++    },
++  },
++  test: {
++    environment: "node",
++  },
++});
