@@ -2,7 +2,8 @@
  * Landing for the authenticated operator (Story 1.3): the Key panel
  * (UX-DR14) — the Connect step is proposed first (no key → no generation).
  * The list comes from core over the registered KeyStore port (safe shape
- * only). Story 1.5 adds the full first-launch empty states.
+ * only). The Story 1.5 empty states live in the sibling routes
+ * (/creer, /bibliotheque, /depenses).
  */
 import { requireSession } from "@/core/auth/session";
 import { listKeys } from "@/core/keys";
