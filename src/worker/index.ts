@@ -4,7 +4,8 @@
  * The worker is the ONLY process allowed to hold NOVA_MASTER_KEY and the only
  * one that ever decrypts provider keys (ingest + key-test handlers). It
  * registers the adapters into the core registries (same pattern as the auth
- * route composition root) and runs the key-ingest and key-test queues.
+ * route composition root) and runs the key-ingest, key-test and key-balance
+ * queues.
  *
  * Scoped hexagonal-boundary exception (mirrored in eslint.config.mjs and
  * tests/architecture.test.ts): exactly this file may import the four
@@ -18,7 +19,7 @@ import { decodeMasterKey } from "../core/vault";
 import { createOpenRouterAdapter } from "../adapters/openrouter/adapter";
 import { createWaveSpeedAdapter } from "../adapters/wavespeed/adapter";
 import { startKeyJobsWorker } from "../adapters/queue/pg-boss-queue";
-import { createIngestHandler, createTestHandler } from "./handlers";
+import { createBalanceHandler, createIngestHandler, createTestHandler } from "./handlers";
 import "../adapters/persistence/register";
 
 import { createLogger } from "../core/observability/logger";
@@ -38,10 +39,11 @@ async function main(): Promise<void> {
   const worker = await startKeyJobsWorker({
     ingest: createIngestHandler({ masterKey }),
     test: createTestHandler({ masterKey }),
+    balance: createBalanceHandler({ masterKey }),
   });
   stop = worker.stop;
 
-  log.info("nova-worker started — key-ingest + key-test queues running");
+  log.info("nova-worker started — key-ingest + key-test + key-balance queues running");
 }
 
 process.on("SIGTERM", async () => {

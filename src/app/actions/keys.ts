@@ -18,13 +18,14 @@ import "@/adapters/auth/register";
 import "@/adapters/persistence/register";
 import {
   addKey,
+  balanceSnapshot,
   deleteKey,
   keySnapshot,
   renameKey,
   KeyAccessError,
   KeyValidationError,
 } from "@/core/keys";
-import type { KeySnapshot } from "@/core/keys";
+import type { BalanceView, KeySnapshot } from "@/core/keys";
 import type { SafeKeyRecord } from "@/ports/key-store.port";
 
 const logger = createLogger({ service: "nova-web", bindings: { domain: "keys" } });
@@ -94,4 +95,21 @@ export async function keysSnapshotAction(): Promise<KeySnapshot | null> {
   const session = await getOptionalSession();
   if (!session) return null;
   return keySnapshot(session.id);
+}
+
+/**
+ * Live balance read for the Top-bar pill (Story 1.4, AD-8): mutation-free,
+ * session-guarded, one read path through core. Errors stay generic and
+ * retryable — the pill keeps its last state and retries on the next interval.
+ */
+export async function balanceSnapshotAction(): Promise<ActionResult<BalanceView>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const view = await balanceSnapshot(session.id);
+    return { ok: true, data: view };
+  } catch (error) {
+    logger.error("balanceSnapshotAction failed", { error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
 }

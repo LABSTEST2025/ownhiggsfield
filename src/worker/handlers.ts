@@ -11,6 +11,10 @@
  *  - test handler (key-test queue): decrypt → log the unwrap event →
  *      getBalance() (balance value discarded — never persisted, AD-10) →
  *      terminal row state (active, or failed with the classified code).
+ *  - balance handler (key-balance queue, Story 1.4): decrypt → log the unwrap
+ *      event → getBalance() → the outcome RETURNS as the job output (pg-boss
+ *      v12 stores a batch-1 handler's return value). Never throws; the value
+ *      transits pgboss.job.output only, swept after 30 s (no domain record).
  *
  * Handlers never throw: with retryLimit 0 a throwing handler would park a
  * failed job (and its payload) in the table — instead the handler deletes the
@@ -32,7 +36,14 @@ import {
   zeroize,
 } from "../core/vault";
 import type { KeyStore } from "../ports/key-store.port";
-import type { JobsPort, KeyIngestMessage, KeyTestMessage } from "../ports/jobs.port";
+import type {
+  BalanceJobHandler,
+  BalanceJobOutput,
+  JobsPort,
+  KeyBalanceMessage,
+  KeyIngestMessage,
+  KeyTestMessage,
+} from "../ports/jobs.port";
 import type { IngestJobHandler, TestJobHandler } from "../ports/jobs.port";
 
 import { getKeyStore } from "../core/keys/registry";
@@ -135,5 +146,65 @@ export function createTestHandler(deps: VaultDeps): TestJobHandler {
         await store.setTestResult(payload.keyId, "failed", null).catch(() => {});
       }
     }
+  };
+}
+
+/**
+ * Balance handler (Story 1.4) — the ONE read path producing a balance value:
+ * decrypt (worker-only, logged without material) → adapter getBalance() → the
+ * closed outcome is RETURNED so pg-boss stores it as the job output. Row gone
+ * mid-flight aborts as `deleted`; a classified ProviderError becomes an error
+ * outcome; the catch-all never throws (retryLimit 0 — a throw would park the
+ * job) and classifies as provider_error. The Story 1.3 test handler keeps
+ * discarding its value — this handler is the only balance producer.
+ */
+export function createBalanceHandler(deps: VaultDeps): BalanceJobHandler {
+  const store = deps.store ?? getKeyStore();
+  return async (batch: KeyBalanceMessage[]): Promise<BalanceJobOutput> => {
+    let outcome: BalanceJobOutput = { kind: "error", code: "provider_error" };
+    for (const message of batch) {
+      const { jobId, payload } = message;
+      const jobLog = log.child({ jobId, keyId: payload.keyId });
+      try {
+        const record = await store.getEncryptedRecord(payload.keyId);
+        if (!record) {
+          jobLog.info("Balance job aborted — key row no longer exists (deleted mid-flight)");
+          outcome = { kind: "deleted" };
+          continue;
+        }
+        if (!record.ciphertext || !record.wrappedDataKey) {
+          jobLog.error("Balance job found a row without vault material — aborting as deleted");
+          outcome = { kind: "deleted" };
+          continue;
+        }
+        const dataKey = unwrapKey(deps.masterKey, record.wrappedDataKey);
+        try {
+          const key = decryptSecret(dataKey, record.ciphertext);
+          jobLog.info(
+            "Key decrypted for the live-balance read",
+            vaultAccessMeta({ kind: "unwrap", keyId: payload.keyId, userId: record.userId, jobId }),
+          );
+          try {
+            const port = getProviderPort(record.provider);
+            const report = await port.getBalance(key);
+            outcome = { kind: "balance", balanceMicroUsd: report.balanceMicroUsd };
+          } catch (error) {
+            if (error instanceof ProviderError) {
+              jobLog.warn("Balance read failed — classified provider error", { code: error.code });
+              outcome = { kind: "error", code: error.code };
+            } else {
+              throw error;
+            }
+          }
+        } finally {
+          zeroize(dataKey);
+        }
+      } catch (error) {
+        // Never throws: the outcome is the job output (no retries, no parking).
+        jobLog.error("Balance job crashed — classified as provider_error", { error });
+        outcome = { kind: "error", code: "provider_error" };
+      }
+    }
+    return outcome;
   };
 }

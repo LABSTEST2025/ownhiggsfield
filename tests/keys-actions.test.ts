@@ -52,6 +52,8 @@ function makeStore(): KeyStore {
 const jobs: JobsPort = {
   enqueueKeyIngest: vi.fn(async () => {}),
   enqueueKeyTest: vi.fn(async () => {}),
+  enqueueKeyBalance: vi.fn(async () => "job-balance-1"),
+  getBalanceJobResult: vi.fn(async () => ({ state: "pending" }) as const),
   cancelKeyJobs: vi.fn(async () => {}),
 };
 
@@ -65,7 +67,7 @@ describe("key server actions (Story 1.3)", () => {
     registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
     registerKeyStore(makeStore());
     registerJobs(jobs);
-    const { addKeyAction, renameKeyAction, deleteKeyAction, keysSnapshotAction } = await import(
+    const { addKeyAction, renameKeyAction, deleteKeyAction, keysSnapshotAction, balanceSnapshotAction } = await import(
       "../src/app/actions/keys"
     );
 
@@ -76,6 +78,10 @@ describe("key server actions (Story 1.3)", () => {
     await expect(renameKeyAction("key-1", "Nouveau nom")).resolves.toMatchObject({ ok: false });
     await expect(deleteKeyAction("key-1")).resolves.toMatchObject({ ok: false });
     await expect(keysSnapshotAction()).resolves.toBeNull();
+    await expect(balanceSnapshotAction()).resolves.toMatchObject({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
   });
 
   it("addKeyAction surfaces French validation errors and success data", async () => {
@@ -115,5 +121,34 @@ describe("key server actions (Story 1.3)", () => {
     const { keysSnapshotAction } = await import("../src/app/actions/keys");
 
     await expect(keysSnapshotAction()).resolves.toEqual({ keys: [RECORD] });
+  });
+
+  it("balanceSnapshotAction returns the view when authenticated (Story 1.4)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerKeyStore(makeStore());
+    registerJobs(jobs);
+    const { balanceSnapshotAction } = await import("../src/app/actions/keys");
+
+    // RECORD is pending → no active key → the no-key view, no job enqueued.
+    await expect(balanceSnapshotAction()).resolves.toEqual({ ok: true, data: { state: "no-key" } });
+    expect(jobs.enqueueKeyBalance).not.toHaveBeenCalled();
+  });
+
+  it("balanceSnapshotAction keeps failures generic and retryable (no internals)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const brokenStore = makeStore();
+    brokenStore.listForUser = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    registerKeyStore(brokenStore);
+    registerJobs(jobs);
+    const { balanceSnapshotAction } = await import("../src/app/actions/keys");
+
+    await expect(balanceSnapshotAction()).resolves.toMatchObject({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
   });
 });

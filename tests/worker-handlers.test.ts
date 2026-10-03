@@ -59,11 +59,15 @@ function makeStore(record: EncryptedKeyRecord | null): KeyStore & {
 function makeJobs(): JobsPort & {
   enqueueKeyIngest: ReturnType<typeof vi.fn>;
   enqueueKeyTest: ReturnType<typeof vi.fn>;
+  enqueueKeyBalance: ReturnType<typeof vi.fn>;
+  getBalanceJobResult: ReturnType<typeof vi.fn>;
   cancelKeyJobs: ReturnType<typeof vi.fn>;
 } {
   return {
     enqueueKeyIngest: vi.fn(async () => {}),
     enqueueKeyTest: vi.fn(async () => {}),
+    enqueueKeyBalance: vi.fn(async () => "job-balance-1"),
+    getBalanceJobResult: vi.fn(async () => ({ state: "pending" }) as const),
     cancelKeyJobs: vi.fn(async () => {}),
   };
 }

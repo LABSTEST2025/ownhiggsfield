@@ -1,6 +1,6 @@
 /**
- * JobsPort implementation over pg-boss (Story 1.3) — queue infra stays in this
- * adapter. Two dedicated queues:
+ * JobsPort implementation over pg-boss (Stories 1.3–1.4) — queue infra stays
+ * in this adapter. Three dedicated queues:
  *
  *  - `key-ingest`: the single sanctioned transit of key material
  *    ({ keyId, key }) at entry. No retries (retryLimit: 0). pg-boss v12
@@ -9,6 +9,11 @@
  *    persists past the job's active life) is the minimum retention: 1 second
  *    after completion. Handlers never throw, so jobs complete and get swept.
  *  - `key-test`: the connect-time test — keyId only, never key material.
+ *  - `key-balance` (Story 1.4): the live-balance read — keyId only. The
+ *    handler's returned outcome is stored as the job output (pg-boss v12:
+ *    a batch-1 work handler's return value = the job output, manager.js) and
+ *    read back through `getJobById`; the completed row is swept after 30 s
+ *    (deleteAfterSeconds) — documented infra transit, never a domain record.
  *
  * The pg-boss instance starts lazily on first use so importing this module
  * (build/prerender) never opens a connection.
@@ -18,8 +23,12 @@ import { PgBoss, type Job } from "pg-boss";
 import { createLogger } from "../../core/observability/logger";
 import { requireEnv } from "../../core/shared/env";
 import type {
+  BalanceJobHandler,
+  BalanceJobOutput,
+  BalanceJobResult,
   IngestJobHandler,
   JobsPort,
+  KeyBalanceMessage,
   KeyIngestMessage,
   KeyTestMessage,
   TestJobHandler,
@@ -29,6 +38,7 @@ import { getPool } from "../persistence/db";
 
 export const KEY_INGEST_QUEUE = "key-ingest";
 export const KEY_TEST_QUEUE = "key-test";
+export const KEY_BALANCE_QUEUE = "key-balance";
 
 const KEY_JOB_SEND_OPTIONS = {
   retryLimit: 0,
@@ -36,6 +46,18 @@ const KEY_JOB_SEND_OPTIONS = {
   // A worker crash leaves the job in `active` — sweep it to failed after
   // 2 min (default 15 min) so the operator is not left pending for long.
   // (The failed row is terminal and deletable in the panel.)
+  expireInSeconds: 120,
+} as const;
+
+/**
+ * Balance job options (Story 1.4): no retries, the completed row keeps its
+ * output for 30 s — comfortably longer than the bounded server wait (8 s)
+ * plus the next client poll — then the retention sweep deletes it. The job
+ * output transits pgboss.job.output only; no domain table holds a balance.
+ */
+const KEY_BALANCE_SEND_OPTIONS = {
+  retryLimit: 0,
+  deleteAfterSeconds: 30,
   expireInSeconds: 120,
 } as const;
 
@@ -58,8 +80,12 @@ async function getBoss(): Promise<PgBoss> {
     // create idempotently (ON CONFLICT DO NOTHING) so the web and worker
     // processes can race. The queue defaults mirror the per-job options:
     // no retries, minimal retention after completion (0 would DISABLE deletion).
-    for (const queue of [KEY_INGEST_QUEUE, KEY_TEST_QUEUE]) {
-      await boss.createQueue(queue, { ...KEY_JOB_SEND_OPTIONS });
+    for (const [queue, options] of [
+      [KEY_INGEST_QUEUE, KEY_JOB_SEND_OPTIONS],
+      [KEY_TEST_QUEUE, KEY_JOB_SEND_OPTIONS],
+      [KEY_BALANCE_QUEUE, KEY_BALANCE_SEND_OPTIONS],
+    ] as const) {
+      await boss.createQueue(queue, { ...options });
     }
     return boss;
   })();
@@ -85,9 +111,36 @@ export function createPgBossQueue(): JobsPort {
       await boss.send(KEY_TEST_QUEUE, { keyId }, { ...KEY_JOB_SEND_OPTIONS });
     },
 
+    async enqueueKeyBalance(keyId: string): Promise<string | null> {
+      const boss = await getBoss();
+      return boss.send(KEY_BALANCE_QUEUE, { keyId }, { ...KEY_BALANCE_SEND_OPTIONS });
+    },
+
     /**
-     * Cancel in-flight ingest/test jobs for a keyId (deletion path). pg-boss
-     * cancel is id-based; live job ids for the key are found by querying the
+     * Maps the pg-boss job row onto the closed BalanceJobResult vocabulary:
+     * created/retry/active → pending; completed → done(output) when the output
+     * really is the closed vocabulary, lost otherwise (a malformed output must
+     * degrade to the retryable unavailable path, never throw in core);
+     * cancelled/failed/a swept row → lost (the bounded poll then reports a
+     * retryable unavailable state).
+     */
+    async getBalanceJobResult(jobId: string): Promise<BalanceJobResult> {
+      const boss = await getBoss();
+      const job = await boss.getJobById<Record<string, unknown>>(KEY_BALANCE_QUEUE, jobId);
+      if (!job || job.state === "cancelled" || job.state === "failed") {
+        return { state: "lost" };
+      }
+      if (job.state === "completed") {
+        return isBalanceJobOutput(job.output)
+          ? { state: "done", output: job.output }
+          : { state: "lost" };
+      }
+      return { state: "pending" };
+    },
+
+    /**
+     * Cancel in-flight ingest/test/balance jobs for a keyId (deletion path).
+     * pg-boss cancel is id-based; live job ids for the key are found by querying the
      * pg-boss job table on the shared pool. Best-effort: a job already
      * mid-handler completes but the handlers re-check row existence and abort
      * — a deleted key is never resurrected.
@@ -114,12 +167,32 @@ export function createPgBossQueue(): JobsPort {
 }
 
 /**
- * Worker side: starts the pg-boss workers and registers the ingest/test
+ * Runtime shape guard for the job output (the closed vocabulary closed by
+ * validation, not by cast): a completed job whose output is not the exact
+ * BalanceJobOutput shape degrades to `lost` — the bounded poll then reports
+ * the retryable unavailable state instead of throwing in core.
+ */
+function isBalanceJobOutput(value: unknown): value is BalanceJobOutput {
+  if (typeof value !== "object" || value === null) return false;
+  const kind = (value as { kind?: unknown }).kind;
+  if (kind === "balance") {
+    const micros = (value as { balanceMicroUsd?: unknown }).balanceMicroUsd;
+    return micros === null || (typeof micros === "number" && Number.isInteger(micros));
+  }
+  if (kind === "error") {
+    return typeof (value as { code?: unknown }).code === "string";
+  }
+  return kind === "deleted";
+}
+
+/**
+ * Worker side: starts the pg-boss workers and registers the ingest/test/balance
  * handlers. Called only from the worker composition root.
  */
 export async function startKeyJobsWorker(handlers: {
   ingest: IngestJobHandler;
   test: TestJobHandler;
+  balance: BalanceJobHandler;
 }): Promise<{ stop: () => Promise<void> }> {
   const boss = await getBoss();
 
@@ -137,6 +210,17 @@ export async function startKeyJobsWorker(handlers: {
       payload: job.data as { keyId: string },
     }));
     await handlers.test(batch);
+  });
+
+  // The balance handler RETURNS its outcome: with batchSize 1 pg-boss v12
+  // stores the return value as the job's output (manager.js:306-308), which
+  // the web then reads back via getBalanceJobResult until the 30 s sweep.
+  await boss.work<Record<string, unknown>>(KEY_BALANCE_QUEUE, { batchSize: 1 }, async (jobs: Job<Record<string, unknown>>[]) => {
+    const batch: KeyBalanceMessage[] = jobs.map((job: Job<Record<string, unknown>>) => ({
+      jobId: job.id,
+      payload: job.data as { keyId: string },
+    }));
+    return handlers.balance(batch);
   });
 
   return {

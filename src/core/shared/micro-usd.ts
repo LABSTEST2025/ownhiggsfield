@@ -42,11 +42,15 @@ export function microsFromUsd(amount: number): MicroUsdInt {
 }
 
 /**
- * Format for display — UI edge only, French formatting, USD currency.
+ * Format for display — UI edge only, French formatting, USD currency with the
+ * narrow symbol (« 12,40 $ » — the default currencyDisplay would print
+ * « 12,40 $US », violating the Story 1.4 format example and the mockups).
  * Product copy is French and every number is rendered in a monospace face.
  */
 export function formatUsd(micros: MicroUsdInt, locale: string = "fr-FR"): string {
-  return new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(
-    microsToUsd(micros),
-  );
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+  }).format(microsToUsd(micros));
 }

@@ -18,3 +18,8 @@ export {
 } from "./service";
 export type { KeySnapshot } from "./service";
 export { getKeyStore, registerKeyStore } from "./registry";
+export {
+  balanceSnapshot,
+  LOW_BALANCE_THRESHOLD_MICRO_USD,
+} from "./balance";
+export type { BalanceView } from "./balance";

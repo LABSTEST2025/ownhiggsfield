@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { BalancePill } from "@/components/balance-pill";
 import { signOutAction } from "@/app/actions/sign-out";
 
 /**
  * Top bar per UX-DR4: brand with accent-highlighted suffix, three destinations
  * only (Créer · Bibliothèque · Dépenses) with the active one shown as a raised
- * pill, and the balance-pill slot on the right (live balance arrives in
- * Story 1.4; until then a dash with a French tooltip).
+ * pill, and the live balance pill on the right (Story 1.4).
  *
  * Authenticated slot (Story 1.2): operator identity + « Se déconnecter »
  * server action. Unauthenticated visitors never see the shell — the guard
@@ -62,14 +62,8 @@ export function TopBar({ operator }: { operator: OperatorIdentity | null }) {
             </nav>
 
             <div className="flex items-center gap-3">
-              {/* Balance pill slot — live balance lands in Story 1.4. */}
-              <span
-                title="Connectez une clé pour consulter votre solde."
-                className="flex items-center gap-2 rounded-control border border-border bg-surface px-3 py-1.5 font-mono text-xs text-text-tertiary"
-              >
-                <span aria-hidden="true" className="size-2 rounded-full bg-border-interactive" />
-                <span>—</span>
-              </span>
+              {/* Balance pill (Story 1.4): live balance, four states, opens the Key panel. */}
+              <BalancePill />
 
               <span
                 title={operator.email}

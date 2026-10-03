@@ -9,7 +9,10 @@
  *
  * Covered: (1) a completed key-ingest job is swept from pgboss.job by the
  * retention machinery (5 s maintenance + 1 s deletion — allow ~15 s);
- * (2) cancelKeyJobs(keyId) cancels a queued job for that keyId.
+ * (2) cancelKeyJobs(keyId) cancels a queued job for that keyId;
+ * (3) Story 1.4: a completed key-balance job's returned outcome is readable
+ * via getBalanceJobResult as done with that output, its row is swept by the
+ * 30 s retention, and cancelKeyJobs cancels a queued balance job.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
@@ -22,10 +25,10 @@ const g = TEST_DATABASE_URL
       // test database before the adapter module loads.
       process.env.DATABASE_URL = TEST_DATABASE_URL!;
       const pool = new Pool({ connectionString: TEST_DATABASE_URL });
-      const { createPgBossQueue, KEY_INGEST_QUEUE } = await import(
+      const { createPgBossQueue, KEY_INGEST_QUEUE, KEY_BALANCE_QUEUE } = await import(
         "../src/adapters/queue/pg-boss-queue"
       );
-      return { pool, queue: createPgBossQueue(), KEY_INGEST_QUEUE };
+      return { pool, queue: createPgBossQueue(), KEY_INGEST_QUEUE, KEY_BALANCE_QUEUE };
     })()
   : null;
 
@@ -78,6 +81,63 @@ describe.skipIf(!TEST_DATABASE_URL)("pg-boss key queues (integration, TEST_DATAB
       const { rows } = await g!.pool.query(
         `SELECT state FROM pgboss.job WHERE data->>'keyId' = $1 AND name = $2`,
         [keyId, g!.KEY_INGEST_QUEUE],
+      );
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.state).toBe("cancelled");
+      }
+    },
+    15_000,
+  );
+
+  itWhenDb(
+    "completed key-balance job output is readable via getBalanceJobResult and swept by retention",
+    async () => {
+      const keyId = "it-balance-" + Date.now();
+      const jobId = await g!.queue.enqueueKeyBalance(keyId);
+      expect(jobId).toBeTruthy();
+
+      // Simulate the worker finishing the job (batch-1 handler's return value
+      // = the job output, per the pg-boss v12 contract under test).
+      await g!.pool.query(
+        `UPDATE pgboss.job SET state = 'completed', completed_on = now(),
+            output = $3::jsonb
+          WHERE name = $1 AND data->>'keyId' = $2`,
+        [g!.KEY_BALANCE_QUEUE, keyId, JSON.stringify({ kind: "balance", balanceMicroUsd: 12_400_000 })],
+      );
+
+      await expect(g!.queue.getBalanceJobResult(jobId!)).resolves.toEqual({
+        state: "done",
+        output: { kind: "balance", balanceMicroUsd: 12_400_000 },
+      });
+
+      // The result row is swept by the 30 s retention (5 s maintenance) —
+      // the balance value never persists past the job's life (AD-10).
+      let stillThere = true;
+      for (let waited = 0; waited < 45_000 && stillThere; waited += 1_000) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        const { rows } = await g!.pool.query(
+          `SELECT 1 FROM pgboss.job WHERE name = $1 AND id = $2`,
+          [g!.KEY_BALANCE_QUEUE, jobId!],
+        );
+        stillThere = rows.length > 0;
+      }
+      expect(stillThere).toBe(false);
+    },
+    60_000,
+  );
+
+  itWhenDb(
+    "cancelKeyJobs cancels a queued balance job for the keyId",
+    async () => {
+      const keyId = "it-balance-cancel-" + Date.now();
+      await g!.queue.enqueueKeyBalance(keyId);
+
+      await g!.queue.cancelKeyJobs(keyId);
+
+      const { rows } = await g!.pool.query(
+        `SELECT state FROM pgboss.job WHERE data->>'keyId' = $1 AND name = $2`,
+        [keyId, g!.KEY_BALANCE_QUEUE],
       );
       expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
