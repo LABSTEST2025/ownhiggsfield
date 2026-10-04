@@ -59,7 +59,7 @@ development_status:
   3-3-téléchargement-avec-noms-de-fichiers-exploitables: done
   3-4-reproductibilité-réutiliser-variation-relancer-depuis-la-gal: done
   3-5-filtres-recherche-par-prompt-favoris: done
-  3-6-projets-dossiers-à-un-niveau: backlog
+  3-6-projets-dossiers-à-un-niveau: done
   3-7-suppression-annulable: backlog
   epic-3-retrospective: optional
 
