@@ -8,6 +8,10 @@
 
 To HALT with a final status and optional blocking condition:
 
+- **Verify from disk before halting** — never from memory. Before emitting any HALT (`done` or `blocked`), re-read from disk the file that carries the result and confirm it matches what the run claims: frontmatter `status` equals the final status, and the result section (e.g. `## Auto Run Result`) exists with its content written. If a mismatch is found, fix the file first, then re-verify from a fresh read. For halts that occur before any spec/result file exists, skip this check.
+- **End with exactly one canonical terminal line**, as the very last output of the final turn: `HALT — done` or `HALT — blocked: <blocking condition>`. Nothing follows it. Callers and orchestrators parse this line; prose summaries elsewhere in the output do not substitute for it.
+- **Nothing may still be running at HALT time.** Before emitting the HALT line, verify every subagent this run launched has returned and its result has been read and folded into the run's state (verification output, triage log, write-back). If any launched run is still active — including a detached/backgrounded one — block on its completion first and consume its output; only then HALT. If a subagent cannot be awaited or retrieved at all, do not claim `done`: HALT with status `blocked` and blocking condition `subagent still active` instead.
+
 1. **Folder+id dispatch** (`{spec_folder}` and `{story_id}` are set): the write-back always lands at the id-keyed story spec. The `{{.implementation_artifacts}}` fallback in step 2 below is never used in this mode, even for halts before planning starts.
    - If `{spec_file}` is still empty, resolve it now:
      - **Entry not resolved** (`stories.yaml` is missing/unparseable, or `{story_id}` has no matching entry): use the fixed slug segment `unresolved`: `{spec_file}` = `{spec_folder}/stories/{story_id}-unresolved.md`.
