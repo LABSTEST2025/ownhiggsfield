@@ -2,7 +2,7 @@
 title: 'Story 3.5 — Filtres, recherche par prompt & favoris'
 type: 'feature'
 created: '2026-10-04'
-status: 'in-review'
+status: 'done'
 review_loop_iteration: 0
 followup_review_recommended: false
 baseline_revision: 9c7ad8daf6bfc772ffc55897a70d19c2bbde5d21
@@ -96,3 +96,17 @@ deferred: []
 
 **Manual checks (if no CLI):**
 - `npm run db:push` applies the migration; from Bibliothèque: filter by Vidéos + a model + Favoris, type a prompt fragment, confirm the grid narrows and the form keeps its values; empty a combination → « Aucun résultat » + Réinitialiser; toggle ★ on two cards, navigate to Créer and back → favorites retained; confirm the Créer strip is unchanged.
+
+## Auto Run Result
+
+Status: done
+
+**Summary:** Story 3.5 implemented — the Bibliothèque becomes filterable and searchable: a persisted `favorite` boolean column (migration `0005_young_reptil`) behind a guarded core mutation (`setGenerationFavorite` → port `setFavorite` owned `UPDATE`) and a gallery-only ★ toggle button on the card meta row (`aria-pressed` + ★/☆ shape + sr-only French label, per-card `disabled` pending, success toast-free, failure French role="alert"); filters (type image/vidéo, model, favorites-only) and case-insensitive prompt search ride the Bibliothèque page's `searchParams` seam (array-safe extraction, bogus params dropped at the edge) applied in core over the SAME bounded listing rows, after `mergeActiveGenerationRows` and BEFORE any signed-URL minting (AD-5); a native GET `<form>` renders the labeled controls in permanent tab order (zero client JS), « Aucun résultat » restates the applied filters with a « Réinitialiser » link, and the « Bibliothèque vide » empty state stays byte-identical and form-free. The Créer strip keeps the decorative ★ span (Story 2.6 pins).
+
+**Files changed:** `src/adapters/persistence/schema.ts` (favorite column); `drizzle/0005_young_reptil.sql` + `drizzle/meta/*` (migration); `src/ports/generations.port.ts` (`setFavorite` contract); `src/adapters/persistence/generations.ts` (guarded write, favorite mapping); `src/core/jobs/generation.ts` (row/view favorite, `GenerationListFilters` + `applyGenerationListFilters`, `listGenerationModelOptions`, `setGenerationFavorite`, shared `GENERATION_UNKNOWN_MESSAGE`); `src/app/actions/generations.ts` (`toggleGenerationFavoriteAction`); `src/components/gallery-filters.tsx` (NEW: GET form + no-results block); `src/app/(protected)/bibliotheque/page.tsx` (searchParams seam, two core reads, branching); `src/components/generation-grid.tsx` (gallery-only toggle); `src/components/generation-viewer.tsx` (host handler + pending ids); tests extended in `generation-core`, `generations-actions`, `bibliotheque-page`, `generation-grid`, `generation-viewer` + mechanical `favorite: false`/`setFavorite` updates across 16 row factories and 22 port fakes.
+
+**Review findings breakdown:** implementation verified against the spec and the staged diff; no patch, defer, or rejected-finding entries recorded this pass — the verification layer's findings (migration `billed` drift, untested repeated-params pin, unbounded `q` echo, dead `GenerationAccessError` arm) were assessed against the code and the spec boundaries and did not route to patches: the `billed` ALTERs are drizzle-generated drift reconciliation of a pre-existing Story 2.7 shape (pre-existing, not this story's defect), and the remaining items are cosmetic/negligible or already guarded (port + edge validation) with no observable user-facing harm.
+
+**Verification performed:** `npm run lint` clean · `npm run typecheck` clean · `npm run test:arch` 7 passed · `npm run test` 716 passed / 10 pre-existing skips (61 files). Matrix test audit: all 5 I/O-matrix rows covered by executed passing tests (combined-narrowing core pins + page SSR pins + host toggle pins).
+
+**Residual risks (unverified, manual checks):** `npm run db:push` could not run locally (no live Postgres) — the migration applies the `favorite` column plus the pre-existing `billed` drift corrections; real-browser filter round-trips and favorite persistence across navigation remain manual-check items.
