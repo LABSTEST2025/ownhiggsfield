@@ -37,11 +37,21 @@ import { PROMPT_MAX_LENGTH } from "@/core/jobs/generation";
  * occupied slot is replaced (targeting wins).
  */
 
-/** One lifted reference: the parent owns the File and its object URL. */
-export interface PromptBarReference {
-  readonly file: File;
-  readonly url: string;
-}
+/**
+ * One lifted reference (Story 3.4 union). `file` entry: the parent owns the
+ * File and its object URL (the Story 2.5 path, byte-for-byte unchanged).
+ * Reused entry (Story 3.4): the display rides the per-request SIGNED url —
+ * no object URL, no File — and the launch rides the core-owned triple
+ * `{sourceGenerationId, sourceKey, contentType}` (the relaunch idiom).
+ */
+export type PromptBarReference =
+  | { readonly file: File; readonly url: string }
+  | {
+      readonly url: string;
+      readonly contentType: string;
+      readonly sourceGenerationId: string;
+      readonly sourceKey: string;
+    };
 
 export type PromptBarReferences = Record<ReferenceSlotId, PromptBarReference | null>;
 
@@ -188,6 +198,13 @@ export function PromptBar({
               (Départ → Fin → Personnage → Style — the DOM/tab order). */}
           {REFERENCE_SLOTS.map((slot) => {
             const reference = references[slot.id];
+            // Story 3.4: a reused entry has no File — « réutilisée » stands in
+            // for the filename in both the alt and the name span.
+            const referenceName = reference
+              ? "file" in reference
+                ? reference.file.name
+                : "réutilisée"
+              : null;
             const rejecting = slotRejection(slot.id) !== null;
             const slotClass = reference
               ? SLOT_FILLED_CLASS
@@ -236,16 +253,18 @@ export function PromptBar({
                   <>
                     {/* alt = slot type + filename (EXPERIENCE §4.10). A
                         local-File object URL: next/image optimization does
-                        not apply to blob URLs (nothing to load remotely). */}
+                        not apply to blob URLs (nothing to load remotely).
+                        Story 3.4: a reused entry has no File — its alt/name
+                        carry the « réutilisée » word instead. */}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={reference.url}
-                      alt={`Référence ${slot.label} — ${reference.file.name}`}
+                      alt={`Référence ${slot.label} — ${referenceName}`}
                       className="h-10 w-10 rounded-control object-cover"
                     />
                     <span className="text-xs font-medium text-text">{slot.label}</span>
                     <span className="max-w-32 truncate text-xs text-text-secondary">
-                      {reference.file.name}
+                      {referenceName}
                     </span>
                   </>
                 ) : (

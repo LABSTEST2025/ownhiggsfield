@@ -135,4 +135,18 @@ describe("ToastViewport (Story 1.3 + Story 2.6 job-success)", () => {
     expect(html).toContain("text-status-success");
     expect(html).not.toContain("text-status-error");
   });
+
+  it("the variation kind (Story 3.4) carries the « Variation » label + role=status, never the key-test « Connecté »", () => {
+    const html = renderToString(
+      <ToastViewport toasts={[{ id: "1", kind: "variation", title: "Variation lancée" }]} />,
+    );
+    expect(html).toContain('role="status"');
+    // The sr-only « Variation : » label word — distinct from the key-test
+    // « Connecté » (the same regression lesson as the download kind).
+    expect(html).toContain("Variation");
+    expect(html).not.toContain("Connecté");
+    // The success treatment (CheckIcon path), never the error colour.
+    expect(html).toContain("text-status-success");
+    expect(html).not.toContain("text-status-error");
+  });
 });

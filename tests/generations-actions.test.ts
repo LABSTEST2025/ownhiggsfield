@@ -176,6 +176,7 @@ describe("generation server actions (Story 2.5)", () => {
       params: {},
       references: [
         {
+          kind: "upload",
           slot: "depart",
           fileName: "ref.png",
           contentType: "image/png",
@@ -211,6 +212,7 @@ describe("generation server actions (Story 2.5)", () => {
       params: {},
       references: [
         {
+          kind: "upload",
           slot: "depart",
           fileName: "ref.png",
           contentType: "image/png",
@@ -458,5 +460,289 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
     expect(result.data?.id).not.toBe("gen-1");
     expect(launched).toHaveLength(1);
     expect(revalidateMock).toHaveBeenCalledWith("/creer");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — the variation action + the reuse reference payload passthrough
+// ---------------------------------------------------------------------------
+
+describe("varyGenerationAction (Story 3.4)", () => {
+  it("denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { varyGenerationAction } = await importActions();
+
+    await expect(varyGenerationAction("gen-1")).resolves.toMatchObject({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the core French copy for a non-completed row, verbatim", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return {
+          id: "gen-1",
+          userId: SESSION_USER.id,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "un chat",
+          params: {},
+          references: [],
+          keyId: "key-1",
+          providerTaskId: "task-1",
+          status: "queued" as const,
+          billed: null,
+          stale: false,
+          costSource: null,
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: null,
+          rawCostUsd: null,
+          isByok: null,
+          outputs: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { varyGenerationAction } = await importActions();
+
+    await expect(varyGenerationAction("gen-1")).resolves.toEqual({
+      ok: false,
+      error: "Seules les générations terminées peuvent être variées.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the NEW id and revalidates /creer on success (core variation path ran)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const launched: string[] = [];
+    registerGenerations({
+      async launch(command) {
+        launched.push(command.id);
+        return { id: command.id };
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return {
+          id: "gen-1",
+          userId: SESSION_USER.id,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "un chat",
+          params: {},
+          references: [],
+          keyId: "key-1",
+          providerTaskId: null,
+          status: "completed" as const,
+          billed: true,
+          stale: false,
+          costSource: "provider",
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: microUsd(5_000_000),
+          rawCostUsd: 5,
+          isByok: false,
+          outputs: [{ key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 42 }],
+          errorCode: null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+          startedAt: new Date().toISOString(),
+          completedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { varyGenerationAction } = await importActions();
+
+    const result = await varyGenerationAction("gen-1");
+    expect(result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(result.data?.id).not.toBe("gen-1");
+    expect(launched).toHaveLength(1);
+    expect(revalidateMock).toHaveBeenCalledWith("/creer");
+  });
+});
+
+describe("the reuse reference payload (Story 3.4 — decode passthrough)", () => {
+  it("decodes a reuse payload into the core reuse input and records the claimed object VERBATIM", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const commands: { references: readonly unknown[] }[] = [];
+    registerGenerations({
+      async launch(command) {
+        commands.push({ references: command.references });
+        return { id: command.id };
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser(_id: string, userId: string) {
+        if (_id !== "gen-src") return null;
+        return {
+          id: "gen-src",
+          userId,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "source",
+          params: {},
+          references: [
+            { slot: "depart", key: "references/user-1/gen-src/depart.png", contentType: "image/png", bytes: 3 },
+          ],
+          keyId: "key-1",
+          providerTaskId: null,
+          status: "completed" as const,
+          billed: true,
+          stale: false,
+          costSource: "provider",
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: microUsd(5_000_000),
+          rawCostUsd: 5,
+          isByok: false,
+          outputs: [{ key: "generations/user-1/gen-src/0.png", contentType: "image/png", bytes: 42 }],
+          errorCode: null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+          startedAt: null,
+          completedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { launchGenerationAction } = await importActions();
+
+    const result = await launchGenerationAction({
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        {
+          kind: "reuse",
+          slot: "depart",
+          sourceGenerationId: "gen-src",
+          sourceKey: "generations/user-1/gen-src/0.png",
+          contentType: "image/png",
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(commands).toHaveLength(1);
+    // The claimed OUTPUT object is recorded verbatim — no re-upload, no copy.
+    expect(commands[0]!.references).toEqual([
+      { slot: "depart", key: "generations/user-1/gen-src/0.png", contentType: "image/png", bytes: 42 },
+    ]);
+  });
+
+  it("a tampered reuse payload (foreign source) is French-rejected and enqueues nothing", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const launched = registerGenerationsPort();
+    const { launchGenerationAction } = await importActions();
+
+    const result = await launchGenerationAction({
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        {
+          kind: "reuse",
+          slot: "depart",
+          sourceGenerationId: "gen-foreign",
+          sourceKey: "references/rogue/obj.png",
+          contentType: "image/png",
+        },
+      ],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(
+      "Référence réutilisée introuvable : la génération source n'est plus accessible.",
+    );
+    expect(launched).toHaveLength(0);
   });
 });

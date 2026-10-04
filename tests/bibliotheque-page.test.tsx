@@ -198,7 +198,7 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
     expect(html).not.toContain("grid-cols");
   });
 
-  it("renders the gallery through the Story 3.2 client host — « Voir » and « Télécharger » are real buttons on completed cards", async () => {
+  it("renders the gallery through the client host — all four done-card chips are real on an image card (Stories 3.2-3.4)", async () => {
     listForUserMock.mockResolvedValue([
       row({
         id: "gen-ok",
@@ -208,14 +208,32 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
 
     const html = await renderBibliotheque();
 
-    // The client host forwards onOpenViewer (Story 3.2) AND onDownload
-    // (Story 3.3): the completed card's « Voir » and « Télécharger » are REAL
-    // buttons, while the two Stories 3.4/3.5 chips stay aria-disabled. The
-    // dossier itself is NEVER in the page payload (the viewer fetches it on
-    // open, AD-9).
+    // The client host forwards onOpenViewer (Story 3.2), onDownload (Story
+    // 3.3), onVary AND onUseAsReference (Story 3.4): the completed image
+    // card's four chips are ALL real buttons. The dossier itself is NEVER in
+    // the page payload (the viewer fetches it on open, AD-9).
     expect(html).toMatch(/<button[^>]*>Voir<\/button>/);
     expect(html).toMatch(/<button[^>]*>Télécharger<\/button>/);
-    expect(html.match(/aria-disabled="true"/g)).toHaveLength(2);
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Utiliser comme référence<\/button>/);
+    expect(html.match(/aria-disabled="true"/g) ?? []).toHaveLength(0);
+  });
+
+  it("a video-only completed card keeps « Utiliser comme référence » aria-disabled (Story 3.4 gate)", async () => {
+    listForUserMock.mockResolvedValue([
+      row({
+        id: "gen-video",
+        kind: "video",
+        outputs: [{ key: "generations/user-1/gen-video/0.mp4", contentType: "video/mp4", bytes: 1024 }],
+      }),
+    ]);
+
+    const html = await renderBibliotheque();
+
+    // Variation stays real; the reference chip stays the deferred control.
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Utiliser comme référence</);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(1);
   });
 
   it("the loading shell renders static skeleton blocks with NO animation (UX-DR22)", async () => {

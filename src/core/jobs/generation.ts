@@ -387,18 +387,44 @@ export class GenerationAccessError extends Error {}
 /** Relaunch is terminal-only (failed | cancelled) — French rejection otherwise. */
 export const RELAUNCH_NOT_TERMINAL_MESSAGE =
   "Seules les générations échouées ou annulées peuvent être relancées.";
+/** Variation is completed-only (Story 3.4) — French rejection otherwise. */
+export const VARY_NOT_COMPLETED_MESSAGE =
+  "Seules les générations terminées peuvent être variées.";
+/** A reused reference whose source row is absent/foreign — nothing enqueued. */
+export const LAUNCH_REFERENCE_REUSE_UNKNOWN_MESSAGE =
+  "Référence réutilisée introuvable : la génération source n'est plus accessible.";
+/** A reused reference whose key/contentType does not match the owned source row. */
+export const LAUNCH_REFERENCE_REUSE_MISMATCH_MESSAGE =
+  "Référence réutilisée invalide : l'objet source ne correspond pas à la génération d'origine.";
 
 // ---------------------------------------------------------------------------
 // Launch input validation (pure, unit-tested matrix)
 // ---------------------------------------------------------------------------
 
-/** One reference riding a launch: bytes decoded by the action from base64. */
-export interface LaunchReferenceInput {
+/**
+ * One reference riding a launch (Story 3.4 union). `upload`: bytes decoded by
+ * the action from base64. `reuse`: the relaunch idiom over the wire — the
+ * source row id + the claimed bucket key/contentType; the core resolves the
+ * entry against the OWNED source row (references OR outputs) and records it
+ * VERBATIM (no re-upload, no copy, no client fetch of the bucket object).
+ */
+export interface LaunchUploadReferenceInput {
+  kind: "upload";
   slot: ReferenceSlotId;
   fileName: string;
   contentType: string;
   bytes: Uint8Array;
 }
+
+export interface LaunchReuseReferenceInput {
+  kind: "reuse";
+  slot: ReferenceSlotId;
+  sourceGenerationId: string;
+  sourceKey: string;
+  contentType: string;
+}
+
+export type LaunchReferenceInput = LaunchUploadReferenceInput | LaunchReuseReferenceInput;
 
 export interface LaunchInput {
   prompt: string;
@@ -423,7 +449,10 @@ function validateLaunchReferences(references: readonly LaunchReferenceInput[]): 
     if (!reference.contentType.startsWith("image/")) {
       throw new LaunchValidationError(LAUNCH_REFERENCE_TYPE_MESSAGE);
     }
-    if (reference.bytes.byteLength > REFERENCE_MAX_BYTES) {
+    // The byte cap is kind-agnostic in intent but a reused entry carries no
+    // bytes yet — its cap is enforced at resolution time (the source record's
+    // recorded byte count, below in launchGeneration).
+    if (reference.kind === "upload" && reference.bytes.byteLength > REFERENCE_MAX_BYTES) {
       throw new LaunchValidationError(LAUNCH_REFERENCE_SIZE_MESSAGE);
     }
   }
@@ -751,9 +780,35 @@ export async function launchGeneration(userId: string, input: LaunchInput): Prom
   // References are uploaded BEFORE the insert (files are not rows) and recorded
   // on the row always — injection into provider params stays a recorded no-op
   // until a synced schema declares an image-input field (2.4 deferral family).
+  // Story 3.4: a REUSED entry claims one of the OWNED source row's recorded
+  // objects (references OR outputs) by key + contentType and is recorded
+  // VERBATIM — no re-upload, no storage copy, no client fetch of the bucket.
   const storage = getStorage();
   const references: GenerationReferenceRecord[] = [];
   for (const reference of input.references) {
+    if (reference.kind === "reuse") {
+      const source = await getGenerations().getForUser(reference.sourceGenerationId, userId);
+      if (source === null) {
+        throw new LaunchValidationError(LAUNCH_REFERENCE_REUSE_UNKNOWN_MESSAGE);
+      }
+      const claimed = [...source.references, ...(source.outputs ?? [])].find(
+        (candidate) =>
+          candidate.key === reference.sourceKey && candidate.contentType === reference.contentType,
+      );
+      if (claimed === undefined) {
+        throw new LaunchValidationError(LAUNCH_REFERENCE_REUSE_MISMATCH_MESSAGE);
+      }
+      if (claimed.bytes > REFERENCE_MAX_BYTES) {
+        throw new LaunchValidationError(LAUNCH_REFERENCE_SIZE_MESSAGE);
+      }
+      references.push({
+        slot: reference.slot,
+        key: claimed.key,
+        contentType: claimed.contentType,
+        bytes: claimed.bytes,
+      });
+      continue;
+    }
     const key = `references/${userId}/${id}/${reference.slot}.${extensionFor(reference.contentType)}`;
     const { bytes } = await storage.put(key, reference.bytes, reference.contentType);
     references.push({ slot: reference.slot, key, contentType: reference.contentType, bytes });
@@ -851,6 +906,12 @@ export async function relaunchGeneration(userId: string, id: string): Promise<{ 
     throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
   }
   const params = effectiveParams(schema, row.params);
+  // Story 3.4: a carried seed rides the relaunch VERBATIM (effectiveParams
+  // drops the schema-unknown key — re-attach it after the recompute so the
+  // same parameters re-enqueued keep reproducing the same output).
+  if (row.params.seed !== undefined) {
+    params.seed = row.params.seed;
+  }
   const estimate = estimateGeneration(model, params);
   if (estimate.kind === "unpriced") {
     throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);
@@ -870,6 +931,63 @@ export async function relaunchGeneration(userId: string, id: string): Promise<{ 
     params,
     // The row's recorded references, verbatim — bucket objects persist, no
     // re-upload (provider injection stays a recorded no-op).
+    references: row.references,
+    keyId,
+    estimatedCost: estimate.micros,
+    pricedAt: new Date(),
+  };
+  await port.launch(command);
+  return { id: command.id };
+}
+
+/**
+ * Operator variation (Story 3.4): ONE click on a completed card creates a NEW
+ * queued row with the same prompt/model/params but a FRESH core-generated
+ * seed (uuidv7 — never client-fabricated; injected AFTER effectiveParams,
+ * which drops the schema-unknown key) and a freshly frozen estimate. The
+ * recorded references ride verbatim (the relaunch idiom), the active model
+ * and key are re-selected, and the same-transaction enqueue applies.
+ */
+export async function varyGeneration(userId: string, id: string): Promise<{ id: string }> {
+  const port = getGenerations();
+  const row = await port.getForUser(id, userId);
+  if (!row) {
+    throw new GenerationAccessError("Génération introuvable.");
+  }
+  if (row.status !== "completed") {
+    throw new LaunchValidationError(VARY_NOT_COMPLETED_MESSAGE);
+  }
+  const model = await findActiveModel(row.providerModelId);
+  if (model === null) {
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const schema = getProviderModule(model.provider).getParameterSchema(model.providerModelId);
+  if (schema === null) {
+    // Same AD-10 stance as launch: no schema authority → never launch.
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const params = effectiveParams(schema, row.params);
+  // THE variation semantics: identical parameters, NEW seed — core-owned.
+  params.seed = uuidv7();
+  const estimate = estimateGeneration(model, params);
+  if (estimate.kind === "unpriced") {
+    throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);
+  }
+  const keyId = await getKeyStore().findActiveKeyIdByProvider(model.provider);
+  if (keyId === null) {
+    throw new LaunchValidationError(`Ajoutez une clé ${providerLabel(model.provider)} pour générer.`);
+  }
+  const command: GenerationLaunchCommand = {
+    id: uuidv7(),
+    userId,
+    provider: model.provider,
+    providerModelId: model.providerModelId,
+    modelLabel: model.label,
+    kind: model.modality,
+    prompt: row.prompt,
+    params,
+    // The row's recorded references, verbatim — no re-upload (the relaunch
+    // idiom; provider injection stays a recorded no-op).
     references: row.references,
     keyId,
     estimatedCost: estimate.micros,
@@ -1049,6 +1167,109 @@ export async function getGenerationDetailView(
     realCost: row.realCost,
     durationLabel: generationDurationLabel(row.startedAt, row.completedAt),
   };
+}
+
+/**
+ * One prefill reference riding the Créer searchParams seam (Story 3.4): the
+ * per-request signed thumbnail (AD-9 — display rides the URL) plus the
+ * core-owned launch triple (source row id + claimed bucket key + content
+ * type). The bucket key travels ONLY inside the launch payload — never
+ * rendered outside it, never persisted client-side.
+ */
+export interface GenerationReusePrefillReference {
+  slot: ReferenceSlotId;
+  url: string;
+  contentType: string;
+  sourceGenerationId: string;
+  sourceKey: string;
+}
+
+/** The closed Réutiliser prefill shape — consumed by the Créer page only. */
+export interface GenerationReusePrefill {
+  prompt: string;
+  modelId: string;
+  params: Record<string, unknown>;
+  references: GenerationReusePrefillReference[];
+}
+
+/**
+ * The Réutiliser prefill read (Story 3.4, FR-13): ONE ownership-checked port
+ * read (null when the row is absent or foreign — existence never leaked) and
+ * per-request signed URLs minted for the row's recorded references. A failed
+ * mint drops that entry only (the detail-view idiom) — the rest prefills.
+ */
+export async function getGenerationReusePrefill(
+  userId: string,
+  id: string,
+): Promise<GenerationReusePrefill | null> {
+  const row = await getGenerations().getForUser(id, userId);
+  if (row === null) return null;
+  const storage = getStorage();
+  const minted = await Promise.all(
+    row.references.map(async (reference): Promise<GenerationReusePrefillReference | null> => {
+      try {
+        return {
+          slot: reference.slot,
+          url: await storage.signedGetUrl(reference.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
+          contentType: reference.contentType,
+          sourceGenerationId: row.id,
+          sourceKey: reference.key,
+        };
+      } catch (error) {
+        log.warn("Signed URL minting failed for one reuse-prefill reference — entry dropped", {
+          generationId: row.id,
+          key: reference.key,
+          error,
+        });
+        return null;
+      }
+    }),
+  );
+  return {
+    prompt: row.prompt,
+    modelId: row.providerModelId,
+    params: row.params,
+    references: minted.filter(
+      (reference): reference is GenerationReusePrefillReference => reference !== null,
+    ),
+  };
+}
+
+/**
+ * The « Utiliser comme référence » prefill read (Story 3.4): the FIRST output
+ * when it is an image (UX-DR8 slots accept images only — a video-only or
+ * imageless row degrades to null and the chip stays inert), minted per
+ * request (AD-9). A failed mint drops the whole prefill (there is exactly
+ * one entry).
+ */
+export async function getGenerationReferencePrefill(
+  userId: string,
+  id: string,
+): Promise<GenerationReusePrefillReference | null> {
+  const row = await getGenerations().getForUser(id, userId);
+  if (row === null) return null;
+  // The FIRST image/* output — not merely the first output — so a mixed
+  // (video-first) row still targets its image.
+  const output = (row.outputs ?? []).find((candidate) =>
+    candidate.contentType.startsWith("image/"),
+  );
+  if (output === undefined) return null;
+  try {
+    return {
+      slot: "depart",
+      url: await getStorage().signedGetUrl(output.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
+      contentType: output.contentType,
+      sourceGenerationId: row.id,
+      sourceKey: output.key,
+    };
+  } catch (error) {
+    log.warn("Signed URL minting failed for the reference prefill — prefill dropped", {
+      generationId: row.id,
+      key: output.key,
+      error,
+    });
+    return null;
+  }
 }
 
 /**

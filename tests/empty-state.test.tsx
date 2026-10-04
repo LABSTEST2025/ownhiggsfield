@@ -81,7 +81,9 @@ beforeEach(() => {
 
 async function renderCreer(): Promise<string> {
   const CreerPage = (await import("../src/app/(protected)/creer/page")).default;
-  return renderToString(await CreerPage());
+  // Story 3.4: the page takes the Next 16 async searchParams — plain Créer
+  // renders with no reuse/reference param present.
+  return renderToString(await CreerPage({ searchParams: Promise.resolve({}) }));
 }
 
 describe("EmptyState component (Story 1.5 shared shape)", () => {

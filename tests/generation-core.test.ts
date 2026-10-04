@@ -33,6 +33,7 @@ const SCHEMA: ParameterSchema = {
 
 function pngReference(slot: "depart" | "fin" = "depart") {
   return {
+    kind: "upload" as const,
     slot,
     fileName: "ref.png",
     contentType: "image/png",
@@ -58,6 +59,9 @@ const {
   launchGeneration,
   cancelGeneration,
   relaunchGeneration,
+  varyGeneration,
+  getGenerationReusePrefill,
+  getGenerationReferencePrefill,
   sweepStaleGenerations,
   STALE_RUNNING_MESSAGE,
   STALE_QUEUED_MESSAGE,
@@ -77,6 +81,9 @@ const {
   GENERATION_MONEY_PENDING_LABEL,
   GENERATION_MONEY_NOT_BILLED_LABEL,
   RELAUNCH_NOT_TERMINAL_MESSAGE,
+  VARY_NOT_COMPLETED_MESSAGE,
+  LAUNCH_REFERENCE_REUSE_UNKNOWN_MESSAGE,
+  LAUNCH_REFERENCE_REUSE_MISMATCH_MESSAGE,
   RECONCILIATION_INTERVAL_MS,
   RECONCILIATION_MAX_AGE_MS,
   RECONCILIATION_WINDOW_DELTA_MS,
@@ -223,7 +230,7 @@ describe("launch validation (French, pre-write)", () => {
   });
 
   it("rejects a reference over the named byte cap", () => {
-    const heavy = { slot: "depart" as const, fileName: "big.png", contentType: "image/png", bytes: new Uint8Array(10 * 1024 * 1024 + 1) };
+    const heavy = { kind: "upload" as const, slot: "depart" as const, fileName: "big.png", contentType: "image/png", bytes: new Uint8Array(10 * 1024 * 1024 + 1) };
     expect(() => validateLaunchInput({ prompt: "x", params: {}, references: [heavy] }, MODEL, SCHEMA)).toThrow(
       "10 Mo maximum",
     );
@@ -920,5 +927,448 @@ describe("relaunchGeneration (Story 2.7 — new row, references verbatim, fresh 
       "Ajoutez une clé OpenRouter pour générer.",
     );
     expect(port.commands).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — reproducibility: relaunch seed preservation, varyGeneration,
+// reused-reference resolution and the two Créer prefill reads
+// ---------------------------------------------------------------------------
+
+describe("relaunchGeneration seed preservation (Story 3.4)", () => {
+  it("re-attaches a carried seed VERBATIM after effectiveParams (same parameters re-enqueued)", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed", params: { output_count: 2, seed: "42123" } }));
+    registerGenerations(port);
+
+    await relaunchGeneration("user-1", "gen-1");
+
+    expect(port.commands).toHaveLength(1);
+    // The effective recompute fills the defaults; the carried seed rides along.
+    expect(port.commands[0]!.params).toEqual({ ratio: "1:1", output_count: 2, seed: "42123" });
+  });
+
+  it("a row without a carried seed relaunches without one (never fabricated)", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed", params: { output_count: 2 } }));
+    registerGenerations(port);
+
+    await relaunchGeneration("user-1", "gen-1");
+
+    expect(port.commands[0]!.params).toEqual({ ratio: "1:1", output_count: 2 });
+    expect(port.commands[0]!.params.seed).toBeUndefined();
+  });
+});
+
+describe("varyGeneration (Story 3.4 — same parameters, NEW core seed)", () => {
+  it("maps a foreign/vanished row to GenerationAccessError", async () => {
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    await expect(varyGeneration("user-1", "gone")).rejects.toThrow("Génération introuvable.");
+  });
+
+  it("rejects a non-completed row with the French completed-only copy, no write", async () => {
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed" }));
+    registerGenerations(port);
+    await expect(varyGeneration("user-1", "gen-1")).rejects.toThrow(VARY_NOT_COMPLETED_MESSAGE);
+    expect(VARY_NOT_COMPLETED_MESSAGE).not.toBe(RELAUNCH_NOT_TERMINAL_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("creates a NEW queued row: same prompt/model/effective params, a NEW uuidv7 seed, references verbatim, fresh estimate", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    const { puts } = makeStorage();
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      params: { output_count: 2, seed: "old-seed" },
+      references: [{ slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 }],
+      outputs: [{ key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 42 }],
+    }));
+    registerGenerations(port);
+
+    const { id } = await varyGeneration("user-1", "gen-1");
+
+    expect(port.commands).toHaveLength(1);
+    const command = port.commands[0]!;
+    expect(command.id).toBe(id);
+    expect(command.id).not.toBe("gen-1"); // a NEW row — the variation card
+    expect(command.prompt).toBe("un chat");
+    expect(command.provider).toBe("openrouter");
+    expect(command.providerModelId).toBe(MODEL.providerModelId);
+    expect(command.kind).toBe("image");
+    // The parameters are otherwise IDENTICAL to the source row's effective
+    // ones — only the seed differs.
+    expect(command.params).toEqual({
+      ratio: "1:1",
+      output_count: 2,
+      seed: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    });
+    expect(command.params.seed).not.toBe("old-seed");
+    // AD-5 re-freeze: a FRESH estimate for the new row (the old one is never
+    // rewritten), same recompute as relaunch.
+    expect(command.estimatedCost).toBe(microUsd(10_000_000));
+    expect(command.pricedAt).toBeInstanceOf(Date);
+    expect(command.keyId).toBe("key-1");
+    // The recorded references ride VERBATIM — no re-upload, no download.
+    expect(command.references).toEqual([
+      { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+    ]);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("rejects an unpriced model and a missing active key in French, no write", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return null; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "completed" }));
+    registerGenerations(port);
+
+    await expect(varyGeneration("user-1", "gen-1")).rejects.toThrow(
+      "Ajoutez une clé OpenRouter pour générer.",
+    );
+    expect(port.commands).toHaveLength(0);
+  });
+});
+
+describe("launchGeneration reused references (Story 3.4 — keys, not bytes)", () => {
+  function registerLaunchPorts() {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    const { storage, puts } = makeStorage();
+    registerStorage(storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    return { port, puts };
+  }
+
+  const SOURCE_REFERENCES = [
+    { slot: "depart" as const, key: "references/user-1/gen-src/depart.png", contentType: "image/png", bytes: 3 },
+  ];
+  const SOURCE_OUTPUTS = [
+    { key: "generations/user-1/gen-src/0.png", contentType: "image/png", bytes: 42 },
+  ];
+
+  it("records a reused entry claimed from the source row's references VERBATIM — no upload, no copy", async () => {
+    const { port, puts } = registerLaunchPorts();
+    port.rows.set("gen-src", row({
+      id: "gen-src",
+      status: "completed",
+      references: SOURCE_REFERENCES,
+      outputs: SOURCE_OUTPUTS,
+    }));
+
+    await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        { kind: "reuse", slot: "fin", sourceGenerationId: "gen-src", sourceKey: SOURCE_REFERENCES[0]!.key, contentType: "image/png" },
+      ],
+    });
+
+    expect(port.commands).toHaveLength(1);
+    expect(port.commands[0]!.references).toEqual([
+      { slot: "fin", key: "references/user-1/gen-src/depart.png", contentType: "image/png", bytes: 3 },
+    ]);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("records a reused entry claimed from the source row's OUTPUTS verbatim (the « Utiliser comme référence » launch)", async () => {
+    const { port, puts } = registerLaunchPorts();
+    port.rows.set("gen-src", row({
+      id: "gen-src",
+      status: "completed",
+      references: SOURCE_REFERENCES,
+      outputs: SOURCE_OUTPUTS,
+    }));
+
+    await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: SOURCE_OUTPUTS[0]!.key, contentType: "image/png" },
+      ],
+    });
+
+    expect(port.commands[0]!.references).toEqual([
+      { slot: "depart", key: "generations/user-1/gen-src/0.png", contentType: "image/png", bytes: 42 },
+    ]);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("accepts a MIXED launch: the upload rides base64, the reuse rides the claimed key", async () => {
+    const { port, puts } = registerLaunchPorts();
+    port.rows.set("gen-src", row({
+      id: "gen-src",
+      status: "completed",
+      references: SOURCE_REFERENCES,
+      outputs: null,
+    }));
+
+    await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: SOURCE_REFERENCES[0]!.key, contentType: "image/png" },
+        pngReference("fin"),
+      ],
+    });
+
+    const [reference, upload] = port.commands[0]!.references;
+    expect(reference).toEqual({
+      slot: "depart",
+      key: "references/user-1/gen-src/depart.png",
+      contentType: "image/png",
+      bytes: 3,
+    });
+    expect(upload!.key).toMatch(/^references\/user-1\/[0-9a-f-]{36}\/fin\.png$/);
+    expect(puts).toHaveLength(1);
+  });
+
+  it("rejects a foreign/absent source row in French — nothing enqueued", async () => {
+    const { port, puts } = registerLaunchPorts();
+
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: {},
+        references: [
+          { kind: "reuse", slot: "depart", sourceGenerationId: "gen-foreign", sourceKey: "references/x/y.png", contentType: "image/png" },
+        ],
+      }),
+    ).rejects.toThrow(LAUNCH_REFERENCE_REUSE_UNKNOWN_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("rejects a key/contentType mismatch against the owned source row in French", async () => {
+    const { port, puts } = registerLaunchPorts();
+    port.rows.set("gen-src", row({
+      id: "gen-src",
+      status: "completed",
+      references: SOURCE_REFERENCES,
+      outputs: SOURCE_OUTPUTS,
+    }));
+
+    // A smuggled bucket key that belongs to no recorded object of the row.
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: {},
+        references: [
+          { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: "references/other/rogue.png", contentType: "image/png" },
+        ],
+      }),
+    ).rejects.toThrow(LAUNCH_REFERENCE_REUSE_MISMATCH_MESSAGE);
+    // The right key but the WRONG content type is the same mismatch.
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: {},
+        references: [
+          { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: SOURCE_OUTPUTS[0]!.key, contentType: "image/jpeg" },
+        ],
+      }),
+    ).rejects.toThrow(LAUNCH_REFERENCE_REUSE_MISMATCH_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("rejects a non-image reuse payload with the shared type copy (kind-agnostic validation)", async () => {
+    const { port } = registerLaunchPorts();
+    port.rows.set("gen-src", row({ id: "gen-src", status: "completed", outputs: SOURCE_OUTPUTS }));
+
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: {},
+        references: [
+          { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: SOURCE_OUTPUTS[0]!.key, contentType: "video/mp4" },
+        ],
+      }),
+    ).rejects.toThrow("Seules les images sont acceptées");
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("rejects a reused object over the byte cap with the size copy", async () => {
+    const { port } = registerLaunchPorts();
+    port.rows.set("gen-src", row({
+      id: "gen-src",
+      status: "completed",
+      outputs: [{ key: "generations/user-1/gen-src/0.png", contentType: "image/png", bytes: 10 * 1024 * 1024 + 1 }],
+    }));
+
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: {},
+        references: [
+          { kind: "reuse", slot: "depart", sourceGenerationId: "gen-src", sourceKey: "generations/user-1/gen-src/0.png", contentType: "image/png" },
+        ],
+      }),
+    ).rejects.toThrow("10 Mo maximum");
+    expect(port.commands).toHaveLength(0);
+  });
+});
+
+describe("getGenerationReusePrefill / getGenerationReferencePrefill (Story 3.4)", () => {
+  function registerPrefillPorts(signed: (key: string) => string = (key) => `https://signed/${key}`) {
+    registerStorage({
+      async put() {
+        throw new Error("not used");
+      },
+      async signedGetUrl(key: string) {
+        return signed(key);
+      },
+    } as never);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    return port;
+  }
+
+  it("an absent/foreign id degrades BOTH reads to null (existence never leaked)", async () => {
+    registerPrefillPorts();
+    expect(await getGenerationReusePrefill("user-1", "gone")).toBeNull();
+    expect(await getGenerationReferencePrefill("user-1", "gone")).toBeNull();
+  });
+
+  it("the reuse prefill restores prompt, model, carried params and minted reference entries", async () => {
+    const port = registerPrefillPorts();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      params: { output_count: 2 },
+      references: [{ slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 }],
+    }));
+
+    const prefill = await getGenerationReusePrefill("user-1", "gen-1");
+    expect(prefill).toEqual({
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: { output_count: 2 },
+      references: [
+        {
+          slot: "depart",
+          url: "https://signed/references/user-1/gen-1/depart.png",
+          contentType: "image/png",
+          sourceGenerationId: "gen-1",
+          sourceKey: "references/user-1/gen-1/depart.png",
+        },
+      ],
+    });
+  });
+
+  it("a failed mint drops that reuse-prefill entry only — the rest of the prefill stands", async () => {
+    const port = registerPrefillPorts((key) => {
+      if (key.includes("depart")) throw new Error("bucket down");
+      return `https://signed/${key}`;
+    });
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      references: [
+        { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+        { slot: "style", key: "references/user-1/gen-1/style.png", contentType: "image/png", bytes: 3 },
+      ],
+    }));
+
+    const prefill = await getGenerationReusePrefill("user-1", "gen-1");
+    expect(prefill).not.toBeNull();
+    expect(prefill!.references).toEqual([
+      {
+        slot: "style",
+        url: "https://signed/references/user-1/gen-1/style.png",
+        contentType: "image/png",
+        sourceGenerationId: "gen-1",
+        sourceKey: "references/user-1/gen-1/style.png",
+      },
+    ]);
+  });
+
+  it("the reference prefill targets the FIRST output into the « Départ » slot with the launch triple", async () => {
+    const port = registerPrefillPorts();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      outputs: [
+        { key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 42 },
+        { key: "generations/user-1/gen-1/1.png", contentType: "image/png", bytes: 42 },
+      ],
+    }));
+
+    expect(await getGenerationReferencePrefill("user-1", "gen-1")).toEqual({
+      slot: "depart",
+      url: "https://signed/generations/user-1/gen-1/0.png",
+      contentType: "image/png",
+      sourceGenerationId: "gen-1",
+      sourceKey: "generations/user-1/gen-1/0.png",
+    });
+  });
+
+  it("a video-only row (or a row without outputs) degrades the reference prefill to null", async () => {
+    const port = registerPrefillPorts();
+    port.rows.set("gen-video", row({
+      id: "gen-video",
+      status: "completed",
+      outputs: [{ key: "generations/user-1/gen-video/0.mp4", contentType: "video/mp4", bytes: 42 }],
+    }));
+    port.rows.set("gen-empty", row({ id: "gen-empty", status: "completed", outputs: null }));
+
+    expect(await getGenerationReferencePrefill("user-1", "gen-video")).toBeNull();
+    expect(await getGenerationReferencePrefill("user-1", "gen-empty")).toBeNull();
+  });
+
+  it("a MIXED (video-first) row targets the FIRST image/* output, not the first output", async () => {
+    const port = registerPrefillPorts();
+    port.rows.set("gen-mixed", row({
+      id: "gen-mixed",
+      status: "completed",
+      outputs: [
+        { key: "generations/user-1/gen-mixed/0.mp4", contentType: "video/mp4", bytes: 42 },
+        { key: "generations/user-1/gen-mixed/1.png", contentType: "image/png", bytes: 42 },
+      ],
+    }));
+
+    const prefill = await getGenerationReferencePrefill("user-1", "gen-mixed");
+    // The image rides — never the leading video.
+    expect(prefill).not.toBeNull();
+    expect(prefill!.sourceKey).toBe("generations/user-1/gen-mixed/1.png");
+    expect(prefill!.contentType).toBe("image/png");
+  });
+
+  it("a failed mint drops the whole reference prefill (exactly one entry)", async () => {
+    const port = registerPrefillPorts(() => {
+      throw new Error("bucket down");
+    });
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      outputs: [{ key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 42 }],
+    }));
+
+    expect(await getGenerationReferencePrefill("user-1", "gen-1")).toBeNull();
   });
 });

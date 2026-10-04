@@ -141,3 +141,55 @@ describe("ParameterChips mounted — the wired launch click (happy-dom)", () => 
     expect(refresh).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — the launch payload split: a prefilled REUSED slot rides the
+// reuse triple (kind: "reuse"), never base64; File entries keep the upload
+// payload byte-for-byte.
+// ---------------------------------------------------------------------------
+
+describe("ParameterChips mounted — the reuse launch payload (Story 3.4)", () => {
+  it("a prefilled reused slot collects into the reuse payload — no base64, no client fetch", async () => {
+    await act(async () => {
+      root = createRoot(host);
+      root.render(
+        <ParameterChips
+          models={[MODEL]}
+          schemas={{ [MODEL.providerModelId]: SCHEMA }}
+          initialPrompt="un chat astronaute"
+          initialReferences={{
+            depart: {
+              url: "https://signed/references/user-1/gen-src/depart.png",
+              contentType: "image/png",
+              sourceGenerationId: "gen-src",
+              sourceKey: "references/user-1/gen-src/depart.png",
+            },
+            fin: null,
+            personnage: null,
+            style: null,
+          }}
+        />,
+      );
+    });
+
+    await act(async () => {
+      generateButton().click();
+      await vi.waitFor(() => expect(vi.mocked(launchGenerationAction)).toHaveBeenCalledTimes(1));
+    });
+
+    expect(vi.mocked(launchGenerationAction)).toHaveBeenCalledWith({
+      prompt: "un chat astronaute",
+      modelId: MODEL.providerModelId,
+      params: { ratio: "1:1", output_count: 1 },
+      references: [
+        {
+          kind: "reuse",
+          slot: "depart",
+          sourceGenerationId: "gen-src",
+          sourceKey: "references/user-1/gen-src/depart.png",
+          contentType: "image/png",
+        },
+      ],
+    });
+  });
+});

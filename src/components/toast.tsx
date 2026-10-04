@@ -13,6 +13,7 @@ export type ToastKind =
   | "success"
   | "job-success"
   | "download"
+  | "variation"
   | "key-error"
   | "job-error";
 
@@ -116,6 +117,15 @@ const KIND_STYLES: Record<
   download: {
     role: "status",
     label: "Téléchargement",
+    colorClass: "text-status-success",
+    icon: CheckIcon,
+  },
+  // Story 3.4 variations: the « Variation » label word keeps the variation
+  // confirmation distinct from the key-test « Connecté » while reusing the
+  // success treatment (the « Connecté » lesson of Story 3.3).
+  variation: {
+    role: "status",
+    label: "Variation",
     colorClass: "text-status-success",
     icon: CheckIcon,
   },

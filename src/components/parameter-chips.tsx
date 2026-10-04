@@ -12,7 +12,10 @@ import {
 } from "@/core/providers/validate";
 import { acceptReference, REFERENCE_SLOTS, type ReferenceSlotId } from "@/core/references/slots";
 
-import { launchGenerationAction } from "@/app/actions/generations";
+import {
+  launchGenerationAction,
+  type LaunchReferencePayload,
+} from "@/app/actions/generations";
 import { GenerateButton } from "@/components/generate-button";
 import {
   PromptBar,
@@ -65,6 +68,22 @@ export interface ParameterChipsProps {
    * reset). Absent = start from the schema defaults.
    */
   initialValues?: Record<string, unknown>;
+  /** Story 3.4 Réutiliser prefill: the restored prompt. */
+  initialPrompt?: string;
+  /**
+   * Story 3.4 Réutiliser prefill: the restored model. When the id is absent
+   * from `models` (drift: the row's model is no longer active) the first
+   * active model is selected and the KEPT contract applies to the values —
+   * never a silent reset.
+   */
+  initialModelId?: string;
+  /**
+   * Story 3.4 prefill (Réutiliser + Utiliser comme référence): the restored
+   * reference slots. Reused entries bypass object-URL creation/revocation —
+   * `urlsRef` only tracks File entries; their display rides the per-request
+   * signed URL and their launch the core-owned reuse triple.
+   */
+  initialReferences?: PromptBarReferences;
 }
 
 const CHIP_CLASS =
@@ -151,15 +170,33 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
-export function ParameterChips({ models, schemas, initialValues }: ParameterChipsProps) {
+export function ParameterChips({
+  models,
+  schemas,
+  initialValues,
+  initialPrompt,
+  initialModelId,
+  initialReferences,
+}: ParameterChipsProps) {
   const router = useRouter();
-  const [modelId, setModelId] = useState<string | null>(models[0]?.providerModelId ?? null);
+  // Story 3.4 prefill: the restored model is honored ONLY while it stays in
+  // the active list — drift (inactive/unknown id) falls back to the first
+  // active model and the values are KEPT (flagged, never silently reset).
+  const restoredModelId =
+    initialModelId !== undefined && models.some((model) => model.providerModelId === initialModelId)
+      ? initialModelId
+      : null;
+  const [modelId, setModelId] = useState<string | null>(
+    restoredModelId ?? models[0]?.providerModelId ?? null,
+  );
   // Selections survive model changes — values are kept, never reset.
   const [values, setValues] = useState<Record<string, unknown>>(initialValues ?? {});
   // Story 2.5: the lifted launch state (prompt + references — the bar is
   // controlled); the object URLs are created/revoked here.
-  const [prompt, setPrompt] = useState("");
-  const [references, setReferences] = useState<PromptBarReferences>(EMPTY_REFERENCES);
+  const [prompt, setPrompt] = useState(initialPrompt ?? "");
+  const [references, setReferences] = useState<PromptBarReferences>(
+    initialReferences ?? EMPTY_REFERENCES,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
 
@@ -188,9 +225,11 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
 
   // Reference lifecycle: the object URL is created on accept, revoked on
   // replace and on unmount (never leaked) — the mirror ref lets a multi-file
-  // event see the just-assigned slots.
+  // event see the just-assigned slots. Story 3.4: prefilled REUSED entries
+  // bypass the object-URL lifecycle entirely (their display rides the
+  // per-request signed URL) — urlsRef only ever tracks File entries.
   const urlsRef = useRef<Partial<Record<ReferenceSlotId, string>>>({});
-  const referencesRef = useRef<PromptBarReferences>(EMPTY_REFERENCES);
+  const referencesRef = useRef<PromptBarReferences>(initialReferences ?? EMPTY_REFERENCES);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -256,19 +295,38 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
     setSubmitting(true);
     setLaunchError(null);
     try {
-      const files = [];
+      // Story 3.4: the collected references keep the pinned slot order and
+      // split by variant — File entries ride base64 (Story 2.5 path, byte
+      // for byte), reused entries ride the core-owned reuse triple (no
+      // base64, no client fetch of the bucket object).
+      const referencesPayload: LaunchReferencePayload[] = [];
       for (const slot of REFERENCE_SLOTS) {
         const reference = referencesRef.current[slot.id];
-        if (reference) {
-          files.push({
+        if (!reference) continue;
+        if ("file" in reference) {
+          referencesPayload.push({
+            kind: "upload",
             slot: slot.id,
             fileName: reference.file.name,
             contentType: reference.file.type,
             base64: await fileToBase64(reference.file),
           });
+        } else {
+          referencesPayload.push({
+            kind: "reuse",
+            slot: slot.id,
+            sourceGenerationId: reference.sourceGenerationId,
+            sourceKey: reference.sourceKey,
+            contentType: reference.contentType,
+          });
         }
       }
-      const result = await launchGenerationAction({ prompt, modelId, params, references: files });
+      const result = await launchGenerationAction({
+        prompt,
+        modelId,
+        params,
+        references: referencesPayload,
+      });
       if (!result.ok) {
         setLaunchError(result.error ?? LAUNCH_GENERIC_FAILURE);
         return;

@@ -21,14 +21,25 @@ import { createRoot, type Root } from "react-dom/client";
 vi.mock("@/app/actions/generations", () => ({
   cancelGenerationAction: vi.fn(),
   relaunchGenerationAction: vi.fn(),
+  varyGenerationAction: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
-}));
+// Story 3.4: the navigations/assertions need the router's push/refresh spies —
+// the factory stashes them on globalThis (hoisting-safe, one instance).
+vi.mock("next/navigation", () => {
+  const routerMocks = { refresh: vi.fn(), push: vi.fn() };
+  (globalThis as { __routerMocks?: unknown }).__routerMocks = routerMocks;
+  return { useRouter: () => routerMocks };
+});
+
+function routerMocks(): { refresh: ReturnType<typeof vi.fn>; push: ReturnType<typeof vi.fn> } {
+  return (globalThis as { __routerMocks?: { refresh: ReturnType<typeof vi.fn>; push: ReturnType<typeof vi.fn> } })
+    .__routerMocks!;
+}
 
 const { GenerationGallery, DOWNLOAD_STAGGER_MS } = await import(
   "../src/components/generation-viewer",
 );
+const { varyGenerationAction } = await import("@/app/actions/generations");
 import type { GenerationDetailView, GenerationView } from "../src/core/jobs/generation";
 import { microUsd } from "../src/core/shared/micro-usd";
 
@@ -159,32 +170,186 @@ describe("GenerationViewer mounted (Story 3.2, UX-DR10/DR11)", () => {
     expect(dialog.textContent).toContain("Échap pour fermer");
   });
 
-  it("the outline actions: « Télécharger » is REAL (Story 3.3); the three Stories 3.4/3.5 actions stay aria-disabled in the pinned order", async () => {
+  it("the outline actions are ALL real on an image card in the pinned order (Story 3.4 closes the deferral)", async () => {
     await mountGallery([view()]);
     await openViewer();
 
     const dialog = host.querySelector('[role="dialog"]')!;
     // « Fermer » is the pointer close affordance, NOT one of the four outline
-    // actions — the deferred three are exactly the aria-disabled buttons.
-    const buttons = [...dialog.querySelectorAll("button")].filter(
+    // actions — on an image card NO action stays aria-disabled anymore.
+    const deferred = [...dialog.querySelectorAll("button")].filter(
       (button) => button.getAttribute("aria-disabled") === "true",
     );
-    expect(buttons.map((button) => button.textContent)).toEqual([
+    expect(deferred).toEqual([]);
+    // The four outline actions render in the pinned order, all real buttons —
+    // the DOM order itself is asserted (each label strictly after the last).
+    const labels = [
       "Réutiliser les paramètres",
       "Variation",
+      "Télécharger",
       "Utiliser comme référence",
-    ]);
-    // aria-disabled keeps them in the tab order — inert until Stories 3.4/3.5.
-    for (const button of buttons) {
-      expect(button.getAttribute("aria-disabled")).toBe("true");
+    ];
+    const allButtons = [...dialog.querySelectorAll("button")];
+    let cursor = -1;
+    for (const label of labels) {
+      const button = allButtons.find((candidate) => candidate.textContent === label)!;
+      expect(button).toBeDefined();
+      expect(button.getAttribute("aria-disabled")).toBeNull();
       expect(button.hasAttribute("disabled")).toBe(false);
+      const index = allButtons.indexOf(button);
+      expect(index).toBeGreaterThan(cursor);
+      cursor = index;
     }
-    // Story 3.3: « Télécharger » is a real button — never aria-disabled.
-    const telecharger = [...dialog.querySelectorAll("button")].find(
-      (button) => button.textContent === "Télécharger",
+  });
+
+  it("a video-only card keeps « Utiliser comme référence » aria-disabled in the viewer", async () => {
+    await mountGallery([view({ kind: "video", outputs: [MP4_OUTPUT] })]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const utiliser = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Utiliser comme référence",
     )!;
-    expect(telecharger.getAttribute("aria-disabled")).toBeNull();
-    expect(telecharger.hasAttribute("disabled")).toBe(false);
+    expect(utiliser.getAttribute("aria-disabled")).toBe("true");
+    // The other three actions stay real.
+    for (const label of ["Réutiliser les paramètres", "Variation", "Télécharger"]) {
+      const button = [...dialog.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === label,
+      )!;
+      expect(button.getAttribute("aria-disabled")).toBeNull();
+    }
+  });
+
+  it("« Réutiliser les paramètres » navigates to /creer?reuse=<id>", async () => {
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const reuse = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Réutiliser les paramètres",
+    )!;
+    await act(async () => {
+      reuse.click();
+    });
+    expect(routerMocks().push).toHaveBeenCalledWith("/creer?reuse=gen-1");
+  });
+
+  it("« Utiliser comme référence » navigates to /creer?reference=<id>", async () => {
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const utiliser = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Utiliser comme référence",
+    )!;
+    await act(async () => {
+      utiliser.click();
+    });
+    expect(routerMocks().push).toHaveBeenCalledWith("/creer?reference=gen-1");
+  });
+
+  it("« Variation » calls the action ONCE, announces « Variation lancée » (role=status) and refreshes", async () => {
+    vi.mocked(varyGenerationAction).mockResolvedValue({ ok: true, data: { id: "gen-new" } });
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const variation = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Variation",
+    )!;
+    await act(async () => {
+      variation.click();
+      await vi.waitFor(() => expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1));
+    });
+    expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledWith("gen-1");
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+    // ONE distinct « Variation » toast (role="status", its own sr-only label).
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    expect(statuses.filter((node) => node.textContent!.includes("Variation lancée"))).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("a failed variation surfaces the action's French message via a role=alert toast", async () => {
+    vi.mocked(varyGenerationAction).mockResolvedValue({
+      ok: false,
+      error: "Ajoutez une clé OpenRouter pour générer.",
+    });
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const variation = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Variation",
+    )!;
+    await act(async () => {
+      variation.click();
+      await vi.waitFor(() => expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1));
+    });
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Ajoutez une clé OpenRouter pour générer.");
+  });
+
+  it("a gallery card's « Variation » chip is live too: one action call + the same toast", async () => {
+    vi.mocked(varyGenerationAction).mockResolvedValue({ ok: true, data: { id: "gen-new" } });
+    await mountGallery([view()]);
+    const variation = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Variation",
+    )!;
+    await act(async () => {
+      variation.click();
+      await vi.waitFor(() => expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1));
+    });
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    expect(statuses.filter((node) => node.textContent!.includes("Variation lancée"))).toHaveLength(1);
+  });
+
+  it("a rejected variation (network crash) degrades to the generic French line — one role=alert toast, no refresh", async () => {
+    vi.mocked(varyGenerationAction).mockRejectedValue(new Error("offline"));
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const variation = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Variation",
+    )!;
+    await act(async () => {
+      variation.click();
+      await vi.waitFor(() => expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1));
+    });
+    // The crash toast is the French fallback, never a silent unhandled
+    // rejection; the server grid is NOT refreshed (nothing was enqueued).
+    const alerts = [...host.querySelectorAll('[role="alert"]')];
+    expect(alerts.filter((node) => node.textContent!.includes("La variation a échoué"))).toHaveLength(1);
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+  });
+
+  it("re-entrant Variation clicks while the action is in flight are IGNORED — never two billed rows", async () => {
+    // A pending action: the in-flight guard must swallow the second click.
+    vi.mocked(varyGenerationAction).mockReturnValue(new Promise(() => {}));
+    await mountGallery([view()]);
+    const variation = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Variation",
+    )!;
+    await act(async () => {
+      variation.click();
+      await vi.waitFor(() => expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1));
+      variation.click();
+      variation.click();
+    });
+    // Exactly ONE action call for the three clicks — the ref-shaped guard.
+    expect(vi.mocked(varyGenerationAction)).toHaveBeenCalledTimes(1);
+  });
+
+  it("the card-level « Utiliser comme référence » chip navigates to /creer?reference=<id>", async () => {
+    await mountGallery([view()]);
+    const utiliser = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Utiliser comme référence",
+    )!;
+    await act(async () => {
+      utiliser.click();
+    });
+    expect(routerMocks().push).toHaveBeenCalledWith("/creer?reference=gen-1");
   });
 
   it("the viewer « Télécharger » action downloads from view.outputs — WITHOUT waiting for the detail fetch", async () => {

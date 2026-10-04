@@ -602,3 +602,106 @@ describe("GenerationGrid Story 3.3 pins (onDownload wiring)", () => {
     expect(strip).toMatch(/aria-disabled="true"[^>]*>Télécharger</);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — the remaining deferred chips go live, gallery-only:
+// « Variation » (onVary) and « Utiliser comme référence » (onUseAsReference,
+// gated on the FIRST image output). The strip stays byte-identical.
+// ---------------------------------------------------------------------------
+
+describe("GenerationGrid Story 3.4 pins (onVary / onUseAsReference wiring)", () => {
+  const completed = view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] });
+  const onVary = vi.fn();
+  const onUseAsReference = vi.fn();
+
+  it("without handlers both chips stay aria-disabled (Story 2.6 pins untouched)", () => {
+    const html = renderToString(<GenerationCard view={completed} variant="gallery" />);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
+  });
+
+  it("with onVary « Variation » is a REAL button; the three other chips stay deferred", () => {
+    const html = renderToString(
+      <GenerationCard view={completed} variant="gallery" onVary={onVary} />,
+    );
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    for (const label of ["Télécharger", "Utiliser comme référence", "Voir"]) {
+      const chip = html.slice(Math.max(0, html.indexOf(label) - 200), html.indexOf(label));
+      expect(chip).toContain('aria-disabled="true"');
+    }
+  });
+
+  it("with onUseAsReference and an IMAGE first output « Utiliser comme référence » is a REAL button", () => {
+    const html = renderToString(
+      <GenerationCard view={completed} variant="gallery" onUseAsReference={onUseAsReference} />,
+    );
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Utiliser comme référence<\/button>/);
+  });
+
+  it("a VIDEO-ONLY card keeps « Utiliser comme référence » aria-disabled (UX-DR8 slots accept images only)", () => {
+    const videoOnly = view({
+      status: "completed",
+      canCancel: false,
+      kind: "video",
+      outputs: [MP4_OUTPUT],
+    });
+    const html = renderToString(
+      <GenerationCard view={videoOnly} variant="gallery" onUseAsReference={onUseAsReference} onVary={onVary} />,
+    );
+    // « Variation » is real, « Utiliser comme référence » stays deferred.
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Utiliser comme référence</);
+  });
+
+  it("a MIXED (video-first) card keeps « Utiliser comme référence » REAL — the FIRST image output targets", () => {
+    const mixed = view({
+      status: "completed",
+      canCancel: false,
+      kind: "video",
+      outputs: [MP4_OUTPUT, PNG_OUTPUT],
+    });
+    const html = renderToString(
+      <GenerationCard view={mixed} variant="gallery" onUseAsReference={onUseAsReference} onVary={onVary} />,
+    );
+    // The image output exists — the reference chip is live despite the
+    // leading video.
+    expect(html).toMatch(/<button[^>]*>Utiliser comme référence<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+  });
+
+  it("with BOTH handlers both chips go real together (image first output)", () => {
+    const html = renderToString(
+      <GenerationCard
+        view={completed}
+        variant="gallery"
+        onVary={onVary}
+        onUseAsReference={onUseAsReference}
+      />,
+    );
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(2);
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Utiliser comme référence<\/button>/);
+  });
+
+  it("the strip branch never forwards the handlers — the Créer chips stay aria-disabled", () => {
+    const html = renderToString(
+      <GenerationGrid
+        views={[completed]}
+        variant="gallery"
+        onVary={onVary}
+        onUseAsReference={onUseAsReference}
+      />,
+    );
+    expect(html).toMatch(/<button[^>]*>Variation<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Utiliser comme référence<\/button>/);
+
+    const strip = renderToString(
+      <GenerationGrid views={[completed]} onVary={onVary} onUseAsReference={onUseAsReference} />,
+    );
+    // Even with handlers passed, the strip branch ignores them (gallery-only).
+    expect(strip).toMatch(/aria-disabled="true"[^>]*>Variation</);
+    expect(strip).toMatch(/aria-disabled="true"[^>]*>Utiliser comme référence</);
+  });
+});

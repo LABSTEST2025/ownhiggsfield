@@ -34,6 +34,7 @@ const { ParameterChips, chipOptions, effectiveParams, providerLabel, onModelChan
   "../src/components/parameter-chips"
 );
 const { REFERENCE_SLOTS } = await import("../src/core/references/slots");
+type PromptBarReferences = import("../src/components/prompt-bar").PromptBarReferences;
 const { validateAgainstSchema, errorsByParameter } = await import("../src/core/providers/validate");
 
 const IMAGE_SCHEMA: ParameterSchema = {
@@ -72,6 +73,9 @@ function render(
     models?: CatalogModelRow[];
     schemas?: Record<string, ParameterSchema>;
     initialValues?: Record<string, unknown>;
+    initialPrompt?: string;
+    initialModelId?: string;
+    initialReferences?: PromptBarReferences;
   } = {},
 ): string {
   return renderToString(
@@ -79,6 +83,9 @@ function render(
       models={overrides.models ?? [MODEL_OR, MODEL_WS]}
       schemas={overrides.schemas ?? { [MODEL_OR.providerModelId]: IMAGE_SCHEMA, [MODEL_WS.providerModelId]: IMAGE_SCHEMA }}
       initialValues={overrides.initialValues}
+      initialPrompt={overrides.initialPrompt}
+      initialModelId={overrides.initialModelId}
+      initialReferences={overrides.initialReferences}
     />,
   );
 }
@@ -273,5 +280,80 @@ describe("ParameterChips — Story 2.4: the mounted Prompt bar (UX-DR8/DR18)", (
     expect(html).toContain("text-sm text-text caret-accent");
     expect(html).toContain('aria-label="Prompt"');
     expect(html.indexOf("<textarea")).toBeGreaterThan(html.indexOf("Référence Style"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — the Créer prefill (Réutiliser / Utiliser comme référence):
+// initialPrompt, initialModelId (drift → first active, values KEPT) and
+// initialReferences (reused entries bypass the object-URL lifecycle).
+// ---------------------------------------------------------------------------
+
+describe("ParameterChips — Story 3.4 prefill pins", () => {
+  it("restores the prompt, the model and the carried params from the prefill", () => {
+    const html = render({
+      models: [MODEL_OR, MODEL_WS],
+      schemas: { [MODEL_OR.providerModelId]: IMAGE_SCHEMA, [MODEL_WS.providerModelId]: IMAGE_SCHEMA },
+      initialPrompt: "un chat astronaute en pixel art",
+      initialModelId: MODEL_WS.providerModelId,
+      initialValues: { output_count: 3 },
+    });
+    // The prompt reaches the controlled textarea (React SSR renders the
+    // controlled value into the element).
+    expect(html).toContain("un chat astronaute en pixel art");
+    // The RESTORED model is selected — not the first of the list.
+    expect(html).toMatch(new RegExp(`<option[^>]*selected[^>]*>[^<]*${MODEL_WS.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    // The estimate recomputes synchronously from the RESTORED params (FR-8):
+    // MODEL_WS is unpriced → the « Prix indisponible » fallback, never a crash.
+    expect(html).toContain("Prix indisponible");
+  });
+
+  it("the mono estimate reflects the restored parameters before launch (FR-8)", () => {
+    const html = render({
+      models: [MODEL_OR],
+      schemas: { [MODEL_OR.providerModelId]: IMAGE_SCHEMA },
+      initialValues: { output_count: 3 },
+    });
+    expect(html).toMatch(/0,03\s\$/);
+    expect(html).not.toMatch(/0,01\s\$/);
+  });
+
+  it("model drift (inactive/unknown restored id) falls back to the first active model and KEEPS the values", () => {
+    const html = render({
+      models: [MODEL_OR, MODEL_WS],
+      schemas: { [MODEL_OR.providerModelId]: IMAGE_SCHEMA, [MODEL_WS.providerModelId]: IMAGE_SCHEMA },
+      initialModelId: "gone/inactive-model",
+      initialValues: { ratio: "4:3" },
+    });
+    // The first active model is selected instead.
+    expect(html).toMatch(new RegExp(`<option[^>]*selected[^>]*>[^<]*${MODEL_OR.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    // The KEPT contract: the carried value is displayed and flagged — never
+    // silently reset.
+    expect(html).toContain("border-status-warning");
+    expect(html).toContain("ratio « 4:3 » n&#x27;est pas accepté par ce modèle.");
+    expect(html).toMatch(/<option[^>]*>4:3<\/option>/);
+  });
+
+  it("restores a reused reference slot: the signed thumbnail renders and « réutilisée » stands for the name", () => {
+    const html = render({
+      models: [MODEL_OR],
+      schemas: { [MODEL_OR.providerModelId]: IMAGE_SCHEMA },
+      initialReferences: {
+        depart: {
+          url: "https://signed/references/user-1/gen-1/depart.png",
+          contentType: "image/png",
+          sourceGenerationId: "gen-1",
+          sourceKey: "references/user-1/gen-1/depart.png",
+        },
+        fin: null,
+        personnage: null,
+        style: null,
+      },
+    });
+    // The display rides the signed URL — no object-URL machinery involved.
+    expect(html).toContain('src="https://signed/references/user-1/gen-1/depart.png"');
+    expect(html).toContain("réutilisée");
+    expect(html).toContain("Remplacer");
+    expect(html).toContain("1 / 4 références");
   });
 });

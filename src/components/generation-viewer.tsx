@@ -28,12 +28,23 @@
  * toast (UX-DR12, role="status"); the overlay's outline action becomes a real
  * button working from the card's own outputs — before/without the detail
  * fetch. The Créer strip is untouched (no host there).
+ *
+ * Story 3.4 makes the viewer the reproduction cockpit: the host owns the
+ * « Variation » handler (one varyGenerationAction call, a distinct
+ * « Variation lancé » role="status" toast and a server refresh) plus the two
+ * navigations — Réutiliser → `/creer?reuse=<id>`, Utiliser comme référence →
+ * `/creer?reference=<id>`. The overlay's three deferred outline actions
+ * become real buttons (« Utiliser comme référence » only when the card's
+ * FIRST output is an image); a failed variation surfaces the action's French
+ * message via a role="alert" toast.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useRouter } from "next/navigation";
 
 import type { GenerationDetailView, GenerationView } from "@/core/jobs/generation";
 import { generationCardAnchorId } from "@/core/jobs/generation";
 
+import { varyGenerationAction } from "@/app/actions/generations";
 import { GenerationGrid } from "@/components/generation-grid";
 import { ToastViewport, useToasts } from "@/components/toast";
 
@@ -50,6 +61,10 @@ const DETAIL_FETCH_ERROR_MESSAGE =
   "Le dossier de la génération n'a pas pu être chargé. Fermez puis rouvrez la visionneuse.";
 
 const DOWNLOAD_TOAST_TITLE = "Téléchargement lancé";
+/** Story 3.4: the variation confirmation (distinct « Variation » toast kind). */
+const VARIATION_TOAST_TITLE = "Variation lancée";
+/** Story 3.4: the variation failure toast (the action's French copy, or this). */
+const VARIATION_FAILURE_FALLBACK = "La variation a échoué. Réessayez dans un instant.";
 /** Reaping delay of a download iframe: long enough for the signed-URL
  *  download to have started, short enough not to leak frames. */
 const DOWNLOAD_IFRAME_TTL_MS = 60_000;
@@ -84,6 +99,9 @@ function ViewerOverlay({
   view,
   onClose,
   onDownload,
+  onVary,
+  onReuse,
+  onUseAsReference,
 }: {
   view: GenerationView;
   onClose: () => void;
@@ -91,6 +109,15 @@ function ViewerOverlay({
    *  outline action works from the card's own outputs, before/without the
    *  detail fetch. */
   onDownload: (view: GenerationView) => void;
+  /** Story 3.4: the gallery host's variation handler — « Variation » is a
+   *  real button (the card IS completed here). */
+  onVary: (view: GenerationView) => void;
+  /** Story 3.4: the gallery host's Réutiliser navigation — always real. */
+  onReuse: (view: GenerationView) => void;
+  /** Story 3.4: the gallery host's use-as-reference navigation — real ONLY
+   *  when the card's FIRST output is an image (a video-only card keeps the
+   *  chip aria-disabled; UX-DR8 slots accept images only). */
+  onUseAsReference: (view: GenerationView) => void;
 }) {
   const [detail, setDetail] = useState<GenerationDetailView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -228,26 +255,43 @@ function ViewerOverlay({
           </button>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
-          {VIEWER_ACTION_LABELS.map((label) =>
-            /* Story 3.3: « Télécharger » is a real button (the card IS
-               completed with outputs here — ViewerOverlay opens only on
-               completed cards); the three Stories 3.4/3.5 actions stay the
+          {VIEWER_ACTION_LABELS.map((label) => {
+            /* Stories 3.3/3.4: « Télécharger », « Réutiliser les paramètres »
+               and « Variation » are real buttons (the card IS completed with
+               outputs here — ViewerOverlay opens only on completed cards);
+               « Utiliser comme référence » is real ONLY when the card
+               carries an image/* output (the FIRST image — a video-only or
+               imageless card keeps it deferred). The rest stay the
                aria-disabled deferred controls. */
-            label === "Télécharger" ? (
+            const isReal =
+              label === "Télécharger" ||
+              label === "Réutiliser les paramètres" ||
+              label === "Variation" ||
+              (label === "Utiliser comme référence" &&
+                view.outputs.some((output) => output.contentType.startsWith("image/")));
+            if (!isReal) {
+              return (
+                <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
+                  {label}
+                </button>
+              );
+            }
+            return (
               <button
                 key={label}
                 type="button"
                 className={ACTION_CLASS}
-                onClick={() => onDownload(view)}
+                onClick={() => {
+                  if (label === "Télécharger") onDownload(view);
+                  else if (label === "Réutiliser les paramètres") onReuse(view);
+                  else if (label === "Variation") onVary(view);
+                  else onUseAsReference(view);
+                }}
               >
                 {label}
               </button>
-            ) : (
-              <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
-                {label}
-              </button>
-            ),
-          )}
+            );
+          })}
         </div>
         {failed ? (
           <p role="alert" className="flex items-center gap-1.5 text-xs text-status-warning">
@@ -363,6 +407,7 @@ function ViewerOverlay({
  */
 export function GenerationGallery({ views }: { views: readonly GenerationView[] }) {
   const { toasts, push, dismiss } = useToasts();
+  const router = useRouter();
   const [openView, setOpenView] = useState<GenerationView | null>(null);
   const closeViewer = () => {
     const anchorId = openView !== null ? generationCardAnchorId(openView.id) : null;
@@ -378,6 +423,39 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
     });
     push("download", DOWNLOAD_TOAST_TITLE);
   };
+  // Story 3.4: ONE server-action call enqueues the varied row; success
+  // announces via the distinct « Variation » toast and refreshes the server
+  // grid; a failure surfaces the action's French message (role="alert").
+  // The in-flight ref ignores re-entrant clicks (double-click on the card
+  // chip or the overlay action must never enqueue TWO billed rows — the
+  // relaunch button's `disabled={pending}` idiom, ref-shaped for a shared
+  // handler). The catch branch is the network-crash path (review pin).
+  const varyInFlightRef = useRef(false);
+  const varyView = (view: GenerationView) => {
+    if (varyInFlightRef.current) return;
+    varyInFlightRef.current = true;
+    varyGenerationAction(view.id)
+      .then((result) => {
+        if (result.ok) {
+          push("variation", VARIATION_TOAST_TITLE);
+          router.refresh();
+        } else {
+          push("job-error", result.error ?? VARIATION_FAILURE_FALLBACK);
+        }
+      })
+      .catch(() => push("job-error", VARIATION_FAILURE_FALLBACK))
+      .finally(() => {
+        varyInFlightRef.current = false;
+      });
+  };
+  // Story 3.4: the two navigations ride the Créer page's searchParams seam
+  // (the server page prefills through the core reads — no client fetch).
+  const reuseView = (view: GenerationView) => {
+    router.push(`/creer?reuse=${view.id}`);
+  };
+  const useAsReferenceView = (view: GenerationView) => {
+    router.push(`/creer?reference=${view.id}`);
+  };
   return (
     <>
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
@@ -386,9 +464,18 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
         variant="gallery"
         onOpenViewer={setOpenView}
         onDownload={downloadView}
+        onVary={varyView}
+        onUseAsReference={useAsReferenceView}
       />
       {openView !== null && (
-        <ViewerOverlay view={openView} onClose={closeViewer} onDownload={downloadView} />
+        <ViewerOverlay
+          view={openView}
+          onClose={closeViewer}
+          onDownload={downloadView}
+          onVary={varyView}
+          onReuse={reuseView}
+          onUseAsReference={useAsReferenceView}
+        />
       )}
     </>
   );

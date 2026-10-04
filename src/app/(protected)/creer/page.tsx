@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 
 import { requireSession } from "@/core/auth/session";
-import { listGenerationViews } from "@/core/jobs/generation";
+import {
+  getGenerationReferencePrefill,
+  getGenerationReusePrefill,
+  listGenerationViews,
+  type GenerationReusePrefillReference,
+} from "@/core/jobs/generation";
 import { listKeys } from "@/core/keys";
 import { isProviderId } from "@/core/providers/catalog";
 import { listActiveImageModels, isCatalogStale } from "@/core/providers/models";
@@ -9,6 +14,7 @@ import { getProviderModule } from "@/core/providers/registry";
 import { EmptyState } from "@/components/empty-state";
 import { GenerationLive } from "@/components/generation-live";
 import { ParameterChips } from "@/components/parameter-chips";
+import type { PromptBarReferences } from "@/components/prompt-bar";
 import type { ParameterSchema } from "@/ports/catalog.port";
 
 /**
@@ -30,12 +36,46 @@ import type { ParameterSchema } from "@/ports/catalog.port";
  * element), then the grid BELOW. The strip is never rendered after the
  * composer. Page-load restore is static: the server views seed the live
  * client, which announces nothing for states already visible at mount.
+ *
+ * Story 3.4 (reproducibility): the Bibliothèque navigations land here as
+ * `?reuse=<id>` (Réutiliser les paramètres) and `?reference=<id>` (Utiliser
+ * comme référence) — the searchParams seam between two server pages. The
+ * prefill is read server-side per request through the core reads (AD-9: the
+ * signed reference thumbnails are minted per request, never persisted); an
+ * absent/foreign id degrades to plain Créer (no prefill, no error surface)
+ * and `reuse` wins over `reference` when both are present.
  */
 export const metadata: Metadata = {
   title: "Créer — Nova Studio",
 };
 
-export default async function CreerPage() {
+/** A prefill reference list → the full slot record the PromptBar consumes. */
+function prefillRecord(
+  entries: readonly GenerationReusePrefillReference[],
+): PromptBarReferences {
+  const record: PromptBarReferences = {
+    depart: null,
+    fin: null,
+    personnage: null,
+    style: null,
+  };
+  for (const entry of entries) {
+    // The slot vocabulary is closed — a direct assignment keeps the pin.
+    record[entry.slot] = {
+      url: entry.url,
+      contentType: entry.contentType,
+      sourceGenerationId: entry.sourceGenerationId,
+      sourceKey: entry.sourceKey,
+    };
+  }
+  return record;
+}
+
+export default async function CreerPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const operator = await requireSession();
   const keys = await listKeys(operator.id);
   const hasActiveKey = keys.some((key) => key.status === "active");
@@ -78,9 +118,44 @@ export default async function CreerPage() {
     if (schema) schemas[model.providerModelId] = schema;
   }
 
+  // Story 3.4: the reproduction seam — `reuse` wins over `reference`. Every
+  // read is ownership-checked in core; a null read degrades to plain Créer.
+  // Next repeats keys as arrays — the FIRST value wins (single-valued in
+  // every URL the app pushes; arrays only arrive from hand-crafted URLs).
+  const { reuse, reference } = await searchParams;
+  const first = (value: string | string[] | undefined): string | null =>
+    Array.isArray(value) ? (value[0] ?? null) : typeof value === "string" ? value : null;
+  const reuseId = first(reuse);
+  const referenceId = first(reference);
+  let initialPrompt: string | undefined;
+  let initialModelId: string | undefined;
+  let initialValues: Record<string, unknown> | undefined;
+  let initialReferences: PromptBarReferences | undefined;
+  if (reuseId !== null) {
+    const prefill = await getGenerationReusePrefill(operator.id, reuseId);
+    if (prefill !== null) {
+      initialPrompt = prefill.prompt;
+      initialModelId = prefill.modelId;
+      initialValues = prefill.params;
+      initialReferences = prefillRecord(prefill.references);
+    }
+  } else if (referenceId !== null) {
+    const prefill = await getGenerationReferencePrefill(operator.id, referenceId);
+    if (prefill !== null) {
+      initialReferences = prefillRecord([prefill]);
+    }
+  }
+
   return (
     <GenerationLive views={await listGenerationViews(operator.id)}>
-      <ParameterChips models={registeredModels} schemas={schemas} />
+      <ParameterChips
+        models={registeredModels}
+        schemas={schemas}
+        initialValues={initialValues}
+        initialPrompt={initialPrompt}
+        initialModelId={initialModelId}
+        initialReferences={initialReferences}
+      />
     </GenerationLive>
   );
 }

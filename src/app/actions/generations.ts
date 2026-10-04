@@ -24,6 +24,7 @@ import {
   cancelGeneration,
   launchGeneration,
   relaunchGeneration,
+  varyGeneration,
   GenerationAccessError,
   LaunchParametersError,
   LaunchValidationError,
@@ -42,13 +43,27 @@ export interface ActionResult<T> {
 const SESSION_EXPIRED = "Session expirée. Reconnectez-vous.";
 const UNEXPECTED_FAILURE = "L'opération a échoué. Réessayez dans un instant.";
 
-/** One reference over the wire: the client file, base64-encoded (≤10 Mo cap). */
-export interface LaunchReferencePayload {
-  slot: string;
-  fileName: string;
-  contentType: string;
-  base64: string;
-}
+/**
+ * One reference over the wire (Story 3.4 union): `upload` = the client file,
+ * base64-encoded (≤10 Mo cap); `reuse` = the relaunch idiom over the wire —
+ * the source row id + the claimed bucket key/contentType, resolved and
+ * recorded VERBATIM server-side (no re-upload, no client fetch).
+ */
+export type LaunchReferencePayload =
+  | {
+      kind: "upload";
+      slot: string;
+      fileName: string;
+      contentType: string;
+      base64: string;
+    }
+  | {
+      kind: "reuse";
+      slot: string;
+      sourceGenerationId: string;
+      sourceKey: string;
+      contentType: string;
+    };
 
 export interface LaunchGenerationInput {
   prompt: string;
@@ -58,14 +73,26 @@ export interface LaunchGenerationInput {
 }
 
 function decodeReferences(payload: LaunchReferencePayload[]): LaunchReferenceInput[] {
-  return payload.map((reference) => ({
-    slot: reference.slot as ReferenceSlotId,
-    fileName: reference.fileName,
-    contentType: reference.contentType,
-    // Node-side base64 decode — never the per-character atob walk (a 10 MB
-    // payload is tens of millions of callbacks on the event loop).
-    bytes: new Uint8Array(Buffer.from(reference.base64, "base64")),
-  }));
+  return payload.map((reference) => {
+    if (reference.kind === "reuse") {
+      return {
+        kind: "reuse" as const,
+        slot: reference.slot as ReferenceSlotId,
+        sourceGenerationId: reference.sourceGenerationId,
+        sourceKey: reference.sourceKey,
+        contentType: reference.contentType,
+      };
+    }
+    return {
+      kind: "upload" as const,
+      slot: reference.slot as ReferenceSlotId,
+      fileName: reference.fileName,
+      contentType: reference.contentType,
+      // Node-side base64 decode — never the per-character atob walk (a 10 MB
+      // payload is tens of millions of callbacks on the event loop).
+      bytes: new Uint8Array(Buffer.from(reference.base64, "base64")),
+    };
+  });
 }
 
 export async function launchGenerationAction(
@@ -122,6 +149,23 @@ export async function relaunchGenerationAction(id: string): Promise<ActionResult
     if (error instanceof LaunchValidationError) return { ok: false, error: error.message };
     if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
     logger.error("relaunchGenerationAction failed", { id, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/** Story 3.4 Variation: thin over-core surface, same shape as the relaunch action. */
+export async function varyGenerationAction(id: string): Promise<ActionResult<{ id: string }>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const { id: newId } = await varyGeneration(session.id, id);
+    revalidatePath("/creer");
+    return { ok: true, data: { id: newId } };
+  } catch (error) {
+    // Validation errors carry their own French copy — surfaced verbatim.
+    if (error instanceof LaunchValidationError) return { ok: false, error: error.message };
+    if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
+    logger.error("varyGenerationAction failed", { id, error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

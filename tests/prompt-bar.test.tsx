@@ -81,3 +81,55 @@ describe("PromptBar SSR pins (Story 2.4)", () => {
     expect(generate).toBeGreaterThan(textarea);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.4 — the reused reference variant: display rides the per-request
+// signed URL, « réutilisée » stands for the filename, replacement works like
+// any slot.
+// ---------------------------------------------------------------------------
+
+describe("PromptBar reused reference slot (Story 3.4)", () => {
+  function renderBarWithReuse(): string {
+    return renderToString(
+      <PromptBar
+        prompt=""
+        onPromptChange={() => {}}
+        references={{
+          depart: {
+            url: "https://signed/references/user-1/gen-1/depart.png",
+            contentType: "image/png",
+            sourceGenerationId: "gen-1",
+            sourceKey: "references/user-1/gen-1/depart.png",
+          },
+          fin: null,
+          personnage: null,
+          style: null,
+        }}
+        onAssign={() => {}}
+        onAccept={() => ({ assigned: true })}
+      >
+        <button type="button">Générer</button>
+      </PromptBar>,
+    );
+  }
+
+  it("a reused entry renders the signed thumbnail and « réutilisée » instead of a filename", () => {
+    const html = renderBarWithReuse();
+    // The display rides the signed URL (no object URL, no File).
+    expect(html).toContain('src="https://signed/references/user-1/gen-1/depart.png"');
+    // The alt carries the slot label + the « réutilisée » word (never a File
+    // property access on the reused variant).
+    expect(html).toContain("Référence Départ — réutilisée");
+    expect(html).toContain(">réutilisée</span>");
+    // The filled-slot chrome: replace affordance + counter + filled border.
+    expect(html).toContain("Remplacer");
+    expect(html).toContain("1 / 4 références");
+    expect(html).toContain("bg-raised");
+  });
+
+  it("an empty reused-free bar keeps the Story 2.4 pins unchanged", () => {
+    const html = renderBar();
+    expect(html).not.toContain("réutilisée");
+    expect(html).toContain("0 / 4 références");
+  });
+});
