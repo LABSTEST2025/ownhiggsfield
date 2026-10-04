@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 
 import { EmptyState } from "@/components/empty-state";
 import { GalleryFilters, GalleryNoResults, type GalleryFilterValues } from "@/components/gallery-filters";
+import {
+  LIBRARY_EMPTY_CTA,
+  LIBRARY_EMPTY_LINE,
+  LIBRARY_EMPTY_TITLE,
+} from "@/components/library-empty-state";
 import { GenerationGallery } from "@/components/generation-viewer";
 import { ProjectsManager } from "@/components/projects-manager";
 import { requireSession } from "@/core/auth/session";
@@ -111,9 +116,9 @@ export default async function BibliothequePage({
     if (models.length === 0) {
       return (
         <EmptyState
-          title="Bibliothèque vide"
-          line="Chaque génération atterrira ici avec son coût réel, sa durée et ses paramètres — prête à être téléchargée ou relancée."
-          cta={{ label: "Créer", href: "/creer" }}
+          title={LIBRARY_EMPTY_TITLE}
+          line={LIBRARY_EMPTY_LINE}
+          cta={LIBRARY_EMPTY_CTA}
         />
       );
     }

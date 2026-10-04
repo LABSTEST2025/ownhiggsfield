@@ -398,6 +398,10 @@ export class GenerationAccessError extends Error {}
 /** THE one not-found French copy (Story 3.5 reuses it for a foreign favorite target). */
 export const GENERATION_UNKNOWN_MESSAGE = "Génération introuvable.";
 
+/** Deletion is terminal-only (Story 3.7) — French rejection otherwise. */
+export const GENERATION_NOT_DELETABLE_MESSAGE =
+  "Cette génération est encore en cours : attendez son terme avant de la supprimer.";
+
 /** Relaunch is terminal-only (failed | cancelled) — French rejection otherwise. */
 export const RELAUNCH_NOT_TERMINAL_MESSAGE =
   "Seules les générations échouées ou annulées peuvent être relancées.";
@@ -1071,6 +1075,59 @@ export async function setGenerationProject(
   // A lost race between the guards and the write (row deleted underneath) —
   // the same existence-never-leaked stance as the first guard.
   return updated === null ? "generation_unknown" : "assigned";
+}
+
+/**
+ * The closed result of the deletion (Story 3.7): the three guards produce
+ * three distinct outcomes — no new error class needed at the actions layer
+ * (the result-union idiom of the project assignment).
+ */
+export type GenerationDeletionResult = "deleted" | "generation_unknown" | "not_deletable";
+
+/**
+ * Operator deletion (Story 3.7): ONE guarded core mutation. The GENERATION
+ * ownership guard first (`getForUser`: an absent or foreign id resolves
+ * generation_unknown, existence never leaked), the TERMINAL gate next (a
+ * queued/running row keeps the job lifecycle's own « Annuler » — deletion
+ * resolves not_deletable with NO write and NO storage delete), then the
+ * guarded `remove` write. Sequencing: the ROW is removed FIRST, then the
+ * recorded OUTPUT objects (`outputs[].key`) are deleted best-effort — each
+ * object-storage failure is logged and continued (an orphaned object on the
+ * private bucket is the documented storage residual; it never blocks the row
+ * removal nor fails the operation). Operator-uploaded reference sources are
+ * reusable inputs — never deleted.
+ */
+export async function deleteGeneration(userId: string, id: string): Promise<GenerationDeletionResult> {
+  const port = getGenerations();
+  const row = await port.getForUser(id, userId);
+  if (!row) {
+    return "generation_unknown";
+  }
+  if (!isTerminalStatus(row.status)) {
+    return "not_deletable";
+  }
+  const removed = await port.remove(id, userId);
+  // A lost race between the guards and the delete (row deleted underneath) —
+  // the same existence-never-leaked stance as the first guard.
+  if (!removed) {
+    return "generation_unknown";
+  }
+  const storage = getStorage();
+  for (const output of row.outputs ?? []) {
+    try {
+      await storage.deleteObject(output.key);
+    } catch (error) {
+      // Non-fatal by contract: the row is already gone and money truth is
+      // derived from the remaining rows (AD-5) — the orphan stays on the
+      // private bucket, the documented storage residual.
+      log.warn("deleteGeneration: output object delete failed (orphan left on the bucket)", {
+        id,
+        key: output.key,
+        error,
+      });
+    }
+  }
+  return "deleted";
 }
 
 /**

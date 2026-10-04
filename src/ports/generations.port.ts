@@ -96,6 +96,14 @@ export interface GenerationsPort {
    */
   setProject(id: string, userId: string, projectId: string | null): Promise<GenerationRow | null>;
 
+  /**
+   * Guarded delete (Story 3.7): removes the row ONLY when owned by `userId`
+   * — a foreign or absent id deletes nothing and resolves false (the
+   * boolean-guard idiom). Row-first removal is the CORE's sequencing concern
+   * (recorded output objects are deleted after this resolves).
+   */
+  remove(id: string, userId: string): Promise<boolean>;
+
   /** Rows stuck in `running` untouched since `before` (crash-recovery sweep). */
   listStaleRunning(before: Date): Promise<GenerationRow[]>;
 

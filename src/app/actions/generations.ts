@@ -22,12 +22,14 @@ import "@/adapters/persistence/register";
 import "@/adapters/providers/register";
 import {
   cancelGeneration,
+  deleteGeneration,
   launchGeneration,
   relaunchGeneration,
   varyGeneration,
   setGenerationFavorite,
   setGenerationProject,
   GenerationAccessError,
+  GENERATION_NOT_DELETABLE_MESSAGE,
   GENERATION_UNKNOWN_MESSAGE,
   LaunchParametersError,
   LaunchValidationError,
@@ -284,6 +286,29 @@ export async function assignGenerationProjectAction(
     if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
     if (error instanceof ProjectAccessError) return { ok: false, error: error.message };
     logger.error("assignGenerationProjectAction failed", { generationId, projectId, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/**
+ * Story 3.7 deletion — the story's only new server action: the same idiom as
+ * the assignment (session guard → core call → union-to-French mapping →
+ * success revalidates /bibliotheque). The grace window is client state; THIS
+ * action runs only at finalization (the host's expiry), never during it.
+ * Zero new boundary exceptions (this file is already allowlisted).
+ */
+export async function deleteGenerationAction(id: string): Promise<ActionResult<true>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const result = await deleteGeneration(session.id, id);
+    if (result === "generation_unknown") return { ok: false, error: GENERATION_UNKNOWN_MESSAGE };
+    if (result === "not_deletable") return { ok: false, error: GENERATION_NOT_DELETABLE_MESSAGE };
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: true };
+  } catch (error) {
+    if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
+    logger.error("deleteGenerationAction failed", { id, error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

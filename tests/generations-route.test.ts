@@ -75,6 +75,7 @@ describe("GET /api/generations (Story 2.5)", () => {
     registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
     const signedGetUrl = vi.fn(async (key: string) => `https://signed/${key}`);
     registerStorage({
+      async deleteObject() {},
       async put() {
         throw new Error("not used");
       },
@@ -107,6 +108,7 @@ describe("GET /api/generations (Story 2.5)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;

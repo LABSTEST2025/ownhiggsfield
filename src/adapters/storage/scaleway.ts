@@ -10,7 +10,7 @@
  * names match .env.example (SCALEWAY_S3_ENDPOINT/REGION/BUCKET/ACCESS_KEY_ID/
  * SECRET_ACCESS_KEY) and every read goes through requireEnv (loud failure).
  */
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { requireEnv } from "../../core/shared/env";
@@ -44,6 +44,14 @@ export function createScalewayStorage(): StoragePort {
         new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }),
       );
       return { bytes: body.byteLength };
+    },
+
+    async deleteObject(key: string): Promise<void> {
+      const { client, bucket } = getClient();
+      // Story 3.7: the bucket-side delete of ONE recorded OUTPUT key. The
+      // adapter never sets ACLs and GET-only presign stays unchanged (AD-9);
+      // a storage failure rejects — the core caller logs and continues.
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     },
 
     async signedGetUrl(

@@ -131,6 +131,7 @@ function makePort(initial: GenerationRow | null): GenerationsPort & {
       return [];
     },
     async setProject() { return null; },
+    async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -148,6 +149,7 @@ function makeStorage(overrides: Partial<StoragePort> = {}): StoragePort & {
       puts.push({ key, body, contentType });
       return { bytes: body.byteLength };
     },
+    async deleteObject() {},
     async signedGetUrl(key) {
       return `https://signed/${key}`;
     },

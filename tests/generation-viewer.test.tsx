@@ -24,6 +24,7 @@ vi.mock("@/app/actions/generations", () => ({
   varyGenerationAction: vi.fn(),
   toggleGenerationFavoriteAction: vi.fn(),
   assignGenerationProjectAction: vi.fn(),
+  deleteGenerationAction: vi.fn(),
 }));
 // Story 3.4: the navigations/assertions need the router's push/refresh spies —
 // the factory stashes them on globalThis (hoisting-safe, one instance).
@@ -891,5 +892,290 @@ describe("GenerationGallery project assignment (Story 3.6)", () => {
 
     expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledWith("gen-1", "proj-2");
     expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.7 — the cancelable deletion (the host's grace-window machine)
+// ---------------------------------------------------------------------------
+
+const { deleteGenerationAction } = await import("@/app/actions/generations");
+const { DELETE_GRACE_MS } = await import("../src/components/generation-viewer");
+const { LIBRARY_EMPTY_TITLE, LIBRARY_EMPTY_LINE } = await import("../src/components/library-empty-state");
+
+describe("GenerationGallery deletion (Story 3.7)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => detail() });
+    vi.stubGlobal("fetch", fetchMock);
+    document.querySelectorAll("iframe").forEach((frame) => frame.remove());
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.mocked(deleteGenerationAction).mockReset();
+    routerMocks().refresh.mockReset();
+    routerMocks().push.mockReset();
+    vi.useRealTimers();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  async function mountGallery(views: GenerationView[]) {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(<GenerationGallery views={views} />);
+    });
+  }
+
+  async function clickSupprimer(scope: ParentNode = host) {
+    await act(async () => {
+      const button = [...scope.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "Supprimer",
+      )!;
+      button.click();
+    });
+  }
+
+  function deletionToast() {
+    return [...host.querySelectorAll('[role="status"]')].find((node) =>
+      node.textContent!.includes("Suppression de la génération"),
+    );
+  }
+
+  function annulerButton() {
+    return [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Annuler",
+    );
+  }
+
+  it("« Supprimer » hides the card immediately + pushes the PERSISTED deletion toast with « Annuler » — no action call during the window", async () => {
+    await mountGallery([view()]);
+
+    await clickSupprimer();
+
+    // The card left the grid immediately.
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+    // The persisted toast (no 6 s auto-dismiss) carries the « Annuler »
+    // accent text-button.
+    const toast = deletionToast();
+    expect(toast).toBeDefined();
+    expect(annulerButton()).toBeDefined();
+    // The deletion toast is HOST-OWNED: no generic ✕ dismiss beside the
+    // « Annuler » action (dismissing it manually would kill the affordance
+    // while the grace window still runs).
+    expect(toast!.querySelector('[aria-label="Fermer la notification"]')).toBeNull();
+    // The per-card context: the card's prompt excerpt rides the toast (two
+    // simultaneous deletions stay attributable).
+    expect(toast!.textContent).toContain("un chat astronaute…");
+    // NOTHING is purged during the grace window: no server call at all.
+    vi.mocked(deleteGenerationAction).mockResolvedValue({ ok: true, data: true });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(vi.mocked(deleteGenerationAction)).not.toHaveBeenCalled();
+  });
+
+  it("« Annuler » restores the card with its full record and issues NO action call", async () => {
+    await mountGallery([view()]);
+    await clickSupprimer();
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+
+    await act(async () => {
+      annulerButton()!.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    // The card is back, full record unchanged (cost, params, seed summary).
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(host.textContent).toContain("4,20 $");
+    expect(host.textContent).toContain("Ratio 1:1");
+    // NO server call was issued — « Annuler » is a pure client restore.
+    expect(vi.mocked(deleteGenerationAction)).not.toHaveBeenCalled();
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+    // The toast is dismissed by the host.
+    expect(deletionToast()).toBeUndefined();
+  });
+
+  it("the grace window expires → deleteGenerationAction ONCE + refresh (spend re-derives)", async () => {
+    vi.useFakeTimers();
+    vi.mocked(deleteGenerationAction).mockResolvedValue({ ok: true, data: true });
+    await mountGallery([view()]);
+
+    await clickSupprimer();
+    expect(vi.mocked(deleteGenerationAction)).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELETE_GRACE_MS);
+    });
+
+    expect(vi.mocked(deleteGenerationAction)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deleteGenerationAction)).toHaveBeenCalledWith("gen-1");
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+    // The host dismissed the deletion toast on resolution.
+    expect(deletionToast()).toBeUndefined();
+  });
+
+  it("a failed finalization restores the card + a French role=alert toast — never silently lost", async () => {
+    vi.useFakeTimers();
+    vi.mocked(deleteGenerationAction).mockResolvedValue({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+    await mountGallery([view()]);
+
+    await clickSupprimer();
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELETE_GRACE_MS);
+    });
+
+    // The card returns to the grid; no refresh (the record stands).
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(host.textContent).toContain("4,20 $");
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Génération introuvable.");
+    // Non-action toasts keep the generic ✕ dismiss (only action toasts are
+    // host-owned).
+    expect(
+      host.querySelector('[role="alert"]')!.querySelector('[aria-label="Fermer la notification"]'),
+    ).not.toBeNull();
+    // The deletion toast is dismissed once resolved.
+    expect(deletionToast()).toBeUndefined();
+  });
+
+  it("a network-crash finalization degrades to the French fallback alert and restores the card", async () => {
+    vi.useFakeTimers();
+    vi.mocked(deleteGenerationAction).mockRejectedValue(new Error("offline"));
+    await mountGallery([view()]);
+
+    await clickSupprimer();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELETE_GRACE_MS);
+    });
+
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+    expect(
+      [...host.querySelectorAll('[role="alert"]')].filter((node) =>
+        node.textContent!.includes("La suppression a échoué"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("viewer « Supprimer » closes the overlay AND hides the card (same flow)", async () => {
+    await mountGallery([view()]);
+    await act(async () => {
+      const voir = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "Voir",
+      )!;
+      voir.click();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    });
+    const dialog = host.querySelector('[role="dialog"]')!;
+    // « Supprimer » is a real button inside the overlay (the host provides
+    // onDelete).
+    await clickSupprimer(dialog);
+
+    // The overlay closed AND the card left the grid — one flow.
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+    expect(deletionToast()).toBeDefined();
+  });
+
+  it("the last visible card hidden renders « Bibliothèque vide » with the CTA to Créer (UX-DR13)", async () => {
+    await mountGallery([view()]);
+    await clickSupprimer();
+
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+    // The client state renders THE shared copy (one source for the page's
+    // pinned server state and this host state — no duplication drift).
+    expect(host.textContent).toContain(LIBRARY_EMPTY_TITLE);
+    expect(host.textContent).toContain(LIBRARY_EMPTY_LINE);
+    expect(host.textContent).toContain("Bibliothèque vide");
+    const cta = [...host.querySelectorAll("a")].find((link) => link.textContent === "Créer");
+    expect(cta?.getAttribute("href")).toBe("/creer");
+  });
+
+  it("two pending deletions are independent — each with its own « Annuler », and B finalizes on expiry", async () => {
+    vi.useFakeTimers();
+    vi.mocked(deleteGenerationAction).mockResolvedValue({ ok: true, data: true });
+    await mountGallery([view(), view({ id: "gen-2", promptExcerpt: "un chien" })]);
+    expect(host.querySelectorAll("article")).toHaveLength(2);
+
+    // Delete A, then B, within the window.
+    await clickSupprimer();
+    await clickSupprimer();
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+    expect(host.querySelectorAll('[role="status"]')).toHaveLength(2);
+
+    // « Annuler » on A: A returns, B stays hidden, nothing finalized.
+    await act(async () => {
+      annulerButton()!.click();
+    });
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(host.textContent).toContain("un chat astronaute…");
+    // B stays hidden — its toast (with its own excerpt) is the only one left.
+    expect(
+      [...host.querySelectorAll("article")].map((card) => card.textContent).join(""),
+    ).not.toContain("un chien");
+    expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(vi.mocked(deleteGenerationAction)).not.toHaveBeenCalled();
+
+    // B's window expires → exactly ONE finalize, for B (A was cancelled).
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELETE_GRACE_MS);
+    });
+    expect(vi.mocked(deleteGenerationAction)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deleteGenerationAction)).toHaveBeenCalledWith("gen-2");
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+  });
+
+  it("unmount mid-grace NEVER finalizes — the interrupted grace aborts (the fail-safe)", async () => {
+    vi.useFakeTimers();
+    vi.mocked(deleteGenerationAction).mockResolvedValue({ ok: true, data: true });
+    await mountGallery([view()]);
+
+    await clickSupprimer();
+    expect(host.querySelectorAll("article")).toHaveLength(0);
+
+    // The host goes away (client-side navigation) BEFORE the window expires…
+    act(() => root!.unmount());
+    root = null;
+
+    // …so the orphaned grace timer must never fire the finalize.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DELETE_GRACE_MS);
+    });
+    expect(vi.mocked(deleteGenerationAction)).not.toHaveBeenCalled();
+  });
+
+  it("the viewer « Supprimer » is a REAL button (never aria-disabled) when the host provides onDelete", async () => {
+    await mountGallery([view()]);
+    await act(async () => {
+      const voir = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "Voir",
+      )!;
+      voir.click();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    });
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const supprimer = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Supprimer",
+    )!;
+    expect(supprimer).toBeDefined();
+    // Real button in the permanent tab order — never a hover-only or inert
+    // control when the host wires the handler (UX-DR17).
+    expect(supprimer.getAttribute("aria-disabled")).toBeNull();
   });
 });

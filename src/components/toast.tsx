@@ -14,6 +14,7 @@ export type ToastKind =
   | "job-success"
   | "download"
   | "variation"
+  | "deletion"
   | "key-error"
   | "job-error";
 
@@ -22,6 +23,12 @@ export interface ToastItem {
   kind: ToastKind;
   title: string;
   message?: string;
+  /** Story 3.7: the destructive confirmation's « Annuler » accent text-button
+   *  (UX-DR12) — a real button, tab-reachable (UX-DR17). An action toast is
+   *  HOST-OWNED: the generic ✕ dismiss never renders on it — dismissing it
+   *  manually would kill the affordance while the host's decision (grace
+   *  window) is still pending. */
+  action?: { label: string; onAction: () => void };
 }
 
 function KeyIcon({ className }: { className?: string }) {
@@ -97,6 +104,27 @@ function ClockIcon({ className }: { className?: string }) {
   );
 }
 
+/** Story 3.7: the deletion toast's small trash glyph. */
+function TrashIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M6 6l1 14a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-14" />
+      <path d="M10 11v6m4-6v6" />
+    </svg>
+  );
+}
+
 const KIND_STYLES: Record<
   ToastKind,
   { role: "status" | "alert"; label: string; colorClass: string; icon: (p: { className?: string }) => React.ReactNode }
@@ -128,6 +156,15 @@ const KIND_STYLES: Record<
     label: "Variation",
     colorClass: "text-status-success",
     icon: CheckIcon,
+  },
+  // Story 3.7 deletions: the destructive confirmation — the « Suppression »
+  // label word + error colour keep it visually distinct, while role="status"
+  // (the cancellation is reversible at push time, never an alarm).
+  deletion: {
+    role: "status",
+    label: "Suppression",
+    colorClass: "text-status-error",
+    icon: TrashIcon,
   },
   "key-error": { role: "alert", label: "Clé", colorClass: "text-status-error", icon: KeyIcon },
   "job-error": { role: "alert", label: "Tâche", colorClass: "text-status-error", icon: JobIcon },
@@ -165,7 +202,20 @@ export function ToastViewport({
                   <p className="mt-1 text-xs text-text-secondary">{toast.message}</p>
                 )}
               </div>
-              {onDismiss && (
+              {/* Story 3.7: the destructive confirmation's « Annuler » accent
+                  text-button (UX-DR12) — a real button in the permanent tab
+                  order (UX-DR17). Action toasts render NO ✕ dismiss: the
+                  host owns their lifecycle. */}
+              {toast.action && (
+                <button
+                  type="button"
+                  onClick={toast.action.onAction}
+                  className="ml-auto shrink-0 text-xs font-medium text-accent transition-opacity duration-150 hover:opacity-80"
+                >
+                  {toast.action.label}
+                </button>
+              )}
+              {onDismiss && !toast.action && (
                 <button
                   type="button"
                   onClick={() => onDismiss(toast.id)}
@@ -185,7 +235,10 @@ export function ToastViewport({
 
 /**
  * Toast state hook — push() returns the id; auto-dismiss after 6 s for
- * terminal states (pending toasts live until replaced).
+ * terminal states (pending toasts live until replaced). Story 3.7: an
+ * `options.persist` toast skips the 6 s auto-dismiss (like pending) and is
+ * dismissed by its host — the deletion toast must outlive the whole grace
+ * window or its « Annuler » affordance would die mid-window.
  */
 export function useToasts() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -196,7 +249,12 @@ export function useToasts() {
   }, []);
 
   const push = useCallback(
-    (kind: ToastKind, title: string, message?: string): string => {
+    (
+      kind: ToastKind,
+      title: string,
+      message?: string,
+      options?: { persist?: boolean; action?: ToastItem["action"] },
+    ): string => {
       counter.current += 1;
       const id = `toast-${counter.current}`;
       setToasts((current) => [
@@ -208,9 +266,9 @@ export function useToasts() {
             ? !(t.kind === "pending" && t.title === title)
             : t.kind !== "pending",
         ),
-        { id, kind, title, message },
+        { id, kind, title, message, action: options?.action },
       ]);
-      if (kind !== "pending") {
+      if (kind !== "pending" && options?.persist !== true) {
         setTimeout(() => dismiss(id), 6000);
       }
       return id;

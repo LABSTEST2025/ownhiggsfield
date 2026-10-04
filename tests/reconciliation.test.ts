@@ -107,6 +107,7 @@ function makePort(rows: GenerationRow[]): GenerationsPort & { resolves: { id: st
       return rows;
     },
     async setProject() { return null; },
+    async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost(id: string, usage: Parameters<GenerationsPort["reconcileGenerationCost"]>[1]) {
       resolves.push({ id, usage });

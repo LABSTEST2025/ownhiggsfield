@@ -16,7 +16,12 @@ const s3Mocks = vi.hoisted(() => {
       this.input = input;
       // Derive a display name from the construction stack (the real classes
       // are distinct; the mock records which factory built it).
-      this.name = new Error().stack?.includes("PutObjectCommand") ? "PutObjectCommand" : "GetObjectCommand";
+      const stack = new Error().stack ?? "";
+      this.name = stack.includes("PutObjectCommand")
+        ? "PutObjectCommand"
+        : stack.includes("DeleteObjectCommand")
+          ? "DeleteObjectCommand"
+          : "GetObjectCommand";
     }
   }
   return { send, commands, FakeCommand };
@@ -30,6 +35,7 @@ vi.mock("@aws-sdk/client-s3", () => {
     S3Client,
     PutObjectCommand: class PutObjectCommand extends s3Mocks.FakeCommand {},
     GetObjectCommand: class GetObjectCommand extends s3Mocks.FakeCommand {},
+    DeleteObjectCommand: class DeleteObjectCommand extends s3Mocks.FakeCommand {},
   };
 });
 
@@ -146,6 +152,23 @@ describe("Scaleway storage adapter (Story 2.5, AD-9)", () => {
 
     const [, command] = presignMock.mock.calls[0]!;
     expect((command as { input: Record<string, unknown> }).input).toEqual({
+      Bucket: "nova-studio-private",
+      Key: "generations/u-1/g-1/0.png",
+    });
+  });
+
+  it("Story 3.7: deleteObject issues DeleteObjectCommand with the bucket + key", async () => {
+    stubEnv();
+    const storage = createScalewayStorage();
+    await expect(storage.deleteObject("generations/u-1/g-1/0.png")).resolves.toBeUndefined();
+
+    expect(s3Mocks.send).toHaveBeenCalledTimes(1);
+    const command = s3Mocks.send.mock.calls[0]![0] as {
+      name: string;
+      input: Record<string, unknown>;
+    };
+    expect(command.name).toBe("DeleteObjectCommand");
+    expect(command.input).toEqual({
       Bucket: "nova-studio-private",
       Key: "generations/u-1/g-1/0.png",
     });

@@ -282,6 +282,18 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
       return row ? toRow(row) : null;
     },
 
+    async remove(id: string, userId: string): Promise<boolean> {
+      // THE guarded delete (Story 3.7, the `setProject` twin): the ownership
+      // guard is IN the WHERE — a foreign or absent id matches nothing and
+      // resolves false. Row-first removal is the core's sequencing concern
+      // (its recorded output objects are deleted after this resolves).
+      const deleted = await database
+        .delete(generations)
+        .where(and(eq(generations.id, id), eq(generations.userId, userId)))
+        .returning(LIST_COLUMNS);
+      return deleted.length > 0;
+    },
+
     async listStaleRunning(before: Date): Promise<GenerationRow[]> {
       const rows = await database
         .select(LIST_COLUMNS)

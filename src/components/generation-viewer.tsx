@@ -57,6 +57,19 @@
  * (the grid's deferred-control pattern). The overlay's record panel gains
  * the same labeled select fed by `detail.projectId`. A failure surfaces the
  * action's French message via the role="alert" toast.
+ *
+ * Story 3.7 wires the cancelable deletion (FR-13/UX-DR12/UX-DR20): the host
+ * owns the CLIENT grace-window state machine — « Supprimer » (card chip on
+ * terminal cards, viewer action) hides the card IMMEDIATELY and pushes a
+ * persisted `deletion` toast carrying the « Annuler » accent text-button;
+ * during DELETE_GRACE_MS NOTHING is purged (no server call — « Annuler » is
+ * a pure client restore, and a navigation mid-window aborts the deletion,
+ * the fail-safe outcome). On expiry ONE deleteGenerationAction finalizes
+ * (row first, then best-effort output-object deletes server-side) and the
+ * host refreshes; a failure restores the card + a French role="alert" toast
+ * — the record is never silently lost. When the last visible card hides,
+ * the « Bibliothèque vide » empty state renders client-side with the SAME
+ * copy/CTA as the page's pinned server state (UX-DR13).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -66,20 +79,29 @@ import { generationCardAnchorId } from "@/core/jobs/generation";
 
 import {
   assignGenerationProjectAction,
+  deleteGenerationAction,
   toggleGenerationFavoriteAction,
   varyGenerationAction,
 } from "@/app/actions/generations";
 import type { GenerationProjectOption } from "@/components/generation-grid";
 import { GenerationGrid } from "@/components/generation-grid";
+import { EmptyState } from "@/components/empty-state";
+import {
+  LIBRARY_EMPTY_CTA,
+  LIBRARY_EMPTY_LINE,
+  LIBRARY_EMPTY_TITLE,
+} from "@/components/library-empty-state";
 import { ToastViewport, useToasts } from "@/components/toast";
 
-/** The viewer's four deferred outline actions — visible, Tab-reachable,
- *  inert until Stories 3.3/3.4 wire them (aria-disabled deferred pattern). */
+/** The viewer's deferred outline actions — visible, Tab-reachable, inert
+ *  until their story wires them (aria-disabled deferred pattern). Story 3.7
+ *  appends « Supprimer », real ONLY when the host provides `onDelete`. */
 const VIEWER_ACTION_LABELS = [
   "Réutiliser les paramètres",
   "Variation",
   "Télécharger",
   "Utiliser comme référence",
+  "Supprimer",
 ] as const;
 
 const DETAIL_FETCH_ERROR_MESSAGE =
@@ -98,6 +120,15 @@ const ASSIGNMENT_FAILURE_FALLBACK =
 /** Story 3.6: the record panel's project select (the card's labeled select twin). */
 const PROJECT_SELECT_CLASS =
   "rounded-control border border-border bg-raised px-2 py-1 text-xs text-text";
+/** Story 3.7: the persisted deletion toast's title (host-dismissed). */
+const DELETION_TOAST_TITLE = "Suppression de la génération";
+/** Story 3.7: the deletion failure toast (the action's French copy, or this). */
+const DELETION_FAILURE_FALLBACK = "La suppression a échoué. Réessayez dans un instant.";
+/** Story 3.7: the client grace window (ms) — the card is hidden and the
+ *  « Annuler » affordance lives exactly this long; NOTHING is purged during
+ *  the window (no server call at all). Client state deliberately: a closed
+ *  tab or a navigation mid-window aborts the deletion (fail-safe). */
+export const DELETE_GRACE_MS = 7_000;
 /** Reaping delay of a download iframe: long enough for the signed-URL
  *  download to have started, short enough not to leak frames. */
 const DOWNLOAD_IFRAME_TTL_MS = 60_000;
@@ -139,6 +170,7 @@ function ViewerOverlay({
   onAssignProject,
   assignmentPending,
   detailRefreshNonce,
+  onDelete,
 }: {
   view: GenerationView;
   onClose: () => void;
@@ -169,6 +201,11 @@ function ViewerOverlay({
    *  panel re-reads the dossier (and its `detail.projectId`) instead of
    *  showing the stale pre-assignment membership. */
   detailRefreshNonce?: number;
+  /** Story 3.7 (gallery host only): the deletion trigger — « Supprimer »
+   *  becomes a REAL button that closes the overlay and hands the view to
+   *  the host's grace-window machine. Undefined: the action stays the
+   *  aria-disabled deferred control (the deferred-control pattern). */
+  onDelete?: (view: GenerationView) => void;
 }) {
   const [detail, setDetail] = useState<GenerationDetailView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -312,14 +349,17 @@ function ViewerOverlay({
                outputs here — ViewerOverlay opens only on completed cards);
                « Utiliser comme référence » is real ONLY when the card
                carries an image/* output (the FIRST image — a video-only or
-               imageless card keeps it deferred). The rest stay the
-               aria-disabled deferred controls. */
+               imageless card keeps it deferred). Story 3.7: « Supprimer »
+               is real when the host provides `onDelete` (the viewer opens
+               only on terminal cards). The rest stay the aria-disabled
+               deferred controls. */
             const isReal =
               label === "Télécharger" ||
               label === "Réutiliser les paramètres" ||
               label === "Variation" ||
               (label === "Utiliser comme référence" &&
-                view.outputs.some((output) => output.contentType.startsWith("image/")));
+                view.outputs.some((output) => output.contentType.startsWith("image/"))) ||
+              (label === "Supprimer" && onDelete !== undefined);
             if (!isReal) {
               return (
                 <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
@@ -336,6 +376,7 @@ function ViewerOverlay({
                   if (label === "Télécharger") onDownload(view);
                   else if (label === "Réutiliser les paramètres") onReuse(view);
                   else if (label === "Variation") onVary(view);
+                  else if (label === "Supprimer") onDelete!(view);
                   else onUseAsReference(view);
                 }}
               >
@@ -609,22 +650,119 @@ export function GenerationGallery({
         });
       });
   };
+  // Story 3.7 — the CLIENT grace-window deletion machine: hiding a card
+  //  purges NOTHING (no server call during the window — « Annuler » is a
+  //  pure client restore). One grace timer + one persisted toast per hidden
+  //  id; expiry finalizes through ONE deleteGenerationAction, a failure
+  //  restores the card with a French role="alert" toast. Unmount (tab
+  //  close, navigation) clears every timer — an interrupted grace NEVER
+  //  destroys the artifact (the fail-safe outcome).
+  const [hiddenViewIds, setHiddenViewIds] = useState<ReadonlySet<string>>(new Set());
+  const graceRef = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; toastId: string }>());
+  useEffect(() => {
+    const pending = graceRef.current;
+    return () => {
+      for (const { timer } of pending.values()) clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
+  const restoreHiddenView = (id: string) => {
+    setHiddenViewIds((previous) => {
+      if (!previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    });
+  };
+  const annulDeletion = (id: string) => {
+    const pending = graceRef.current.get(id);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    graceRef.current.delete(id);
+    dismiss(pending.toastId);
+    restoreHiddenView(id);
+    // NO server call: the record was never touched.
+  };
+  const finalizeDeletion = (id: string) => {
+    const pending = graceRef.current.get(id);
+    if (!pending) return;
+    graceRef.current.delete(id);
+    // The toast dies WITH the grace window (review fix): a « Annuler » click
+    // after the timer fired would otherwise hit a dead affordance during the
+    // in-flight finalize — silently swallowed while the deletion proceeds.
+    // The failure branches below restore the card + surface the French alert.
+    dismiss(pending.toastId);
+    deleteGenerationAction(id)
+      .then((result) => {
+        if (result.ok) {
+          // Spend totals re-derive from the remaining rows (AD-5).
+          router.refresh();
+        } else {
+          // The record is never silently lost: the card returns + French alert.
+          restoreHiddenView(id);
+          push("job-error", result.error ?? DELETION_FAILURE_FALLBACK);
+        }
+      })
+      .catch(() => {
+        restoreHiddenView(id);
+        push("job-error", DELETION_FAILURE_FALLBACK);
+      });
+  };
+  const deleteView = (view: GenerationView) => {
+    // One grace window per card: a second « Supprimer » on an already
+    // hidden card is a no-op (the chip is gone from the grid anyway).
+    if (graceRef.current.has(view.id)) return;
+    // Deleting from the viewer closes the overlay AND hides the card.
+    if (openView?.id === view.id) closeViewer();
+    setHiddenViewIds((previous) => new Set(previous).add(view.id));
+    const toastId = push(
+      "deletion",
+      DELETION_TOAST_TITLE,
+      // Two simultaneous deletions must stay attributable: the card's prompt
+      // excerpt is the per-card context (review fix).
+      view.promptExcerpt,
+      {
+        // The 6 s auto-dismiss would kill the « Annuler » affordance
+        // mid-window — the toast persists until the host dismisses it
+        // (cancel, finalize, or failure).
+        persist: true,
+        action: { label: "Annuler", onAction: () => annulDeletion(view.id) },
+      },
+    );
+    const timer = setTimeout(() => {
+      void finalizeDeletion(view.id);
+    }, DELETE_GRACE_MS);
+    graceRef.current.set(view.id, { timer, toastId });
+  };
+  // Hidden cards leave the grid — and when EVERY visible card hides, the
+  // « Bibliothèque vide » empty state renders client-side with the SAME
+  // copy/CTA as the page's pinned server state (UX-DR13).
+  const visibleViews = views.filter((view) => !hiddenViewIds.has(view.id));
   return (
     <>
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
-      <GenerationGrid
-        views={views}
-        variant="gallery"
-        onOpenViewer={setOpenView}
-        onDownload={downloadView}
-        onVary={varyView}
-        onUseAsReference={useAsReferenceView}
-        onToggleFavorite={toggleFavoriteView}
-        favoritePendingIds={favoritePendingIds}
-        projects={projects}
-        onAssignProject={assignProjectView}
-        assignmentPendingIds={assignmentPendingIds}
-      />
+      {views.length > 0 && visibleViews.length === 0 ? (
+        <EmptyState
+          title={LIBRARY_EMPTY_TITLE}
+          line={LIBRARY_EMPTY_LINE}
+          cta={LIBRARY_EMPTY_CTA}
+        />
+      ) : (
+        <GenerationGrid
+          views={visibleViews}
+          variant="gallery"
+          onOpenViewer={setOpenView}
+          onDownload={downloadView}
+          onVary={varyView}
+          onUseAsReference={useAsReferenceView}
+          onToggleFavorite={toggleFavoriteView}
+          favoritePendingIds={favoritePendingIds}
+          projects={projects}
+          onAssignProject={assignProjectView}
+          assignmentPendingIds={assignmentPendingIds}
+          onDelete={deleteView}
+        />
+      )}
       {openView !== null && (
         <ViewerOverlay
           view={openView}
@@ -637,6 +775,7 @@ export function GenerationGallery({
           onAssignProject={assignProjectView}
           assignmentPending={assignmentPendingIds.has(openView.id)}
           detailRefreshNonce={detailRefreshNonce}
+          onDelete={deleteView}
         />
       )}
     </>

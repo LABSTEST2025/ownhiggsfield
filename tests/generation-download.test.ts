@@ -251,12 +251,14 @@ describe("downloadGenerationOutput (the core download read)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
     });
     registerStorage({
+      async deleteObject() {},
       async put() {
         throw new Error("not used");
       },

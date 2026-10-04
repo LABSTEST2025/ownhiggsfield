@@ -79,11 +79,14 @@ const {
   listGenerationModelOptions,
   setGenerationFavorite,
   setGenerationProject,
+  deleteGeneration,
   applyGenerationListFilters,
   mergeActiveGenerationRows,
   GENERATIONS_LIST_LIMIT,
   GENERATION_MONEY_PENDING_LABEL,
   GENERATION_MONEY_NOT_BILLED_LABEL,
+  GENERATION_UNKNOWN_MESSAGE,
+  GENERATION_NOT_DELETABLE_MESSAGE,
   RELAUNCH_NOT_TERMINAL_MESSAGE,
   VARY_NOT_COMPLETED_MESSAGE,
   LAUNCH_REFERENCE_REUSE_UNKNOWN_MESSAGE,
@@ -336,6 +339,7 @@ function makeGenerationsPort(): GenerationsPort & {
       return [];
     },
     async setProject() { return null; },
+    async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -345,16 +349,20 @@ function makeGenerationsPort(): GenerationsPort & {
 
 function makeStorage() {
   const puts: { key: string; body: Uint8Array; contentType: string }[] = [];
+  const deletes: string[] = [];
   const storage: StoragePort = {
     async put(key, body, contentType) {
       puts.push({ key, body, contentType });
       return { bytes: body.byteLength };
     },
+    async deleteObject(key) {
+      deletes.push(key);
+    },
     async signedGetUrl(key) {
       return `https://signed/${key}`;
     },
   };
-  return { storage, puts };
+  return { storage, puts, deletes };
 }
 
 function registerCatalog() {
@@ -789,6 +797,7 @@ describe("listGenerationViews filters (Story 3.5)", () => {
       async put() {
         throw new Error("not used");
       },
+      async deleteObject() {},
       signedGetUrl: mintSpy as unknown as StoragePort["signedGetUrl"],
     });
     const port = makeGenerationsPort();
@@ -1453,6 +1462,7 @@ describe("getGenerationReusePrefill / getGenerationReferencePrefill (Story 3.4)"
       async put() {
         throw new Error("not used");
       },
+      async deleteObject() {},
       async signedGetUrl(key: string) {
         return signed(key);
       },
@@ -1721,5 +1731,171 @@ describe("setGenerationProject (Story 3.6)", () => {
     await expect(setGenerationProject("user-1", "gen-1", "proj-1")).resolves.toBe(
       "generation_unknown",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// deleteGeneration (Story 3.7 — terminal gate, ownership guard, row first,
+// best-effort object deletes)
+// ---------------------------------------------------------------------------
+
+describe("deleteGeneration (Story 3.7)", () => {
+  function registerDeletionPort() {
+    const port = makeGenerationsPort();
+    const removed: { id: string; userId: string }[] = [];
+    port.remove = async (id, userId) => {
+      removed.push({ id, userId });
+      const target = port.rows.get(id);
+      if (!target || target.userId !== userId) return false;
+      port.rows.delete(id);
+      return true;
+    };
+    registerGenerations(port);
+    return { port, removed };
+  }
+
+  it("an ABSENT id resolves generation_unknown — no write, no storage delete", async () => {
+    const { port, removed } = registerDeletionPort();
+    const { storage, deletes } = makeStorage();
+    registerStorage(storage);
+
+    await expect(deleteGeneration("user-1", "gone")).resolves.toBe("generation_unknown");
+    expect(removed).toHaveLength(0);
+    expect(deletes).toHaveLength(0);
+    expect(port.rows.size).toBe(0);
+  });
+
+  it("a FOREIGN id resolves generation_unknown — existence never leaked", async () => {
+    const { port, removed } = registerDeletionPort();
+    const { storage } = makeStorage();
+    registerStorage(storage);
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed", userId: "user-2" }));
+
+    await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("generation_unknown");
+    expect(removed).toHaveLength(0);
+    // The foreign row survives.
+    expect(port.rows.get("gen-1")).not.toBeNull();
+  });
+
+  it.each(["queued", "running"] as const)(
+    "a %s row resolves not_deletable with the French copy — NO write, NO storage delete",
+    async (status) => {
+      const { port, removed } = registerDeletionPort();
+      const { storage, deletes } = makeStorage();
+      registerStorage(storage);
+      port.rows.set("gen-1", row({ id: "gen-1", status }));
+
+      await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("not_deletable");
+      expect(removed).toHaveLength(0);
+      expect(deletes).toHaveLength(0);
+      expect(port.rows.get("gen-1")!.status).toBe(status);
+    },
+  );
+
+  it("the two rejection copies are DISTINCT French messages", () => {
+    expect(GENERATION_NOT_DELETABLE_MESSAGE).toContain("encore en cours");
+    expect(GENERATION_NOT_DELETABLE_MESSAGE).not.toBe(GENERATION_UNKNOWN_MESSAGE);
+  });
+
+  it("a terminal row resolves deleted: port.remove FIRST, one deleteObject per output key", async () => {
+    const { port, removed } = registerDeletionPort();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      outputs: [
+        { key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 8 },
+        { key: "generations/user-1/gen-1/1.png", contentType: "image/png", bytes: 9 },
+      ],
+    }));
+    const { storage, deletes } = makeStorage();
+    registerStorage(storage);
+
+    await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("deleted");
+    // The guarded write rode the ownership pair.
+    expect(removed).toEqual([{ id: "gen-1", userId: "user-1" }]);
+    // Row-first: the row is gone…
+    expect(port.rows.get("gen-1")).toBeUndefined();
+    // …then ONE object delete per recorded OUTPUT key.
+    expect(deletes).toEqual([
+      "generations/user-1/gen-1/0.png",
+      "generations/user-1/gen-1/1.png",
+    ]);
+  });
+
+  it.each(["failed", "cancelled"] as const)(
+    "every terminal status is deletable (%s)",
+    async (status) => {
+      const { port } = registerDeletionPort();
+      const { storage } = makeStorage();
+      registerStorage(storage);
+      port.rows.set("gen-1", row({ id: "gen-1", status }));
+
+      await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("deleted");
+      expect(port.rows.get("gen-1")).toBeUndefined();
+    },
+  );
+
+  it("a failed object delete is NON-FATAL: the row stays removed and the result is deleted", async () => {
+    const { port } = registerDeletionPort();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      outputs: [
+        { key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 8 },
+      ],
+    }));
+    // The bucket is down: every delete rejects — the documented orphan residual.
+    registerStorage({
+      async put() {
+        throw new Error("not used");
+      },
+      async deleteObject() {
+        throw new Error("bucket down");
+      },
+      async signedGetUrl() {
+        return "https://signed/unused";
+      },
+    });
+
+    await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("deleted");
+    // The row removal is NEVER blocked by a storage failure.
+    expect(port.rows.get("gen-1")).toBeUndefined();
+  });
+
+  it("a lost race (remove resolves false — row deleted underneath) resolves generation_unknown", async () => {
+    const { storage } = makeStorage();
+    registerStorage(storage);
+    const port = makeGenerationsPort();
+    port.remove = async () => false;
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    registerGenerations(port);
+
+    await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("generation_unknown");
+  });
+
+  it("a references-carrying row deletes ONLY its output keys — operator-uploaded sources are never deleted", async () => {
+    const { port } = registerDeletionPort();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "completed",
+      references: [
+        {
+          slot: "depart",
+          key: "references/user-1/uploaded-source.png",
+          contentType: "image/png",
+          bytes: 7,
+        },
+      ],
+      outputs: [
+        { key: "generations/user-1/gen-1/0.png", contentType: "image/png", bytes: 8 },
+      ],
+    }));
+    const { storage, deletes } = makeStorage();
+    registerStorage(storage);
+
+    await expect(deleteGeneration("user-1", "gen-1")).resolves.toBe("deleted");
+    // THE never boundary: the uploaded reference source survives — only the
+    // recorded OUTPUT keys ride the bucket delete.
+    expect(deletes).toEqual(["generations/user-1/gen-1/0.png"]);
   });
 });

@@ -3,9 +3,14 @@
  * and short-TTL presigned GETs only. The Scaleway implementation
  * (src/adapters/storage/scaleway.ts) is registered by the persistence register
  * module (the single already-exception module); core consumes it through the
- * core/storage registry. No delete surface (the Design Notes' accepted
- * residual: a rolled-back launch can orphan reference objects on the private
- * bucket — no operator surface exists for them).
+ * core/storage registry.
+ *
+ * Story 3.7 adds the delete surface (FR-13): `deleteObject` removes ONE stored
+ * output object — core deletes recorded OUTPUT keys only (operator-uploaded
+ * reference sources are reusable inputs, never deleted). Object-storage
+ * failures are the caller's to log-and-continue: the port rejects, and a
+ * failed delete leaves an orphan on the private bucket — the documented
+ * storage residual (references stay orphan-prone too).
  */
 export interface StoragePort {
   /**
@@ -13,6 +18,15 @@ export interface StoragePort {
    * resolves with the stored byte count (the persisted record's `bytes`).
    */
   put(key: string, body: Uint8Array, contentType: string): Promise<{ bytes: number }>;
+
+  /**
+   * Removes the object stored under `key` from the private bucket (Story 3.7
+   * deletion finalization). Resolves when the delete has landed; rejects on
+   * an object-storage failure — the CALLER decides fatality (core's deletion
+   * finalization logs and continues: a failed object delete never blocks the
+   * row removal and never fails the operation).
+   */
+  deleteObject(key: string): Promise<void>;
 
   /**
    * Mints a presigned GET URL valid `ttlSeconds` (core pins SIGNED_URL_TTL_SECONDS

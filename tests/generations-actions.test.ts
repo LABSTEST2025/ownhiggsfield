@@ -75,6 +75,7 @@ function registerHappyPorts() {
     },
   } as never);
   registerStorage({
+    async deleteObject() {},
     async put(key) {
       return { bytes: key.length };
     },
@@ -114,6 +115,7 @@ function registerGenerationsPort() {
       return [];
     },
     async setProject() { return null; },
+    async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -200,6 +202,7 @@ describe("generation server actions (Story 2.5)", () => {
     registerGenerationsPort();
     // A storage outage on the reference upload → generic retryable copy.
     registerStorage({
+      async deleteObject() {},
       async put() {
         throw new Error("bucket down");
       },
@@ -256,6 +259,7 @@ describe("generation server actions (Story 2.5)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -352,6 +356,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -389,6 +394,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -463,6 +469,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -556,6 +563,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -633,6 +641,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -715,6 +724,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
         return [];
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -859,6 +869,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
         return null;
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite(id, userId, favorite) {
         writes.push({ id, userId, favorite });
         return { ...ownedRow, favorite };
@@ -938,6 +949,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
         return null;
       },
       async setProject() { return null; },
+      async remove() { return false; },
       async setFavorite() {
         throw new Error("db down");
       },
@@ -1168,6 +1180,7 @@ describe("Story 3.6 project actions", () => {
       async touch() { return null; },
       async setFavorite() { return null; },
       async setProject() { throw new Error("the project guard must run first"); },
+      async remove() { return false; },
       async listStaleRunning() { return []; },
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
@@ -1242,6 +1255,7 @@ describe("Story 3.6 project actions", () => {
         writes.push({ id, userId, projectId });
         return { ...ownedRow, projectId };
       },
+      async remove() { return false; },
       async listStaleRunning() { return []; },
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
@@ -1305,5 +1319,172 @@ describe("Story 3.6 project actions", () => {
       error: "L'opération a échoué. Réessayez dans un instant.",
     });
     expect(revalidateMock).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.7 — the deletion action: auth, union-to-French mapping per arm,
+// success calls the core + revalidates /bibliotheque.
+// ---------------------------------------------------------------------------
+
+function ownedRow(overrides: Partial<import("../src/core/jobs/generation").GenerationRow> = {}) {
+  return {
+    id: "gen-1",
+    userId: SESSION_USER.id,
+    provider: "openrouter",
+    providerModelId: "openrouter/test-image",
+    modelLabel: "Test Image",
+    kind: "image" as const,
+    prompt: "un chat",
+    params: {},
+    references: [],
+    keyId: "key-1",
+    providerTaskId: "task-1",
+    status: "completed" as const,
+    billed: true,
+    stale: false,
+    favorite: false,
+    projectId: null,
+    costSource: "provider" as const,
+    estimatedCost: microUsd(5_000_000),
+    pricedAt: new Date().toISOString(),
+    realCost: null,
+    rawCostUsd: null,
+    isByok: null,
+    outputs: null,
+    errorCode: null,
+    errorMessage: null,
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    completedAt: null,
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+describe("deleteGenerationAction (Story 3.7)", () => {
+  it("denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { deleteGenerationAction } = await importActions();
+
+    await expect(deleteGenerationAction("gen-1")).resolves.toMatchObject({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("maps the generation_unknown arm to the core's French copy, verbatim — no revalidate", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerationsPort(); // getForUser → null (absent/foreign)
+    const { deleteGenerationAction } = await importActions();
+
+    await expect(deleteGenerationAction("gone")).resolves.toEqual({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("maps the not_deletable arm to the core's French copy, verbatim — no write, no revalidate", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const removes: string[] = [];
+    const owned = ownedRow({ status: "running" });
+    registerGenerations({
+      async launch() { throw new Error("not used"); },
+      async transition() {},
+      async get() { return null; },
+      async getForUser(id, userId) {
+        return id === "gen-1" && userId === SESSION_USER.id ? owned : null;
+      },
+      async listForUser() { return []; },
+      async touch() { return null; },
+      async setFavorite() { return null; },
+      async setProject() { return null; },
+      async remove(id) {
+        removes.push(id);
+        return false;
+      },
+      async listStaleRunning() { return []; },
+      async listStaleQueued() { return []; },
+      async listPendingReconciliation() { return []; },
+      async reconcileGenerationCost() { return false; },
+    });
+    const { deleteGenerationAction } = await importActions();
+
+    await expect(deleteGenerationAction("gen-1")).resolves.toEqual({
+      ok: false,
+      error: "Cette génération est encore en cours : attendez son terme avant de la supprimer.",
+    });
+    // The terminal gate refuses BEFORE the guarded write.
+    expect(removes).toHaveLength(0);
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("success calls the core (the guarded write rides) and revalidates /bibliotheque", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const removes: { id: string; userId: string }[] = [];
+    registerGenerations({
+      async launch() { throw new Error("not used"); },
+      async transition() {},
+      async get() { return null; },
+      async getForUser(id, userId) {
+        return id === "gen-1" && userId === SESSION_USER.id ? ownedRow() : null;
+      },
+      async listForUser() { return []; },
+      async touch() { return null; },
+      async setFavorite() { return null; },
+      async setProject() { return null; },
+      async remove(id, userId) {
+        removes.push({ id, userId });
+        return true;
+      },
+      async listStaleRunning() { return []; },
+      async listStaleQueued() { return []; },
+      async listPendingReconciliation() { return []; },
+      async reconcileGenerationCost() { return false; },
+    });
+    const { deleteGenerationAction } = await importActions();
+
+    await expect(deleteGenerationAction("gen-1")).resolves.toEqual({ ok: true, data: true });
+    expect(removes).toEqual([{ id: "gen-1", userId: SESSION_USER.id }]);
+    expect(revalidateMock).toHaveBeenCalledTimes(1);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+  });
+
+  it("an unexpected core failure degrades to the generic French line", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerations({
+      async launch() { throw new Error("not used"); },
+      async transition() {},
+      async get() { return null; },
+      async getForUser() {
+        throw new Error("db down");
+      },
+      async listForUser() { return []; },
+      async touch() { return null; },
+      async setFavorite() { return null; },
+      async setProject() { return null; },
+      async remove() { return false; },
+      async listStaleRunning() { return []; },
+      async listStaleQueued() { return []; },
+      async listPendingReconciliation() { return []; },
+      async reconcileGenerationCost() { return false; },
+    });
+    const { deleteGenerationAction } = await importActions();
+
+    await expect(deleteGenerationAction("gen-1")).resolves.toEqual({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
   });
 });

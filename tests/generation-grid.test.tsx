@@ -957,3 +957,98 @@ describe("GenerationCard assignment select mounted (Story 3.6)", () => {
     expect(onAssignProject).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }), null);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.7 — the gallery-only « Supprimer » chip (terminal cards, deferred
+// control: without the handler NOTHING renders)
+// ---------------------------------------------------------------------------
+
+describe("GenerationGrid Story 3.7 pins (deletion chip)", () => {
+  const onDelete = vi.fn();
+
+  beforeEach(() => {
+    onDelete.mockClear();
+  });
+
+  it("a TERMINAL card with the handler renders the compact real « Supprimer » chip in the meta row", () => {
+    const completed = renderToString(
+      <GenerationCard view={view({ status: "completed" })} onDelete={onDelete} />,
+    );
+    expect(completed).toContain("Supprimer");
+    // A real button — never aria-disabled, never hover-only (UX-DR17).
+    expect(completed).toMatch(/<button type="button"[^>]*>Supprimer<\/button>/);
+
+    const failed = renderToString(
+      <GenerationCard view={view({ status: "failed" })} onDelete={onDelete} />,
+    );
+    expect(failed).toContain("Supprimer");
+
+    const cancelled = renderToString(
+      <GenerationCard view={view({ status: "cancelled" })} onDelete={onDelete} />,
+    );
+    expect(cancelled).toContain("Supprimer");
+  });
+
+  it.each(["queued", "running"] as const)(
+    "a %s card renders NO chip — the job lifecycle's own « Annuler » stays unambiguous",
+    (status) => {
+      const html = renderToString(
+        <GenerationCard view={view({ status })} onDelete={onDelete} />,
+      );
+      expect(html).not.toContain("Supprimer");
+    },
+  );
+
+  it("without the handler NOTHING deletion-related renders — the strip stays byte-identical", () => {
+    const terminal = renderToString(<GenerationCard view={view({ status: "completed" })} />);
+    expect(terminal).not.toContain("Supprimer");
+
+    // The strip branch ignores the handler even when passed (Créer never
+    // receives it, but the pin holds).
+    const strip = renderToString(
+      <GenerationGrid views={[view({ status: "completed" })]} onDelete={onDelete} />,
+    );
+    expect(strip).not.toContain("Supprimer");
+  });
+});
+
+describe("GenerationCard deletion chip mounted (Story 3.7)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const onDelete = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    onDelete.mockClear();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("a « Supprimer » click calls the handler EXACTLY ONCE with the card's view", async () => {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(
+        <GenerationCard view={view({ status: "completed" })} onDelete={onDelete} />,
+      );
+    });
+
+    const supprimer = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Supprimer",
+    )!;
+    expect(supprimer).toBeDefined();
+    expect(supprimer.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      supprimer.click();
+    });
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }));
+  });
+});

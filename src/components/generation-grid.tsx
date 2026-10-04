@@ -68,6 +68,15 @@
  * (option « Sans projet » = detach + one option per project, `disabled`
  * while that card's assignment is pending). Without them NOTHING renders —
  * the strip stays byte-identical (Story 2.6 pins).
+ *
+ * Story 3.7 adds the gallery-only deletion chip (the deferred-control
+ * pattern once more): when the host provides `onDelete` AND the card is
+ * TERMINAL (completed/failed/cancelled — the core owns the gate), the meta
+ * row renders a compact real-button chip « Supprimer » beside the ★/project
+ * controls, in the permanent tab order (UX-DR17 — no hover-only control).
+ * Queued/running cards render NO chip (the job lifecycle's own « Annuler »
+ * stays unambiguous). Without the handler NOTHING renders — the Créer
+ * strip stays byte-identical (Story 2.6 pins).
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -75,6 +84,7 @@ import {
   generationCardAnchorId,
   generationStateIcon,
   generationStateLabel,
+  isTerminalStatus,
   kindLabel,
 } from "@/core/jobs/generation";
 
@@ -112,6 +122,14 @@ const BILLED_FLAG_CLASS = "font-mono text-xs text-text-tertiary";
 
 /** The favorite toggle button (Story 3.5): shape + pressed state + sr-only label. */
 const FAVORITE_BUTTON_CLASS = "shrink-0 text-text";
+
+/** Story 3.7: the gallery-only « Supprimer » chip — a compact real button
+ *  beside the ★/project controls. Deliberately NOT the done-card CHIP_CLASS:
+ *  it sits in the meta row beside the labeled select, so it keeps the meta
+ *  row's neutral border token (border-border) instead of the action row's
+ *  border-border-interactive. */
+const DELETE_CHIP_CLASS =
+  "shrink-0 rounded-control border border-border bg-raised px-2 py-1 text-xs text-text";
 
 /** Done-card actions (UX-DR7) — pending Stories 3.2/3.3/3.4, aria-disabled. */
 const DONE_ACTION_LABELS = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"] as const;
@@ -262,6 +280,7 @@ export function GenerationCard({
   projects,
   onAssignProject,
   assignmentPendingIds,
+  onDelete,
 }: {
   view: GenerationView;
   /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
@@ -294,6 +313,10 @@ export function GenerationCard({
    *  (the per-card pending state lives in the gallery host) — those cards'
    *  select renders `disabled`. */
   assignmentPendingIds?: ReadonlySet<string>;
+  /** Story 3.7 (gallery host only): the deletion trigger — terminal cards
+   *  render the compact « Supprimer » chip. Undefined on the strip: NOTHING
+   *  deletion-related renders there (byte-identical, Story 2.6 pins). */
+  onDelete?: (view: GenerationView) => void;
 }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
@@ -389,6 +412,20 @@ export function GenerationCard({
             ))}
           </select>
         )}
+        {/* Story 3.7: the gallery-only « Supprimer » chip — rendered ONLY
+            when the host provides the handler AND the card is TERMINAL (the
+            core owns the terminal gate; queued/running cards keep the job
+            lifecycle's own « Annuler » unambiguous). Without the handler the
+            chip never renders (the strip stays byte-identical). */}
+        {onDelete !== undefined && isTerminalStatus(view.status) && (
+          <button
+            type="button"
+            className={DELETE_CHIP_CLASS}
+            onClick={() => onDelete(view)}
+          >
+            Supprimer
+          </button>
+        )}
       </div>
       {view.status === "failed" && view.errorMessage !== null && (
         <p className={keyInvalid ? KEY_ERROR_CLASS : ERROR_CLASS}>
@@ -434,6 +471,7 @@ export function GenerationGrid({
   projects,
   onAssignProject,
   assignmentPendingIds,
+  onDelete,
 }: {
   views: readonly GenerationView[];
   /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
@@ -461,6 +499,9 @@ export function GenerationGrid({
   projects?: readonly GenerationProjectOption[];
   onAssignProject?: (view: GenerationView, projectId: string | null) => void;
   assignmentPendingIds?: ReadonlySet<string>;
+  /** Story 3.7: forwarded to the cards in the GALLERY branch only — the
+   *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
+  onDelete?: (view: GenerationView) => void;
 }) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
@@ -485,6 +526,7 @@ export function GenerationGrid({
                 projects={projects}
                 onAssignProject={onAssignProject}
                 assignmentPendingIds={assignmentPendingIds}
+                onDelete={onDelete}
               />
             </li>
           ))}
