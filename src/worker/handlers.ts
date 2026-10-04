@@ -481,7 +481,10 @@ async function pollUntilTerminal(
       result = await providerPort.poll(taskId, key);
     } catch (error) {
       if (error instanceof ProviderError) {
-        jobLog.warn("Generation poll failed — classified provider error", { code: error.code });
+        jobLog.warn("Generation poll failed — classified provider error", {
+          code: error.code,
+          providerMessage: error.providerMessage,
+        });
         await port.transition(row.id, {
           kind: "failed",
           code: error.code,
@@ -597,8 +600,9 @@ export function createGenerationHandler(deps: GenerationHandlerDeps): Generation
             );
           } catch (error) {
             if (error instanceof ProviderError) {
-              jobLog.warn("Generation submit failed — classified provider error", {
+        jobLog.warn("Generation submit failed — classified provider error", {
                 code: error.code,
+                providerMessage: error.providerMessage,
               });
               await port.transition(row.id, {
                 kind: "failed",
