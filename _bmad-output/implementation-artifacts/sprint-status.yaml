@@ -49,7 +49,7 @@ development_status:
   2-3-estimation-de-coût-live-dans-le-bouton-générer: done
   2-4-prompt-bar-avec-références-typées: done
   2-5-lancement-serveur-cycle-de-vie-des-jobs: done
-  2-6-suivi-live-job-strip-cartes-5-états-notification: backlog
+  2-6-suivi-live-job-strip-cartes-5-états-notification: done
   2-7-échecs-en-français-clair-réconciliation-des-coûts: backlog
   epic-2-retrospective: optional
 
