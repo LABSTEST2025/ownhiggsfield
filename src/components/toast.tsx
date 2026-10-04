@@ -8,7 +8,7 @@
  */
 import { useCallback, useRef, useState } from "react";
 
-export type ToastKind = "pending" | "success" | "key-error" | "job-error";
+export type ToastKind = "pending" | "success" | "job-success" | "key-error" | "job-error";
 
 export interface ToastItem {
   id: string;
@@ -96,6 +96,14 @@ const KIND_STYLES: Record<
 > = {
   pending: { role: "status", label: "Test", colorClass: "text-status-running", icon: ClockIcon },
   success: { role: "status", label: "Connecté", colorClass: "text-status-success", icon: CheckIcon },
+  // Story 2.6 completions: the « Tâche » label word keeps job toasts distinct
+  // from the key-test « Connecté » while reusing the success treatment.
+  "job-success": {
+    role: "status",
+    label: "Tâche",
+    colorClass: "text-status-success",
+    icon: CheckIcon,
+  },
   "key-error": { role: "alert", label: "Clé", colorClass: "text-status-error", icon: KeyIcon },
   "job-error": { role: "alert", label: "Tâche", colorClass: "text-status-error", icon: JobIcon },
 };

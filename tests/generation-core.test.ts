@@ -60,6 +60,16 @@ const {
   STALE_QUEUED_MESSAGE,
   LAUNCH_REFERENCE_DUPLICATE_MESSAGE,
   LAUNCH_REFERENCE_COUNT_MESSAGE,
+  UI_POLL_INTERVAL_MS,
+  JOB_STRIP_MAX_ROWS,
+  CARD_HIGHLIGHT_MS,
+  runningElapsedLabel,
+  kindLabel,
+  generationCardAnchorId,
+  paramsSummary,
+  listGenerationViews,
+  mergeActiveGenerationRows,
+  GENERATIONS_LIST_LIMIT,
 } = await import("../src/core/jobs/generation");
 
 const { registerProvider } = await import("../src/core/providers/registry");
@@ -558,5 +568,161 @@ describe("sweepStaleGenerations (crash recovery)", () => {
     };
     registerGenerations(port);
     await expect(sweepStaleGenerations()).resolves.toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 2.6 — view extensions, named timing constants and display helpers
+// ---------------------------------------------------------------------------
+
+describe("Story 2.6 named constants (every new timing constant lives in core)", () => {
+  it("pins the UI poll cadence, the strip cap and the highlight duration", () => {
+    expect(UI_POLL_INTERVAL_MS).toBe(3_000);
+    expect(JOB_STRIP_MAX_ROWS).toBe(3);
+    expect(CARD_HIGHLIGHT_MS).toBe(1_600);
+  });
+});
+
+describe("runningElapsedLabel (display-only elapsed, floor to seconds)", () => {
+  it("renders « En cours · N s » under a minute", () => {
+    const startedAt = new Date("2026-10-04T10:00:00Z").toISOString();
+    expect(runningElapsedLabel(startedAt, Date.parse("2026-10-04T10:00:42Z"))).toBe("En cours · 42 s");
+    expect(runningElapsedLabel(startedAt, Date.parse("2026-10-04T10:00:00Z"))).toBe("En cours · 0 s");
+  });
+
+  it("renders « X min Y s » from a minute on (floored, never rounded)", () => {
+    const startedAt = new Date("2026-10-04T10:00:00Z").toISOString();
+    expect(runningElapsedLabel(startedAt, Date.parse("2026-10-04T10:03:12Z"))).toBe("En cours · 3 min 12 s");
+    expect(runningElapsedLabel(startedAt, Date.parse("2026-10-04T10:01:59Z"))).toBe("En cours · 1 min 59 s");
+  });
+
+  it("a null startedAt degrades to « En cours » (row not yet running)", () => {
+    expect(runningElapsedLabel(null, Date.now())).toBe("En cours");
+  });
+});
+
+describe("kindLabel (one French spelling per kind)", () => {
+  it("maps the closed GenerationKind vocabulary", () => {
+    expect(kindLabel("image")).toBe("image");
+    expect(kindLabel("video")).toBe("vidéo");
+    expect(kindLabel("audio")).toBe("audio");
+  });
+});
+
+describe("generationCardAnchorId (THE one anchor literal)", () => {
+  it("is the single generation-{id} spelling both the grid and the strip use", () => {
+    expect(generationCardAnchorId("gen-1")).toBe("generation-gen-1");
+  });
+});
+
+describe("paramsSummary (schema-labeled, bounded, empty on drift)", () => {
+  it("renders the schema's French labels in row-params order (the three closed fields fill the bound)", () => {
+    expect(paramsSummary({ ratio: "9:16", output_count: 2 }, SCHEMA)).toBe(
+      "Ratio 9:16 · Nombre d'images 2",
+    );
+    expect(
+      paramsSummary(
+        { ratio: "9:16", duration: "5", output_count: 2 },
+        {
+          fields: [
+            { id: "ratio", label: "Format", kind: "select", options: ["9:16"], default: "9:16" },
+            { id: "duration", label: "Durée", kind: "select", options: ["5"], default: "5" },
+            { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+          ],
+        },
+      ),
+    ).toBe("Format 9:16 · Durée 5 · Nombre d'images 2");
+  });
+
+  it("schema drift (a param key the schema no longer declares) renders empty", () => {
+    expect(paramsSummary({ ratio: "9:16", rogue: 1 }, SCHEMA)).toBe("");
+  });
+
+  it("no schema at all renders empty", () => {
+    expect(paramsSummary({ ratio: "9:16" }, null)).toBe("");
+  });
+});
+
+describe("listGenerationViews (Story 2.6 view extensions)", () => {
+  it("populates startedAt, errorCode and the schema-labeled paramsSummary on every view", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({
+      status: "running",
+      startedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
+      params: { ratio: "9:16", output_count: 2 },
+    }));
+    port.rows.set("gen-2", row({
+      id: "gen-2",
+      status: "failed",
+      errorCode: "key_invalid",
+      errorMessage: "La clé a été refusée par le fournisseur.",
+    }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1");
+    expect(views).toHaveLength(2);
+    const running = views.find((view) => view.id === "gen-1")!;
+    expect(running.startedAt).toBe(new Date("2026-10-04T10:00:00Z").toISOString());
+    expect(running.errorCode).toBeNull();
+    expect(running.paramsSummary).toBe("Ratio 9:16 · Nombre d'images 2");
+    const failed = views.find((view) => view.id === "gen-2")!;
+    expect(failed.errorCode).toBe("key_invalid");
+    expect(failed.startedAt).toBeNull();
+  });
+
+  it("an unregistered provider module degrades the summary to empty (no 500)", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    // wavespeed is a valid catalog id but no module is registered in this file.
+    port.rows.set("gen-1", row({ provider: "wavespeed", params: { ratio: "9:16" } }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1");
+    expect(views[0]!.paramsSummary).toBe("");
+  });
+
+  it("the bounded read NEVER drops an active row behind 50+ newer terminal rows", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    // 60 terminal rows, each NEWER than the single active (oldest) row — the
+    // newest-50 bound alone would hide the running job from strip/grid and
+    // its completion would never announce (no baseline entry).
+    for (let index = 0; index < 60; index += 1) {
+      port.rows.set(`gen-done-${index}`, row({
+        id: `gen-done-${index}`,
+        status: "completed",
+        createdAt: new Date(Date.parse("2026-10-04T10:00:00Z") + index * 60_000).toISOString(),
+      }));
+    }
+    port.rows.set("gen-active", row({
+      id: "gen-active",
+      status: "running",
+      startedAt: new Date("2026-10-01T10:00:00Z").toISOString(),
+      createdAt: "2026-10-01T10:00:00Z",
+    }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1");
+    // The active (oldest) row survives the bound...
+    const active = views.find((view) => view.id === "gen-active");
+    expect(active?.status).toBe("running");
+    // ...the newest-first order is kept, and the terminal history stays bounded.
+    expect(views[0]!.id).toBe("gen-done-59");
+    expect(views.filter((view) => view.status === "completed")).toHaveLength(GENERATIONS_LIST_LIMIT);
+    expect(views).toHaveLength(GENERATIONS_LIST_LIMIT + 1);
+  });
+
+  it("mergeActiveGenerationRows dedupes the adapter's active+recent reads", () => {
+    const newest = row({ id: "gen-1", status: "completed", createdAt: "2026-10-04T10:00:00Z" });
+    const merged = mergeActiveGenerationRows([
+      newest,
+      newest, // the active read can overlap the newest-50 read
+      row({ id: "gen-2", status: "running", createdAt: "2026-10-03T10:00:00Z" }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged.map((view) => view.id)).toEqual(["gen-1", "gen-2"]);
   });
 });

@@ -76,6 +76,15 @@
   }
 }
 
+/* Strip→card highlight ring (Story 2.6): the job strip adds this class on
+   navigate-to-card and removes it after CARD_HIGHLIGHT_MS — the accent marks
+   the just-targeted card (selection state, never decoration). The TS class
+   name lives in core via the strip; keep the two spellings in sync. */
+.generation-card-highlight {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 /* prefers-reduced-motion honored: transitions and animations collapse. */
 @media (prefers-reduced-motion: reduce) {
   *,

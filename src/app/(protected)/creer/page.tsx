@@ -7,20 +7,29 @@ import { isProviderId } from "@/core/providers/catalog";
 import { listActiveImageModels, isCatalogStale } from "@/core/providers/models";
 import { getProviderModule } from "@/core/providers/registry";
 import { EmptyState } from "@/components/empty-state";
-import { GenerationGrid } from "@/components/generation-grid";
+import { GenerationLive } from "@/components/generation-live";
 import { ParameterChips } from "@/components/parameter-chips";
 import type { ParameterSchema } from "@/ports/catalog.port";
 
 /**
- * Créer (Story 1.5 empty state + Story 2.2 parameter chips):
+ * Créer (Story 1.5 empty state + Story 2.2 parameter chips + Story 2.6 live
+ * tracking):
  *  - no active key → the Story 1.5 empty state proposes the Connect step
  *    (decision server-side through core `listKeys`, untouched);
  *  - an active key but an empty/stale catalog → the French info line instead
  *    of broken chips (first-run bootstrap enqueues an immediate sync);
- *  - otherwise → the chips client component fed server-side via core: active
+ *  - otherwise → the live tracking surface fed server-side via core: active
  *    image models (display metadata only) and the adapter-exported parameter
  *    schema per model (AD-10 — the single validation authority), reached
  *    through the registered provider modules. No fetchCatalog call from web.
+ *
+ * The composition IS the tab-order floor (UX-DR18): nav → Balance pill →
+ * JOB STRIP → chips → slots → prompt → Generate. `GenerationLive` renders
+ * ToastViewport + JobStrip, then its `children` (the ParameterChips composer
+ * — chips → slots → prompt bar, the prompt bar still the composer's last
+ * element), then the grid BELOW. The strip is never rendered after the
+ * composer. Page-load restore is static: the server views seed the live
+ * client, which announces nothing for states already visible at mount.
  */
 export const metadata: Metadata = {
   title: "Créer — Nova Studio",
@@ -70,12 +79,8 @@ export default async function CreerPage() {
   }
 
   return (
-    <>
+    <GenerationLive views={await listGenerationViews(operator.id)}>
       <ParameterChips models={registeredModels} schemas={schemas} />
-      {/* Story 2.5 (UX-DR19): the minimal server-state restore — exact grid
-          rendered from the generations rows at page load; running jobs are
-          static (no announcement, no live polling UI — Story 2.6). */}
-      <GenerationGrid views={await listGenerationViews(operator.id)} />
-    </>
+    </GenerationLive>
   );
 }

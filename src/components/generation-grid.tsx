@@ -1,32 +1,84 @@
 /**
- * Generation grid (Story 2.5, UX-DR19): the MINIMAL server-state restore on
- * Créer — one card per recent row, rendered from server state at page load.
- * Card = state icon + French label, prompt excerpt, model, mono money (one
- * mapping only: core `generationMoneyLabel` via the view), media on completed
- * only (kind/contentType decides <img> vs <video controls>), Cancel on
- * queued/running. Deliberately static: no aria-live, no announcement, no
- * designed cards/job strip/toasts — Story 2.6 restyles this grid.
+ * Generation grid (Story 2.6, UX-DR7 / DESIGN.md §Generation card): the
+ * designed five-state card on Créer — state icon + French label (never color
+ * or shimmer only), shimmer block on the queued/running media area
+ * (`aria-hidden`, dead under prefers-reduced-motion), primary label = prompt
+ * excerpt + model + format, native-ratio media capped height and centered,
+ * meta row = model + `paramsSummary` + mono cost + decorative ★ (favorites
+ * are Story 3.5). Done cards WITH outputs expose the scrim action row —
+ * Télécharger · Variation · Utiliser comme référence · Voir — as real
+ * buttons in permanent tab order, visible on hover AND focus-within
+ * (behaviors owned by Stories 3.2/3.3/3.4, hence `aria-disabled` — a
+ * `disabled` attribute would drop them from the tab order). The scrim is
+ * `pointer-events-none` until revealed (an opacity-0 overlay would still
+ * hit-test and block the video controls under it) and renders ONLY on cards
+ * that have outputs. `key_invalid` failures carry the key-icon treatment —
+ * visually distinct from job failures. The card article is a FOCUSABLE
+ * article (`tabIndex={0}`, §4.3) so tap/focus reveals the actions.
  *
  * Money rendering flows through the view's `moneyLabel` (core-mapped) — the
- * grid never re-derives a cost, never formats micros itself.
+ * grid never re-derives a cost, never formats micros itself. Static surface:
+ * no aria-live here; the completion/failure toast is the announcement point.
  */
 import type { GenerationView } from "@/core/jobs/generation";
-import { generationStateIcon, generationStateLabel } from "@/core/jobs/generation";
+import {
+  generationCardAnchorId,
+  generationStateIcon,
+  generationStateLabel,
+  kindLabel,
+} from "@/core/jobs/generation";
 
 import { GenerationCancelButton } from "@/components/generation-cancel-button";
 
 const CARD_CLASS =
-  "flex flex-col gap-1.5 rounded-control border border-border bg-surface px-4 py-3";
+  "group relative flex flex-col gap-1.5 rounded-panel border border-border bg-surface px-4 py-3";
 const STATE_CLASS = "flex items-center gap-1.5 text-xs text-text-secondary";
 const EXCERPT_CLASS = "text-sm text-text";
-const META_CLASS = "text-xs text-text-tertiary";
-const MONEY_CLASS = "font-mono text-xs text-text";
-const MEDIA_CLASS = "max-h-64 w-auto rounded-control border border-border";
-const ERROR_CLASS = "text-xs text-status-warning";
+const MODEL_CLASS = "text-xs text-text-secondary";
+const META_CLASS = "flex min-w-0 items-center gap-2 text-xs text-text-tertiary";
+const MONEY_CLASS = "ml-auto shrink-0 font-mono text-xs text-text";
+const MEDIA_AREA_CLASS = "relative flex justify-center rounded-control bg-raised p-2";
+const MEDIA_CLASS = "max-h-64 w-auto rounded-control";
+const SCRIM_CLASS =
+  "pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 bg-app/80 p-2 opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100";
+const CHIP_CLASS =
+  "rounded-control border border-border-interactive bg-raised px-2 py-1 text-xs text-text";
+const ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-warning";
+const KEY_ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-error";
+
+/** Done-card actions (UX-DR7) — pending Stories 3.2/3.3/3.4, aria-disabled. */
+const DONE_ACTION_LABELS = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"] as const;
+
+function KeyIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <circle cx="8" cy="15" r="4" />
+      <path d="M10.8 12.2 20 3m-3 3 3 3m-6 0 2 2" />
+    </svg>
+  );
+}
+
+/** Queued/running media area: aria-hidden shimmer placeholder (§DR7). */
+function ShimmerArea() {
+  return (
+    <div aria-hidden="true" className={`${MEDIA_AREA_CLASS} h-40`}>
+      <span className="h-24 w-40 animate-pulse rounded-control bg-border motion-reduce:animate-none" />
+    </div>
+  );
+}
 
 function GenerationMedia({ view }: { view: GenerationView }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className={MEDIA_AREA_CLASS}>
       {view.outputs.map((output, index) =>
         view.kind === "video" || output.contentType.startsWith("video/") ? (
           <video key={output.url || index} controls src={output.url} className={MEDIA_CLASS} />
@@ -42,38 +94,82 @@ function GenerationMedia({ view }: { view: GenerationView }) {
           />
         ),
       )}
+      {/* The scrim lives at the media's bottom edge, only where outputs exist
+          (a card whose signed URLs all failed keeps a plain card). Hidden it
+          never hit-tests: pointer-events-none until revealed. */}
+      <div className={SCRIM_CLASS}>
+        {DONE_ACTION_LABELS.map((label) => (
+          <button
+            key={label}
+            type="button"
+            aria-disabled="true"
+            className={CHIP_CLASS}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
 export function GenerationCard({ view }: { view: GenerationView }) {
+  const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   return (
-    <article className={CARD_CLASS}>
+    <article
+      id={generationCardAnchorId(view.id)}
+      /* Focusable article (§4.3): tap/focus reveals the done-card actions. */
+      tabIndex={0}
+      className={CARD_CLASS}
+    >
       <p className={STATE_CLASS}>
         <span aria-hidden="true">{generationStateIcon(view.status)}</span>
         <span>{generationStateLabel(view.status)}</span>
         {view.stale && <span className="text-xs text-text-tertiary">(interrompue)</span>}
       </p>
       <p className={EXCERPT_CLASS}>{view.promptExcerpt}</p>
-      <p className={META_CLASS}>{view.modelLabel}</p>
-      <p className={MONEY_CLASS}>
-        {view.moneyLabel}
-        {view.moneyEstimated ? " · estimé" : ""}
+      {/* Primary model line = model + FORMAT (the kind, core `kindLabel`) —
+          the parameter summary lives ONCE, in the meta row below. */}
+      <p className={MODEL_CLASS}>
+        {view.modelLabel} · {kindLabel(view.kind)}
       </p>
+      {(view.status === "queued" || view.status === "running") && <ShimmerArea />}
+      {view.status === "completed" && view.outputs.length > 0 && <GenerationMedia view={view} />}
+      <div className={META_CLASS}>
+        <span className="shrink-0">{view.modelLabel}</span>
+        {view.paramsSummary !== "" && <span className="min-w-0 truncate">{view.paramsSummary}</span>}
+        {/* ONE money mapping — the view's label, verbatim. */}
+        <span className={MONEY_CLASS}>
+          {view.moneyLabel}
+          {view.moneyEstimated ? " · estimé" : ""}
+        </span>
+        {/* Decorative favorite star (Story 3.5 owns the behavior). */}
+        <span aria-hidden="true" className="shrink-0">
+          ★
+        </span>
+      </div>
       {view.status === "failed" && view.errorMessage !== null && (
-        <p className={ERROR_CLASS}>
-          <span aria-hidden="true">⚠</span> <span>{view.errorMessage}</span>
+        <p className={keyInvalid ? KEY_ERROR_CLASS : ERROR_CLASS}>
+          {keyInvalid ? (
+            <>
+              <KeyIcon className="size-3.5 shrink-0" />
+              {/* The « Clé » label word — distinct from job failures. */}
+              <span className="sr-only">Clé : </span>
+            </>
+          ) : (
+            <span aria-hidden="true">⚠</span>
+          )}
+          <span>{view.errorMessage}</span>
         </p>
       )}
-      {view.status === "completed" && view.outputs.length > 0 && <GenerationMedia view={view} />}
       {view.canCancel && <GenerationCancelButton generationId={view.id} />}
     </article>
   );
 }
 
 export function GenerationGrid({ views }: { views: readonly GenerationView[] }) {
-  // Minimal grid: nothing to restore → nothing rendered (no empty-state noise;
-  // the Story 1.5 empty state owns the "no key" case upstream).
+  // Nothing to restore → nothing rendered (no empty-state noise; the Story
+  // 1.5 empty state owns the "no key" case upstream).
   if (views.length === 0) return null;
   return (
     <section aria-label="Vos générations" className="flex flex-col gap-2">

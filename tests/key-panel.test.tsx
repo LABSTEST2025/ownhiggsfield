@@ -85,8 +85,8 @@ describe("KeyPanel (Story 1.3)", () => {
   });
 });
 
-describe("ToastViewport (Story 1.3)", () => {
-  it("uses role=status for pending/success and role=alert for failures", () => {
+describe("ToastViewport (Story 1.3 + Story 2.6 job-success)", () => {
+  it("uses role=status for pending/success/job-success and role=alert for failures", () => {
     const html = renderToString(
       <ToastViewport
         toasts={[
@@ -94,6 +94,9 @@ describe("ToastViewport (Story 1.3)", () => {
           { id: "2", kind: "success", title: "Clé connectée." },
           { id: "3", kind: "key-error", title: "La clé a été refusée par le fournisseur." },
           { id: "4", kind: "job-error", title: "Une erreur est survenue pendant le test de la clé." },
+          // Story 2.6 completions: the distinct « Tâche » label word with the
+          // SUCCESS treatment — never the key-error treatment.
+          { id: "5", kind: "job-success", title: "Génération terminée" },
         ]}
       />,
     );
@@ -103,5 +106,18 @@ describe("ToastViewport (Story 1.3)", () => {
     // Distinct treatments: key icon vs job icon + label word, never colour alone.
     expect(html).toContain("Clé");
     expect(html).toContain("Tâche");
+  });
+
+  it("the job-success kind carries the « Tâche » label + SUCCESS treatment, never the key treatment", () => {
+    const html = renderToString(
+      <ToastViewport toasts={[{ id: "1", kind: "job-success", title: "Génération terminée" }]} />,
+    );
+    expect(html).toContain('role="status"');
+    // The sr-only « Tâche : » label word — distinct from key-test « Connecté ».
+    expect(html).toContain("Tâche");
+    expect(html).toContain("text-status-success");
+    // NEVER the key-error treatment (the key icon's own path) nor its colour.
+    expect(html).not.toContain("M10.8 12.2");
+    expect(html).not.toContain("text-status-error");
   });
 });

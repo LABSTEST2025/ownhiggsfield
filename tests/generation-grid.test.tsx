@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
 /**
- * Story 2.5 — the minimal generation grid (UX-DR19): SSR pins of the card
- * anatomy (state icon + French label, prompt excerpt, model, ONE money
- * mapping via the view, media on completed only, Cancel on queued/running,
- * NO aria-live/no announcement) and the mounted cancel wiring (a failed
- * action surfaced with a French role=alert, promise caught).
+ * Story 2.5/2.6 — the designed generation grid (UX-DR7 / DESIGN.md
+ * §Generation card): SSR pins of the card anatomy (state icon + French label,
+ * prompt excerpt + model + format, ONE money mapping via the view, meta row
+ * model + paramsSummary + mono cost + decorative ★, media on completed only,
+ * Cancel on queued/running, NO aria-live/no announcement), the Story 2.6
+ * additions (aria-hidden shimmer on queued/running, aria-disabled done-card
+ * action chips in permanent tab order revealed on hover AND focus-within,
+ * pointer-events-none scrim on outputs-bearing cards only, focusable article,
+ * `generation-{id}` anchor id, key_invalid key-glyph treatment) and the
+ * mounted cancel wiring (a failed action surfaced with a French role=alert,
+ * promise caught).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -37,6 +43,9 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     outputs: [],
     canCancel: true,
     errorMessage: null,
+    errorCode: null,
+    startedAt: null,
+    paramsSummary: "Ratio 9:16",
     createdAt: new Date("2026-10-04T10:00:00Z").toISOString(),
     ...overrides,
   };
@@ -119,6 +128,114 @@ describe("GenerationGrid SSR pins (Story 2.5, UX-DR19)", () => {
     expect(
       renderToString(<GenerationCard view={view({ status: "completed", canCancel: false })} />),
     ).not.toContain("Annuler");
+  });
+});
+
+describe("GenerationCard Story 2.6 pins (UX-DR7, review pass 1)", () => {
+  it("the card is a FOCUSABLE article with the shared core anchor id", () => {
+    const html = renderToString(<GenerationCard view={view()} />);
+    // §4.3 « each card is a focusable article » — tap/focus reveals actions.
+    expect(html).toContain('tabindex="0"');
+    // THE one anchor literal, via the core helper (no duplicated string).
+    expect(html).toContain('id="generation-gen-1"');
+  });
+
+  it("queued/running render the aria-hidden shimmer (dead under reduced motion); other states do not", () => {
+    for (const status of ["queued", "running"] as const) {
+      const html = renderToString(<GenerationCard view={view({ status })} />);
+      expect(html).toContain("animate-pulse");
+      expect(html).toContain("motion-reduce:animate-none");
+      expect(html).toContain('aria-hidden="true"');
+      expect(html).not.toContain("<img");
+    }
+    const done = renderToString(<GenerationCard view={view({ status: "completed" })} />);
+    expect(done).not.toContain("animate-pulse");
+  });
+
+  it("the primary model line = model + FORMAT (kindLabel); the meta row = model + paramsSummary + mono cost + ★", () => {
+    const html = renderToString(<GenerationCard view={view()} />);
+    // The format rides the primary model line (excerpt + model + format).
+    expect(html).toContain("Test Image<!-- --> · <!-- -->image");
+    const video = renderToString(<GenerationCard view={view({ kind: "video" })} />);
+    expect(video).toContain("<!-- --> · <!-- -->vidéo");
+    // The parameter summary renders EXACTLY ONCE — in the meta row, never
+    // duplicated onto the model line.
+    expect(html.match(/Ratio 9:16/g)).toHaveLength(1);
+    // ONE money mapping (the view's label) in mono, favorite star decorative.
+    expect(html).toContain("font-mono");
+    expect(html).toContain("★");
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it("done cards WITH outputs carry the scrim action row: four aria-disabled real buttons in permanent tab order", () => {
+    const html = renderToString(
+      <GenerationCard view={view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] })} />,
+    );
+    const labels = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"];
+    let cursor = 0;
+    for (const label of labels) {
+      expect(html).toContain(label);
+      // Permanent tab order = the DOM order of the real <button>s.
+      const at = html.indexOf(label);
+      expect(at).toBeGreaterThan(cursor);
+      cursor = at;
+    }
+    // aria-disabled keeps them Tab-reachable (NOT the disabled attribute —
+    // that would remove them from the tab order the AC demands).
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
+    expect(html).not.toMatch(/\sdisabled([=> ]|$)/);
+  });
+
+  it("the hidden scrim never hit-tests (pointer-events-none until revealed) and shows on hover AND focus-within", () => {
+    const html = renderToString(
+      <GenerationCard view={view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] })} />,
+    );
+    // Base state: invisible AND unclickable — an opacity-0 overlay would
+    // otherwise block the video controls under it.
+    expect(html).toContain("pointer-events-none");
+    expect(html).toContain("opacity-0");
+    expect(html).toContain("group-hover:pointer-events-auto");
+    expect(html).toContain("group-hover:opacity-100");
+    expect(html).toContain("group-focus-within:pointer-events-auto");
+    expect(html).toContain("group-focus-within:opacity-100");
+  });
+
+  it("the scrim renders ONLY on cards that have outputs (all-signed-URLs-failed card stays plain)", () => {
+    const noOutputs = renderToString(
+      <GenerationCard view={view({ status: "completed", canCancel: false, outputs: [] })} />,
+    );
+    expect(noOutputs).not.toContain("Télécharger");
+    expect(noOutputs).not.toContain("pointer-events-none");
+  });
+
+  it("key_invalid failures carry the key-glyph + « Clé » treatment; job failures keep the ⚠ treatment", () => {
+    const key = renderToString(
+      <GenerationCard
+        view={view({
+          status: "failed",
+          canCancel: false,
+          errorCode: "key_invalid",
+          errorMessage: "La clé a été refusée par le fournisseur.",
+        })}
+      />,
+    );
+    expect(key).toContain("<svg");
+    expect(key).toContain("Clé");
+    expect(key).toContain("text-status-error");
+    expect(key).not.toContain("⚠");
+
+    const job = renderToString(
+      <GenerationCard
+        view={view({
+          status: "failed",
+          canCancel: false,
+          errorCode: "provider_error",
+          errorMessage: "Le fournisseur a refusé la génération.",
+        })}
+      />,
+    );
+    expect(job).toContain("⚠");
+    expect(job).not.toContain("Clé");
   });
 });
 

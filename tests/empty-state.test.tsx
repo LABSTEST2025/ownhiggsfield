@@ -327,6 +327,12 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     expect(html).toContain("un chat astronaute");
     expect(html).toContain("Z-Image Fixture");
     expect(html).toContain("Annuler");
+    // Story 2.6 composition = the tab-order floor (UX-DR18): the JOB STRIP
+    // renders BEFORE the composer markup (chips → slots → prompt → Generate)
+    // — a page reverted to render ParameterChips first must fail here.
+    const stripAt = html.indexOf("Suivi des générations en cours");
+    expect(stripAt).toBeGreaterThan(-1); // the strip IS rendered (queued row)
+    expect(stripAt).toBeLessThan(html.indexOf('aria-label="Modèle"'));
     // Static restore: the GRID section carries no announcement (the composer's
     // reference counter keeps its own aria-live — pre-existing, Story 2.4).
     const gridSection = html.slice(html.indexOf("Vos générations"));

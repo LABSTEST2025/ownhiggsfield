@@ -20,6 +20,7 @@ import type {
   GenerationsPort,
 } from "../../ports/generations.port";
 import {
+  ACTIVE_GENERATION_STATUSES,
   GENERATIONS_LIST_LIMIT,
   moneyFromUsage,
   statusesThatCanTransitionTo,
@@ -209,13 +210,30 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
     },
 
     async listForUser(userId: string): Promise<GenerationRow[]> {
-      const rows = await database
-        .select(LIST_COLUMNS)
-        .from(generations)
-        .where(eq(generations.userId, userId))
-        .orderBy(desc(generations.createdAt))
-        .limit(GENERATIONS_LIST_LIMIT);
-      return rows.map(toRow);
+      // The bounded listing must NEVER drop an ACTIVE row behind newer
+      // terminal history: the newest-50 bound alone would make a running job
+      // silently vanish from the strip/grid and its completion never announce
+      // (no baseline entry). The active set rides alongside the bound — core
+      // `mergeActiveGenerationRows` dedupes the two reads and applies the
+      // final bound (LIMIT + active count, ≤ 10 concurrent jobs).
+      const [recent, active] = await Promise.all([
+        database
+          .select(LIST_COLUMNS)
+          .from(generations)
+          .where(eq(generations.userId, userId))
+          .orderBy(desc(generations.createdAt))
+          .limit(GENERATIONS_LIST_LIMIT),
+        database
+          .select(LIST_COLUMNS)
+          .from(generations)
+          .where(
+            and(
+              eq(generations.userId, userId),
+              inArray(generations.status, [...ACTIVE_GENERATION_STATUSES]),
+            ),
+          ),
+      ]);
+      return [...recent, ...active].map(toRow);
     },
 
     async touch(id: string): Promise<GenerationRow | null> {

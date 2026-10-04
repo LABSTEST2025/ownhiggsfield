@@ -201,6 +201,12 @@ export interface GenerationView {
   outputs: GenerationOutputView[];
   canCancel: boolean;
   errorMessage: string | null;
+  /** ISO start of the run (running elapsed label) — null until running. */
+  startedAt: string | null;
+  /** Closed ProviderError code (key_invalid drives the distinct treatment). */
+  errorCode: string | null;
+  /** Schema-labeled parameter summary (« Ratio 1:1 · Nombre d'images 2 »). */
+  paramsSummary: string;
   createdAt: string;
 }
 
@@ -229,6 +235,14 @@ export const REFERENCE_MAX_BYTES = 10 * 1024 * 1024;
 export const PROMPT_EXCERPT_LENGTH = 80;
 /** Bounded grid/poll listing. */
 export const GENERATIONS_LIST_LIMIT = 50;
+/** The always-included set of the bounded listing (the read policy below). */
+export const ACTIVE_GENERATION_STATUSES: readonly GenerationStatus[] = ["queued", "running"];
+/** UI poll cadence (Story 2.6 live client over /api/generations). */
+export const UI_POLL_INTERVAL_MS = 3_000;
+/** Job strip visible rows — the overflow renders the counter row. */
+export const JOB_STRIP_MAX_ROWS = 3;
+/** Strip→card highlight ring duration (auto-removed by the strip). */
+export const CARD_HIGHLIGHT_MS = 1_600;
 
 // ---------------------------------------------------------------------------
 // French copy (one spelling per concept — validation, recovery, money).
@@ -394,6 +408,53 @@ export function generationStateIcon(status: GenerationStatus): string {
  * frozen estimate otherwise, « Remboursé » iff a cancelled row is unbilled
  * (the sole displayed truth). `estimated` drives the « estimé » chip.
  */
+/** THE one card-anchor literal — BOTH the grid and the strip consume it. */
+export function generationCardAnchorId(id: string): string {
+  return `generation-${id}`;
+}
+
+/** Strip/card kind noun — lowercase French, one spelling per concept. */
+export function kindLabel(kind: GenerationKind): string {
+  return kind === "video" ? "vidéo" : kind === "audio" ? "audio" : "image";
+}
+
+/**
+ * Running elapsed label (display-only): floor to seconds; < 60 s renders
+ * « En cours · 42 s », ≥ 60 s « En cours · 3 min 12 s ». A null startedAt
+ * (row not yet running) degrades to « En cours ». Every branch builds on the
+ * closed GENERATION_STATE_LABELS vocabulary — a rename cannot leave a stale
+ * literal behind.
+ */
+export function runningElapsedLabel(startedAt: string | null, now: number): string {
+  const running = generationStateLabel("running");
+  if (startedAt === null) return running;
+  const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
+  if (seconds < 60) return `${running} · ${seconds} s`;
+  return `${running} · ${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/**
+ * Schema-labeled parameter summary for the card meta row (« Ratio 1:1 ·
+ * Nombre d'images 2 » — the schema's French labels, never raw keys), bounded
+ * to ~3 pairs. Schema drift (a param key the exported schema no longer
+ * declares, or no schema at all) renders the EMPTY summary — never a raw
+ * parameter object.
+ */
+export function paramsSummary(
+  params: Record<string, unknown>,
+  schema: ParameterSchema | null,
+): string {
+  if (schema === null) return "";
+  const pairs: string[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    const field = schema.fields.find((candidate) => candidate.id === key);
+    if (field === undefined) return ""; // drift — never render an unlabeled key
+    if (pairs.length === 3) break;
+    pairs.push(`${field.label} ${String(value)}`);
+  }
+  return pairs.join(" · ");
+}
+
 export function generationMoneyLabel(
   row: Pick<GenerationRow, "status" | "billed" | "realCost" | "estimatedCost">,
 ): { label: string; estimated: boolean } {
@@ -554,17 +615,57 @@ export async function cancelGeneration(userId: string, id: string): Promise<void
   }
 }
 
-/** Bounded read (LIMIT 50 newest) with parallel per-request URL minting. */
+/**
+ * Bounded read (LIMIT 50 newest) with parallel per-request URL minting. The
+ * listing policy is THE bounded read below: every ACTIVE row survives the
+ * newest-50 terminal-history bound (the adapter feeds the merge with the
+ * active set alongside the bound) — an active row dropped by the bound would
+ * silently vanish from the strip/grid and its completion would never
+ * announce (no baseline entry in the live client).
+ */
 export async function listGenerationViews(userId: string): Promise<GenerationView[]> {
-  const rows = await getGenerations().listForUser(userId);
+  const rows = mergeActiveGenerationRows(await getGenerations().listForUser(userId));
   const storage = getStorage();
   // One row's storage outage degrades ONE card — mint in parallel, drop the
   // failed mints instead of failing the whole surface.
   return Promise.all(rows.map((row) => toGenerationView(row, storage)));
 }
 
+/**
+ * THE bounded-listing merge (read policy over the port's rows): dedupe by
+ * id, keep EVERY active (queued/running) row, bound the terminal history to
+ * the newest GENERATIONS_LIST_LIMIT, sort newest first. The result stays
+ * bounded (LIMIT + the active set — ≤ 10 concurrent jobs).
+ */
+export function mergeActiveGenerationRows(rows: readonly GenerationRow[]): GenerationRow[] {
+  const byId = new Map<string, GenerationRow>();
+  for (const row of rows) {
+    if (!byId.has(row.id)) byId.set(row.id, row);
+  }
+  const unique = [...byId.values()];
+  const isActive = (row: GenerationRow): boolean =>
+    (ACTIVE_GENERATION_STATUSES as readonly string[]).includes(row.status);
+  const terminal = unique
+    .filter((row) => !isActive(row))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, GENERATIONS_LIST_LIMIT);
+  return [...unique.filter(isActive), ...terminal].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+}
+
 async function toGenerationView(row: GenerationRow, storage: StoragePort): Promise<GenerationView> {
   const money = generationMoneyLabel(row);
+  // The schema label source (AD-10) lives on the registered provider module;
+  // an unregistered provider in this process (deployment drift) degrades the
+  // summary to empty — the same tolerance as the page's model loop, never a
+  // 500 of the whole surface.
+  let schema: ParameterSchema | null = null;
+  try {
+    schema = getProviderModule(row.provider).getParameterSchema(row.providerModelId);
+  } catch {
+    schema = null;
+  }
   const outputs: GenerationOutputView[] = [];
   if (row.status === "completed" && row.outputs !== null) {
     const minted = await Promise.all(
@@ -601,6 +702,9 @@ async function toGenerationView(row: GenerationRow, storage: StoragePort): Promi
     outputs,
     canCancel: row.status === "queued" || row.status === "running",
     errorMessage: row.errorMessage,
+    startedAt: row.startedAt,
+    errorCode: row.errorCode,
+    paramsSummary: paramsSummary(row.params, schema),
     createdAt: row.createdAt,
   };
 }
