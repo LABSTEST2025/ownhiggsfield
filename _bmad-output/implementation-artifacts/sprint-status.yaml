@@ -56,7 +56,7 @@ development_status:
   epic-3: in-progress
   3-1-collecte-automatique-grille-bibliothèque: done
   3-2-visionneuse-plein-écran-le-dossier-complet: done
-  3-3-téléchargement-avec-noms-de-fichiers-exploitables: backlog
+  3-3-téléchargement-avec-noms-de-fichiers-exploitables: done
   3-4-reproductibilité-réutiliser-variation-relancer-depuis-la-gal: backlog
   3-5-filtres-recherche-par-prompt-favoris: backlog
   3-6-projets-dossiers-à-un-niveau: backlog
