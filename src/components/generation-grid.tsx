@@ -23,6 +23,11 @@
  * card shows the figure and no flag) and the accent Relancer button on failed
  * AND cancelled cards. Static surface:
  * no aria-live here; the completion/failure toast is the announcement point.
+ *
+ * Story 3.1 adds the gallery variant for Bibliothèque (UX-DR3): the same
+ * five-state anatomy laid out as a 3-column gallery grid (14 px gutters,
+ * media capped 360 px with the native ratio preserved) — the default
+ * "strip" variant keeps the Créer rendering byte-identical (Story 2.6 pins).
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -44,7 +49,12 @@ const MODEL_CLASS = "text-xs text-text-secondary";
 const META_CLASS = "flex min-w-0 items-center gap-2 text-xs text-text-tertiary";
 const MONEY_CLASS = "ml-auto shrink-0 font-mono text-xs text-text";
 const MEDIA_AREA_CLASS = "relative flex justify-center rounded-control bg-raised p-2";
-const MEDIA_CLASS = "max-h-64 w-auto rounded-control";
+/** Shared media shape — only the height cap differs per variant (Story 3.1):
+ *  strip (Créer) keeps max-h-64; gallery (Bibliothèque, UX-DR3) caps the
+ *  media at 360 px with the native ratio preserved and centered in its cell. */
+const MEDIA_BASE_CLASS = "w-auto rounded-control";
+const STRIP_MEDIA_CLASS = `max-h-64 ${MEDIA_BASE_CLASS}`;
+const GALLERY_MEDIA_CLASS = `max-h-[360px] ${MEDIA_BASE_CLASS}`;
 const SCRIM_CLASS =
   "pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 bg-app/80 p-2 opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100";
 const CHIP_CLASS =
@@ -56,6 +66,18 @@ const BILLED_FLAG_CLASS = "font-mono text-xs text-text-tertiary";
 
 /** Done-card actions (UX-DR7) — pending Stories 3.2/3.3/3.4, aria-disabled. */
 const DONE_ACTION_LABELS = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"] as const;
+
+/** The two surface layouts of the SAME five-state card (Story 3.1). */
+export type GenerationGridVariant = "strip" | "gallery";
+
+/** THE gallery grid geometry (UX-DR3: 3 columns at desktop, 14 px gutters) —
+ *  one shared constant so the Bibliothèque loading skeleton cannot silently
+ *  drift from the real grid. */
+export const GALLERY_GRID_CLASS =
+  "grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2 lg:grid-cols-3";
+
+const mediaClassFor = (variant: GenerationGridVariant): string =>
+  variant === "gallery" ? GALLERY_MEDIA_CLASS : STRIP_MEDIA_CLASS;
 
 function KeyIcon({ className }: { className?: string }) {
   return (
@@ -84,12 +106,13 @@ function ShimmerArea() {
   );
 }
 
-function GenerationMedia({ view }: { view: GenerationView }) {
+function GenerationMedia({ view, variant }: { view: GenerationView; variant: GenerationGridVariant }) {
+  const mediaClass = mediaClassFor(variant);
   return (
     <div className={MEDIA_AREA_CLASS}>
       {view.outputs.map((output, index) =>
         view.kind === "video" || output.contentType.startsWith("video/") ? (
-          <video key={output.url || index} controls src={output.url} className={MEDIA_CLASS} />
+          <video key={output.url || index} controls src={output.url} className={mediaClass} />
         ) : (
           /* Local signed URLs: next/image optimization does not apply to
              presigned GETs (nothing to optimize server-side). */
@@ -98,7 +121,7 @@ function GenerationMedia({ view }: { view: GenerationView }) {
             key={output.url || index}
             src={output.url}
             alt={`Résultat — ${view.modelLabel}`}
-            className={MEDIA_CLASS}
+            className={mediaClass}
           />
         ),
       )}
@@ -121,7 +144,15 @@ function GenerationMedia({ view }: { view: GenerationView }) {
   );
 }
 
-export function GenerationCard({ view }: { view: GenerationView }) {
+export function GenerationCard({
+  view,
+  variant = "strip",
+}: {
+  view: GenerationView;
+  /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
+   *  "strip" is the Créer rendering, unchanged (Story 2.6 pins). */
+  variant?: GenerationGridVariant;
+}) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
   // truth — pending copy while the determination is open, « non débité » /
@@ -147,7 +178,9 @@ export function GenerationCard({ view }: { view: GenerationView }) {
         {view.modelLabel} · {kindLabel(view.kind)}
       </p>
       {(view.status === "queued" || view.status === "running") && <ShimmerArea />}
-      {view.status === "completed" && view.outputs.length > 0 && <GenerationMedia view={view} />}
+      {view.status === "completed" && view.outputs.length > 0 && (
+        <GenerationMedia view={view} variant={variant} />
+      )}
       <div className={META_CLASS}>
         <span className="shrink-0">{view.modelLabel}</span>
         {view.paramsSummary !== "" && <span className="min-w-0 truncate">{view.paramsSummary}</span>}
@@ -193,19 +226,39 @@ export function GenerationCard({ view }: { view: GenerationView }) {
   );
 }
 
-export function GenerationGrid({ views }: { views: readonly GenerationView[] }) {
+export function GenerationGrid({
+  views,
+  variant = "strip",
+}: {
+  views: readonly GenerationView[];
+  /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
+   *  UX-DR3); the default "strip" keeps the Créer list, byte-identical. */
+  variant?: GenerationGridVariant;
+}) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
   if (views.length === 0) return null;
   return (
     <section aria-label="Vos générations" className="flex flex-col gap-2">
-      <ul className="flex list-none flex-col gap-2 p-0">
-        {views.map((view) => (
-          <li key={view.id}>
-            <GenerationCard view={view} />
-          </li>
-        ))}
-      </ul>
+      {variant === "gallery" ? (
+        // Gallery geometry (UX-DR3): 3 columns at desktop, collapsing on
+        // narrow viewports, 14 px gutters (gap-3.5).
+        <ul className={GALLERY_GRID_CLASS}>
+          {views.map((view) => (
+            <li key={view.id} className="min-w-0">
+              <GenerationCard view={view} variant="gallery" />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="flex list-none flex-col gap-2 p-0">
+          {views.map((view) => (
+            <li key={view.id}>
+              <GenerationCard view={view} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

@@ -361,7 +361,10 @@ describe("(protected) layout guard (Story 1.5)", () => {
 });
 
 describe("Bibliothèque and Dépenses pinned empty states (Story 1.5)", () => {
-  it("renders « Bibliothèque vide » with the CTA to Créer", async () => {
+  it("renders « Bibliothèque vide » with the CTA to Créer (Story 3.1: still the zero-views fallback of the async server page)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     const BibliothequePage = (await import("../src/app/(protected)/bibliotheque/page")).default;
     const html = renderToString(await BibliothequePage());
     expect(html).toContain("Bibliothèque vide");

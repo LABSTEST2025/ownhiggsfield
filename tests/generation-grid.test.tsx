@@ -453,3 +453,47 @@ describe("GenerationRelaunchButton mounted (the relaunch wiring, happy-dom)", ()
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.1 — gallery variant (Bibliothèque): 3-column grid, 14 px gutters,
+// media capped 360 px; the default strip stays byte-identical.
+// ---------------------------------------------------------------------------
+
+describe("GenerationGrid gallery variant (Story 3.1, UX-DR3)", () => {
+  it("renders the 3-column gallery grid (14 px gutters) with every card inside the semantic list", () => {
+    const html = renderToString(
+      <GenerationGrid
+        views={[
+          view(),
+          view({ id: "gen-2", status: "failed", canCancel: false, billed: false }),
+          view({ id: "gen-3", status: "completed", canCancel: false }),
+        ]}
+        variant="gallery"
+      />,
+    );
+    // Gallery geometry: grid + collapsing columns + 14 px gutters.
+    expect(html).toContain("grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2 lg:grid-cols-3");
+    // The semantic list (<ul> implicit role="list") wraps EVERY card.
+    expect(html.match(/<li[\s>]/g)).toHaveLength(3);
+    // All terminal + in-flight states render together as the same cards.
+    expect(html).toContain("File d&#x27;attente");
+    expect(html).toContain("Échoué");
+    expect(html).toContain("Terminé");
+  });
+
+  it("gallery media carries the 360 px cap; the strip keeps max-h-64", () => {
+    const completed = view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] });
+    const gallery = renderToString(<GenerationCard view={completed} variant="gallery" />);
+    expect(gallery).toContain("max-h-[360px]");
+    expect(gallery).not.toContain("max-h-64");
+
+    // The default (strip) variant is unchanged — the Story 2.6 pins must hold.
+    const strip = renderToString(<GenerationCard view={completed} />);
+    expect(strip).toContain("max-h-64");
+    expect(strip).not.toContain("max-h-[360px]");
+
+    const stripGrid = renderToString(<GenerationGrid views={[view()]} />);
+    expect(stripGrid).toContain("flex list-none flex-col gap-2 p-0");
+    expect(stripGrid).not.toContain("grid-cols");
+  });
+});
