@@ -198,7 +198,7 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
     expect(html).not.toContain("grid-cols");
   });
 
-  it("renders the gallery through the Story 3.2 client host — « Voir » is a real button on completed cards", async () => {
+  it("renders the gallery through the Story 3.2 client host — « Voir » and « Télécharger » are real buttons on completed cards", async () => {
     listForUserMock.mockResolvedValue([
       row({
         id: "gen-ok",
@@ -208,12 +208,14 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
 
     const html = await renderBibliotheque();
 
-    // The client host forwards onOpenViewer: the completed card's « Voir » is
-    // a REAL button (the viewer's open trigger), while the three deferred
-    // chips stay aria-disabled. The dossier itself is NEVER in the page
-    // payload (the viewer fetches it on open, AD-9).
+    // The client host forwards onOpenViewer (Story 3.2) AND onDownload
+    // (Story 3.3): the completed card's « Voir » and « Télécharger » are REAL
+    // buttons, while the two Stories 3.4/3.5 chips stay aria-disabled. The
+    // dossier itself is NEVER in the page payload (the viewer fetches it on
+    // open, AD-9).
     expect(html).toMatch(/<button[^>]*>Voir<\/button>/);
-    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Télécharger<\/button>/);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(2);
   });
 
   it("the loading shell renders static skeleton blocks with NO animation (UX-DR22)", async () => {

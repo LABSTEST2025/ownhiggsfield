@@ -8,7 +8,13 @@
  */
 import { useCallback, useRef, useState } from "react";
 
-export type ToastKind = "pending" | "success" | "job-success" | "key-error" | "job-error";
+export type ToastKind =
+  | "pending"
+  | "success"
+  | "job-success"
+  | "download"
+  | "key-error"
+  | "job-error";
 
 export interface ToastItem {
   id: string;
@@ -101,6 +107,15 @@ const KIND_STYLES: Record<
   "job-success": {
     role: "status",
     label: "Tâche",
+    colorClass: "text-status-success",
+    icon: CheckIcon,
+  },
+  // Story 3.3 downloads: the « Téléchargement » label word keeps the
+  // download confirmation distinct from the key-test « Connecté » while
+  // reusing the success treatment.
+  download: {
+    role: "status",
+    label: "Téléchargement",
     colorClass: "text-status-success",
     icon: CheckIcon,
   },

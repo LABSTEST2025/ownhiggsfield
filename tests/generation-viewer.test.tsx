@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+// @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 /**
  * Story 3.2 — the fullscreen dossier viewer (UX-DR10/UX-DR11), mounted in the
  * house idiom (createRoot + act, fetch-mocked): opening a completed card's
@@ -25,7 +26,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
 }));
 
-const { GenerationGallery } = await import("../src/components/generation-viewer");
+const { GenerationGallery, DOWNLOAD_STAGGER_MS } = await import(
+  "../src/components/generation-viewer",
+);
 import type { GenerationDetailView, GenerationView } from "../src/core/jobs/generation";
 import { microUsd } from "../src/core/shared/micro-usd";
 
@@ -95,6 +98,9 @@ describe("GenerationViewer mounted (Story 3.2, UX-DR10/DR11)", () => {
       json: async () => detail(),
     });
     vi.stubGlobal("fetch", fetchMock);
+    // Download iframes persist across tests (reaped after their TTL) — start
+    // each test from a clean frame list.
+    document.querySelectorAll("iframe").forEach((frame) => frame.remove());
     host = document.createElement("div");
     document.body.appendChild(host);
   });
@@ -153,27 +159,83 @@ describe("GenerationViewer mounted (Story 3.2, UX-DR10/DR11)", () => {
     expect(dialog.textContent).toContain("Échap pour fermer");
   });
 
-  it("the four outline actions are Tab-reachable aria-disabled in the pinned order", async () => {
+  it("the outline actions: « Télécharger » is REAL (Story 3.3); the three Stories 3.4/3.5 actions stay aria-disabled in the pinned order", async () => {
     await mountGallery([view()]);
     await openViewer();
 
     const dialog = host.querySelector('[role="dialog"]')!;
     // « Fermer » is the pointer close affordance, NOT one of the four outline
-    // actions — the deferred four are exactly the aria-disabled buttons.
+    // actions — the deferred three are exactly the aria-disabled buttons.
     const buttons = [...dialog.querySelectorAll("button")].filter(
       (button) => button.getAttribute("aria-disabled") === "true",
     );
     expect(buttons.map((button) => button.textContent)).toEqual([
       "Réutiliser les paramètres",
       "Variation",
-      "Télécharger",
       "Utiliser comme référence",
     ]);
-    // aria-disabled keeps them in the tab order — inert until Stories 3.3/3.4.
+    // aria-disabled keeps them in the tab order — inert until Stories 3.4/3.5.
     for (const button of buttons) {
       expect(button.getAttribute("aria-disabled")).toBe("true");
       expect(button.hasAttribute("disabled")).toBe(false);
     }
+    // Story 3.3: « Télécharger » is a real button — never aria-disabled.
+    const telecharger = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Télécharger",
+    )!;
+    expect(telecharger.getAttribute("aria-disabled")).toBeNull();
+    expect(telecharger.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("the viewer « Télécharger » action downloads from view.outputs — WITHOUT waiting for the detail fetch", async () => {
+    // A never-resolving fetch: the outline action must still work.
+    fetchMock.mockReturnValue(new Promise(() => {}));
+    await mountGallery([view({ outputs: [PNG_OUTPUT, MP4_OUTPUT] })]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const telecharger = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent === "Télécharger",
+    )!;
+    await act(async () => {
+      telecharger.click();
+      // Staggered navigations: one per DOWNLOAD_STAGGER_MS per output index.
+      await new Promise((resolve) =>
+        setTimeout(resolve, 2 * DOWNLOAD_STAGGER_MS + 100),
+      );
+    });
+    // One hidden navigation per output (0, 1) — to the download route.
+    const frames = [...document.querySelectorAll("iframe")];
+    expect(frames.map((frame) => frame.getAttribute("src"))).toEqual([
+      "/api/generations/gen-1/download?output=0",
+      "/api/generations/gen-1/download?output=1",
+    ]);
+    // Exactly ONE toast « Téléchargement lancé » (UX-DR12, role="status").
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    const toast = statuses.find((node) => node.textContent!.includes("Téléchargement lancé"))!;
+    expect(toast).toBeDefined();
+    expect(statuses.filter((node) => node.textContent!.includes("Téléchargement lancé"))).toHaveLength(1);
+  });
+
+  it("a gallery card click downloads EVERY output with ONE toast (Story 3.3)", async () => {
+    await mountGallery([view({ outputs: [PNG_OUTPUT, MP4_OUTPUT] })]);
+    const telecharger = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Télécharger",
+    )!;
+    await act(async () => {
+      telecharger.click();
+      // Staggered navigations: one per DOWNLOAD_STAGGER_MS per output index.
+      await new Promise((resolve) =>
+        setTimeout(resolve, 2 * DOWNLOAD_STAGGER_MS + 100),
+      );
+    });
+    const frames = [...document.querySelectorAll("iframe")];
+    expect(frames.map((frame) => frame.getAttribute("src"))).toEqual([
+      "/api/generations/gen-1/download?output=0",
+      "/api/generations/gen-1/download?output=1",
+    ]);
+    const statuses = [...host.querySelectorAll('[role="status"]')];
+    expect(statuses.filter((node) => node.textContent!.includes("Téléchargement lancé"))).toHaveLength(1);
   });
 
   it("the panel renders in the media → actions → parameters order", async () => {

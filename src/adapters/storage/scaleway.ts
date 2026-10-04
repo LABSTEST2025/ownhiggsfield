@@ -46,14 +46,34 @@ export function createScalewayStorage(): StoragePort {
       return { bytes: body.byteLength };
     },
 
-    async signedGetUrl(key: string, options: { ttlSeconds: number }): Promise<string> {
+    async signedGetUrl(
+      key: string,
+      options: {
+        ttlSeconds: number;
+        responseContentType?: string;
+        downloadFilename?: string;
+      },
+    ): Promise<string> {
       const { client, bucket } = getClient();
       // GET-only presign: never an upload or ACL-modifying method (AD-9).
-      return getSignedUrl(
-        client,
-        new GetObjectCommand({ Bucket: bucket, Key: key }),
-        { expiresIn: options.ttlSeconds },
-      );
+      // Story 3.3: the optional signed RESPONSE headers force the served
+      // content type (the recorded one — never the bucket metadata) and the
+      // attachment disposition (the core-composed filename, quoted) so the
+      // browser downloads instead of navigating. They ride INSIDE the
+      // presigned URL as `response-*` query parameters — nothing is stored.
+      const command = new GetObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        ...(options.responseContentType !== undefined && {
+          ResponseContentType: options.responseContentType,
+        }),
+        ...(options.downloadFilename !== undefined && {
+          // Escape backslashes and double quotes so the quoted disposition
+          // stays well-formed regardless of caller (self-defending contract).
+          ResponseContentDisposition: `attachment; filename="${options.downloadFilename.replace(/[\\"]/g, "\\$&")}"`,
+        }),
+      });
+      return getSignedUrl(client, command, { expiresIn: options.ttlSeconds });
     },
   };
 }

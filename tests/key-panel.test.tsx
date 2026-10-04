@@ -120,4 +120,19 @@ describe("ToastViewport (Story 1.3 + Story 2.6 job-success)", () => {
     expect(html).not.toContain("M10.8 12.2");
     expect(html).not.toContain("text-status-error");
   });
+
+  it("the download kind (Story 3.3) carries the \u00ab T\u00e9l\u00e9chargement \u00bb label + role=status, never the key-test \u00ab Connect\u00e9 \u00bb", () => {
+    const html = renderToString(
+      <ToastViewport
+        toasts={[{ id: "1", kind: "download", title: "T\u00e9l\u00e9chargement lanc\u00e9" }]}
+      />,
+    );
+    expect(html).toContain('role="status"');
+    // The sr-only \u00ab T\u00e9l\u00e9chargement : \u00bb label word \u2014 distinct from the key-test \u00ab Connect\u00e9 \u00bb.
+    expect(html).toContain("T\u00e9l\u00e9chargement");
+    expect(html).not.toContain("Connect\u00e9");
+    // The success treatment (CheckIcon path), never the error colour.
+    expect(html).toContain("text-status-success");
+    expect(html).not.toContain("text-status-error");
+  });
 });

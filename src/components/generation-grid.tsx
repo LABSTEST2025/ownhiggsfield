@@ -37,6 +37,13 @@
  * button that opens the fullscreen dossier viewer (UX-DR10) — without the
  * handler (Créer strip) every chip stays the Story 3.1 `aria-disabled`
  * deferred control, byte-identical.
+ *
+ * Story 3.3 adds the optional gallery-only `onDownload` wiring the same way:
+ * when the client host provides it, a completed card's « Télécharger » chip
+ * becomes a REAL button that downloads EVERY output through the
+ * server-minted download route (FR-13/AD-9) — without the handler (Créer
+ * strip) it stays the `aria-disabled` deferred control, byte-identical
+ * (Story 2.6 pins).
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -119,6 +126,7 @@ function GenerationMedia({
   view,
   variant,
   onOpenViewer,
+  onDownload,
 }: {
   view: GenerationView;
   variant: GenerationGridVariant;
@@ -126,6 +134,10 @@ function GenerationMedia({
    *  the fullscreen dossier viewer. Undefined on the strip — the chips stay
    *  `aria-disabled` there (behaviors owned by Stories 3.3/3.4). */
   onOpenViewer?: (view: GenerationView) => void;
+  /** Story 3.3 (gallery host only): « Télécharger » becomes a real button
+   *  downloading EVERY output through the server-minted download route.
+   *  Undefined on the strip — the chip stays `aria-disabled` there. */
+  onDownload?: (view: GenerationView) => void;
 }) {
   const mediaClass = mediaClassFor(variant);
   return (
@@ -152,10 +164,18 @@ function GenerationMedia({
         {DONE_ACTION_LABELS.map((label) =>
           /* Story 3.2: with the gallery handler the « Voir » chip is a real
              button (the card IS completed with outputs here — GenerationMedia
-             renders only in that case); every other chip (and « Voir »
-             without the handler) stays the aria-disabled deferred control. */
-          label === "Voir" && onOpenViewer !== undefined ? (
-            <button key={label} type="button" className={CHIP_CLASS} onClick={() => onOpenViewer(view)}>
+             renders only in that case); Story 3.3 wires « Télécharger » the
+             same way through onDownload. Every other chip (and « Voir » /
+             « Télécharger » without their handlers) stays the aria-disabled
+             deferred control. */
+          (label === "Voir" && onOpenViewer !== undefined) ||
+          (label === "Télécharger" && onDownload !== undefined) ? (
+            <button
+              key={label}
+              type="button"
+              className={CHIP_CLASS}
+              onClick={() => (label === "Voir" ? onOpenViewer!(view) : onDownload!(view))}
+            >
               {label}
             </button>
           ) : (
@@ -173,6 +193,7 @@ export function GenerationCard({
   view,
   variant = "strip",
   onOpenViewer,
+  onDownload,
 }: {
   view: GenerationView;
   /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
@@ -180,6 +201,8 @@ export function GenerationCard({
   variant?: GenerationGridVariant;
   /** Story 3.2: gallery-only viewer opener (see GenerationMedia). */
   onOpenViewer?: (view: GenerationView) => void;
+  /** Story 3.3: gallery-only download trigger (see GenerationMedia). */
+  onDownload?: (view: GenerationView) => void;
 }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
@@ -207,7 +230,12 @@ export function GenerationCard({
       </p>
       {(view.status === "queued" || view.status === "running") && <ShimmerArea />}
       {view.status === "completed" && view.outputs.length > 0 && (
-        <GenerationMedia view={view} variant={variant} onOpenViewer={onOpenViewer} />
+        <GenerationMedia
+          view={view}
+          variant={variant}
+          onOpenViewer={onOpenViewer}
+          onDownload={onDownload}
+        />
       )}
       <div className={META_CLASS}>
         <span className="shrink-0">{view.modelLabel}</span>
@@ -258,6 +286,7 @@ export function GenerationGrid({
   views,
   variant = "strip",
   onOpenViewer,
+  onDownload,
 }: {
   views: readonly GenerationView[];
   /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
@@ -266,6 +295,9 @@ export function GenerationGrid({
   /** Story 3.2: forwarded to the cards in the GALLERY branch only — the
    *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
   onOpenViewer?: (view: GenerationView) => void;
+  /** Story 3.3: forwarded to the cards in the GALLERY branch only — the
+   *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
+  onDownload?: (view: GenerationView) => void;
 }) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
@@ -278,7 +310,12 @@ export function GenerationGrid({
         <ul className={GALLERY_GRID_CLASS}>
           {views.map((view) => (
             <li key={view.id} className="min-w-0">
-              <GenerationCard view={view} variant="gallery" onOpenViewer={onOpenViewer} />
+              <GenerationCard
+                view={view}
+                variant="gallery"
+                onOpenViewer={onOpenViewer}
+                onDownload={onDownload}
+              />
             </li>
           ))}
         </ul>

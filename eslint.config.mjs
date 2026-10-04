@@ -291,11 +291,14 @@ const eslintConfig = [
     // two register modules, plus the provider modules register (schema
     // authority). Story 3.2 adds the [id] dossier route to the same
     // exceptions (glob brackets escaped — they are character classes in
-    // eslint globs). Mirrored by the CALLER_EXCEPTIONS in
-    // tests/architecture.test.ts.
+    // eslint globs). Story 3.3 adds the [id]/download route to the same
+    // exceptions (auth + persistence only — no providers register needed:
+    // the download read resolves no parameter schema). Mirrored by the
+    // CALLER_EXCEPTIONS in tests/architecture.test.ts.
     files: [
       "src/app/api/generations/route.ts",
       "src/app/api/generations/\\[id\\]/route.ts",
+      "src/app/api/generations/\\[id\\]/download/route.ts",
       "src/app/actions/generations.ts",
     ],
     rules: {

@@ -21,6 +21,13 @@
  * moves focus into the overlay, focus is trapped while open, Escape closes
  * and returns focus to the originating card anchor. Copy is hardcoded
  * French; numbers render mono; `prefers-reduced-motion` is honored.
+ *
+ * Story 3.3 wires the « Télécharger » action: the gallery host owns the
+ * download handler (one hidden-iframe navigation to the server-minted
+ * download route per output, FR-13/AD-9) and the ONE « Téléchargement lancé »
+ * toast (UX-DR12, role="status"); the overlay's outline action becomes a real
+ * button working from the card's own outputs — before/without the detail
+ * fetch. The Créer strip is untouched (no host there).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -28,6 +35,7 @@ import type { GenerationDetailView, GenerationView } from "@/core/jobs/generatio
 import { generationCardAnchorId } from "@/core/jobs/generation";
 
 import { GenerationGrid } from "@/components/generation-grid";
+import { ToastViewport, useToasts } from "@/components/toast";
 
 /** The viewer's four deferred outline actions — visible, Tab-reachable,
  *  inert until Stories 3.3/3.4 wire them (aria-disabled deferred pattern). */
@@ -41,12 +49,49 @@ const VIEWER_ACTION_LABELS = [
 const DETAIL_FETCH_ERROR_MESSAGE =
   "Le dossier de la génération n'a pas pu être chargé. Fermez puis rouvrez la visionneuse.";
 
+const DOWNLOAD_TOAST_TITLE = "Téléchargement lancé";
+/** Reaping delay of a download iframe: long enough for the signed-URL
+ *  download to have started, short enough not to leak frames. */
+const DOWNLOAD_IFRAME_TTL_MS = 60_000;
+/** Stagger between consecutive automatic-download navigations: browsers'
+ *  multiple-automatic-download policies (Chrome's permission prompt, Safari's
+ *  silent drops) lose outputs 2..N when N iframes navigate simultaneously. */
+export const DOWNLOAD_STAGGER_MS = 300;
+
+/**
+ * THE one download trigger (Story 3.3, UX-DR12): a HIDDEN-IFRAME navigation
+ * to the download route for one output — never `window.location` (a 404 JSON
+ * must never replace the page) and never a cross-origin `fetch` of the
+ * presigned URL (the private bucket has no CORS). The route 302s to a fresh
+ * per-request signed URL whose disposition names the downloaded file.
+ */
+export function triggerGenerationDownload(generationId: string, outputIndex: number): void {
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  frame.setAttribute("aria-hidden", "true");
+  frame.src = `/api/generations/${generationId}/download?output=${outputIndex}`;
+  document.body.appendChild(frame);
+  // The navigation starts immediately; the frame is reaped after its TTL.
+  setTimeout(() => frame.remove(), DOWNLOAD_IFRAME_TTL_MS);
+}
+
 const ACTION_CLASS =
   "rounded-control border border-border-interactive bg-raised px-2 py-1 text-xs text-text";
 const SECTION_LABEL_CLASS = "text-xs text-text-tertiary";
 const MEDIA_CLASS = "max-h-[70vh] w-auto rounded-control";
 
-function ViewerOverlay({ view, onClose }: { view: GenerationView; onClose: () => void }) {
+function ViewerOverlay({
+  view,
+  onClose,
+  onDownload,
+}: {
+  view: GenerationView;
+  onClose: () => void;
+  /** Story 3.3: the gallery host's download handler — the « Télécharger »
+   *  outline action works from the card's own outputs, before/without the
+   *  detail fetch. */
+  onDownload: (view: GenerationView) => void;
+}) {
   const [detail, setDetail] = useState<GenerationDetailView | null>(null);
   const [failed, setFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -183,11 +228,26 @@ function ViewerOverlay({ view, onClose }: { view: GenerationView; onClose: () =>
           </button>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
-          {VIEWER_ACTION_LABELS.map((label) => (
-            <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
-              {label}
-            </button>
-          ))}
+          {VIEWER_ACTION_LABELS.map((label) =>
+            /* Story 3.3: « Télécharger » is a real button (the card IS
+               completed with outputs here — ViewerOverlay opens only on
+               completed cards); the three Stories 3.4/3.5 actions stay the
+               aria-disabled deferred controls. */
+            label === "Télécharger" ? (
+              <button
+                key={label}
+                type="button"
+                className={ACTION_CLASS}
+                onClick={() => onDownload(view)}
+              >
+                {label}
+              </button>
+            ) : (
+              <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
+                {label}
+              </button>
+            ),
+          )}
         </div>
         {failed ? (
           <p role="alert" className="flex items-center gap-1.5 text-xs text-status-warning">
@@ -295,19 +355,41 @@ function ViewerOverlay({ view, onClose }: { view: GenerationView; onClose: () =>
  * The Bibliothèque client host: the serializable views render through the
  * SAME GenerationGrid (gallery variant) and a completed card's « Voir »
  * button opens the dossier overlay. Escape returns focus to the originating
- * card via its `generationCardAnchorId` anchor (UX-DR11).
+ * card via its `generationCardAnchorId` anchor (UX-DR11). Story 3.3: the host
+ * also owns the download handler — one hidden-iframe navigation per output
+ * (each re-mints a fresh per-request signed URL server-side, AD-9) and ONE
+ * « Téléchargement lancé » toast per click (UX-DR12, role="status" via the
+ * aria-live viewport — the ToastViewport idiom of generation-live).
  */
 export function GenerationGallery({ views }: { views: readonly GenerationView[] }) {
+  const { toasts, push, dismiss } = useToasts();
   const [openView, setOpenView] = useState<GenerationView | null>(null);
   const closeViewer = () => {
     const anchorId = openView !== null ? generationCardAnchorId(openView.id) : null;
     setOpenView(null);
     if (anchorId !== null) document.getElementById(anchorId)?.focus();
   };
+  const downloadView = (view: GenerationView) => {
+    // One navigation per output, DOWNLOAD_STAGGER_MS apart — browsers'
+    // multiple-automatic-download policies silently drop simultaneous
+    // navigations. ONE toast per click, whatever the output count.
+    view.outputs.forEach((_, index) => {
+      setTimeout(() => triggerGenerationDownload(view.id, index), index * DOWNLOAD_STAGGER_MS);
+    });
+    push("download", DOWNLOAD_TOAST_TITLE);
+  };
   return (
     <>
-      <GenerationGrid views={views} variant="gallery" onOpenViewer={setOpenView} />
-      {openView !== null && <ViewerOverlay view={openView} onClose={closeViewer} />}
+      <ToastViewport toasts={toasts} onDismiss={dismiss} />
+      <GenerationGrid
+        views={views}
+        variant="gallery"
+        onOpenViewer={setOpenView}
+        onDownload={downloadView}
+      />
+      {openView !== null && (
+        <ViewerOverlay view={openView} onClose={closeViewer} onDownload={downloadView} />
+      )}
     </>
   );
 }

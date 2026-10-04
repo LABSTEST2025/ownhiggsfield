@@ -624,6 +624,55 @@ export function generationBilledFlagLabel(
   return null;
 }
 
+/** Prompt-segment cap of the download filename (Story 3.3 — ~40 chars). */
+export const DOWNLOAD_FILENAME_PROMPT_CAP = 40;
+
+/**
+ * THE download filename composer (Story 3.3, FR-13/AD-9) — pure and
+ * unit-pinned: the prompt slugified (diacritics stripped via `normalize("NFD")`,
+ * lowercase, non-alphanumerics → `-`, capped at DOWNLOAD_FILENAME_PROMPT_CAP,
+ * fallback `generation`) + the row's provider id (the model segment — the
+ * stable ASCII id, never the accented display label) + the createdAt date
+ * (YYYY-MM-DD) + `seed<value>` ONLY when the row carries one (via
+ * generationSeedValue — never fabricated, the Story 3.2 rule), suffixed
+ * `-<index+1>` ONLY when the row carries several outputs, and the extension
+ * from the recorded contentType via extensionFor. ASCII-safe and CR/LF-free
+ * (header-injection safe) — the object key is NEVER part of it.
+ */
+export function generationDownloadFilename(
+  prompt: string,
+  provider: string,
+  createdAtIso: string,
+  seed: string | null,
+  contentType: string,
+  outputIndex: number,
+  outputCount: number,
+): string {
+  const slug =
+    prompt
+      .normalize("NFD")
+      // Strip the combining marks NFD exposed (é → e + U+0301).
+      .replace(/\p{M}+/gu, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, DOWNLOAD_FILENAME_PROMPT_CAP)
+      .replace(/-+$/g, "") || "generation";
+  const parts = [slug, provider, createdAtIso.slice(0, 10)];
+  if (seed !== null) parts.push(`seed${seed}`);
+  const stem = parts.join("-");
+  const base = outputCount > 1 ? `${stem}-${outputIndex + 1}` : stem;
+  // ASCII safety (the boundary promise): only printable ASCII survives —
+  // CR, LF, quotes and backslashes are dropped (header-injection safe),
+  // spaces collapse to '-', and every non-ASCII character (provider and
+  // seed are interpolated raw) is dropped too.
+  const safe = base
+    .replace(/[\r\n"\\]/g, "")
+    .replace(/ +/g, "-")
+    .replace(/[^\x20-\x7E]/g, "");
+  return `${safe}.${extensionFor(contentType)}`;
+}
+
 /** Bucket-key extension for a content type (fallback `bin`). */
 export function extensionFor(contentType: string): string {
   const MAP: Record<string, string> = {
@@ -1000,6 +1049,74 @@ export async function getGenerationDetailView(
     realCost: row.realCost,
     durationLabel: generationDurationLabel(row.startedAt, row.completedAt),
   };
+}
+
+/**
+ * THE one download-mint failure (Story 3.3): the storage presign threw for an
+ * otherwise-eligible row — the route answers 502, never a 404 (the row EXISTS
+ * and is eligible) and never a leaked signed URL.
+ */
+export class GenerationDownloadMintError extends Error {
+  constructor() {
+    super(DOWNLOAD_MINT_FAILURE_MESSAGE);
+    this.name = "GenerationDownloadMintError";
+  }
+}
+
+/** The route's 502 French copy (I/O matrix) — owned here, one spelling. */
+export const DOWNLOAD_MINT_FAILURE_MESSAGE =
+  "Le téléchargement n'a pas pu être préparé. Réessayez.";
+
+/** One downloadable output: the freshly minted URL + the composed filename. */
+export interface GenerationDownloadResult {
+  url: string;
+  filename: string;
+}
+
+/**
+ * The download read (Story 3.3, FR-13/AD-9): ONE ownership-checked port read
+ * (null when the row is absent or foreign — existence never leaked), the
+ * eligibility gate (completed row, output index within the recorded outputs)
+ * and a FRESH per-request signed-GET mint carrying the recorded contentType
+ * and the core-composed attachment filename as signed response headers. The
+ * mint failure is distinguished from ineligibility (GenerationDownloadMintError
+ * → the route's 502) and logged WITHOUT the URL (AD-9: key only, like the
+ * view mints — the signed URL is never persisted, never logged).
+ */
+export async function downloadGenerationOutput(
+  userId: string,
+  id: string,
+  outputIndex: number,
+): Promise<GenerationDownloadResult | null> {
+  const row = await getGenerations().getForUser(id, userId);
+  if (row === null) return null;
+  if (row.status !== "completed" || row.outputs === null) return null;
+  const output = row.outputs[outputIndex];
+  if (output === undefined) return null;
+  const filename = generationDownloadFilename(
+    row.prompt,
+    row.provider,
+    row.createdAt,
+    generationSeedValue(row.params),
+    output.contentType,
+    outputIndex,
+    row.outputs.length,
+  );
+  try {
+    const url = await getStorage().signedGetUrl(output.key, {
+      ttlSeconds: SIGNED_URL_TTL_SECONDS,
+      responseContentType: output.contentType,
+      downloadFilename: filename,
+    });
+    return { url, filename };
+  } catch (error) {
+    log.warn("Download signed-URL minting failed", {
+      generationId: id,
+      key: output.key,
+      error,
+    });
+    throw new GenerationDownloadMintError();
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -103,6 +103,54 @@ describe("Scaleway storage adapter (Story 2.5, AD-9)", () => {
     expect(options).toEqual({ expiresIn: 300 });
   });
 
+  it("Story 3.3: the presign carries the signed response headers — recorded contentType + attachment disposition", async () => {
+    stubEnv();
+    const storage = createScalewayStorage();
+    await storage.signedGetUrl("generations/u-1/g-1/0.mp4", {
+      ttlSeconds: 300,
+      responseContentType: "video/mp4",
+      downloadFilename: "nuit-tokyo-9x16-wavespeed-2026-10-05-seed4821.mp4",
+    });
+
+    expect(presignMock).toHaveBeenCalledTimes(1);
+    const [, command, options] = presignMock.mock.calls[0]!;
+    expect((command as { input: Record<string, unknown> }).input).toEqual({
+      Bucket: "nova-studio-private",
+      Key: "generations/u-1/g-1/0.mp4",
+      ResponseContentType: "video/mp4",
+      ResponseContentDisposition:
+        'attachment; filename="nuit-tokyo-9x16-wavespeed-2026-10-05-seed4821.mp4"',
+    });
+    // The TTL passthrough is unchanged; the disposition quotes the filename.
+    expect(options).toEqual({ expiresIn: 300 });
+  });
+
+  it("Story 3.3: escapes backslashes and double quotes inside the disposition filename", async () => {
+    stubEnv();
+    const storage = createScalewayStorage();
+    await storage.signedGetUrl("generations/u-1/g-1/0.mp4", {
+      ttlSeconds: 300,
+      downloadFilename: 'a"b\\c.mp4',
+    });
+
+    const [, command] = presignMock.mock.calls[0]!;
+    expect((command as { input: Record<string, unknown> }).input).toMatchObject({
+      ResponseContentDisposition: 'attachment; filename="a\\"b\\\\c.mp4"',
+    });
+  });
+
+  it("Story 3.3: without the new options the presign stays byte-identical (GET-only, no response headers)", async () => {
+    stubEnv();
+    const storage = createScalewayStorage();
+    await storage.signedGetUrl("generations/u-1/g-1/0.png", { ttlSeconds: 300 });
+
+    const [, command] = presignMock.mock.calls[0]!;
+    expect((command as { input: Record<string, unknown> }).input).toEqual({
+      Bucket: "nova-studio-private",
+      Key: "generations/u-1/g-1/0.png",
+    });
+  });
+
   it("first use with a MISSING SCALEWAY_* var fails loudly (the requireEnv contract)", async () => {
     for (const key of Object.keys(process.env)) {
       if (key.startsWith("SCALEWAY_")) delete process.env[key];

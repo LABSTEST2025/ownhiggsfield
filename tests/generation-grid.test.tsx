@@ -556,3 +556,49 @@ describe("GenerationGrid Story 3.2 pins (onOpenViewer wiring)", () => {
     expect(strip).toMatch(/aria-disabled="true"[^>]*>Voir</);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.3 — the gallery-only onDownload wiring: « Télécharger » becomes a
+// real button on completed cards with outputs WHEN the client host provides
+// the handler; without it (Créer strip) it stays the aria-disabled deferred
+// control, byte-identical (Story 2.6 pins).
+// ---------------------------------------------------------------------------
+
+describe("GenerationGrid Story 3.3 pins (onDownload wiring)", () => {
+  const completed = view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] });
+  const onDownload = vi.fn();
+
+  it("with the gallery handler « Télécharger » is a REAL button; the three other chips stay aria-disabled", () => {
+    const html = renderToString(
+      <GenerationCard view={completed} variant="gallery" onDownload={onDownload} />,
+    );
+    // « Voir » stays deferred (no onOpenViewer here) — only « Télécharger »
+    // goes live with its handler.
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Télécharger<\/button>/);
+    for (const label of ["Variation", "Utiliser comme référence", "Voir"]) {
+      const chip = html.slice(Math.max(0, html.indexOf(label) - 200), html.indexOf(label));
+      expect(chip).toContain('aria-disabled="true"');
+    }
+  });
+
+  it("without a handler the « Télécharger » chip stays aria-disabled (Story 2.6 pins untouched)", () => {
+    const html = renderToString(<GenerationCard view={completed} variant="gallery" />);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
+    // The chip exists but carries the deferred attribute (no real button).
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Télécharger</);
+  });
+
+  it("the strip branch never forwards the handler — the Créer chip stays aria-disabled", () => {
+    const html = renderToString(
+      <GenerationGrid views={[completed]} variant="gallery" onDownload={onDownload} />,
+    );
+    expect(html).toMatch(/<button[^>]*>Télécharger<\/button>/);
+
+    const strip = renderToString(
+      <GenerationGrid views={[completed]} onDownload={onDownload} />,
+    );
+    // Even with a handler passed, the strip branch ignores it (gallery-only).
+    expect(strip).toMatch(/aria-disabled="true"[^>]*>Télécharger</);
+  });
+});

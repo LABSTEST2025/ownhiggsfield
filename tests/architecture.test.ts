@@ -90,14 +90,18 @@ const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
   },
   {
     // Story 3.2 adds the [id] dossier route to the Story 2.5 generation
-    // surfaces (same two register modules).
-    file: /src[\\/]app[\\/](?:api[\\/](?:keys|generations(?:[\\/]\[id\])?)[\\/]route\.ts|actions[\\/](?:keys|generations)\.ts)$/,
+    // surfaces (same two register modules). Story 3.3 adds the [id]/download
+    // route to the same exceptions (auth + persistence only — no providers
+    // register needed: the download read resolves no parameter schema).
+    file: /src[\\/]app[\\/](?:api[\\/](?:keys|generations(?:[\\/]\[id\])?(?:[\\/]download)?)[\\/]route\.ts|actions[\\/](?:keys|generations)\.ts)$/,
     allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
   },
   {
     // Story 2.5: the generation surfaces also register the provider modules
-    // (schema authority for the launch validation).
-    file: /src[\\/]app[\\/](?:api[\\/]generations(?:[\\/]\[id\])?[\\/]route\.ts|actions[\\/]generations\.ts)$/,
+    // (schema authority for the launch validation). The Story 3.3 download
+    // route matches the allowlist too but registers nothing beyond the two
+    // modules (harmless — this is an allowlist, not a requirement).
+    file: /src[\\/]app[\\/](?:api[\\/]generations(?:[\\/]\[id\])?(?:[\\/]download)?[\\/]route\.ts|actions[\\/]generations\.ts)$/,
     allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence|providers)\/register$/,
   },
 ]

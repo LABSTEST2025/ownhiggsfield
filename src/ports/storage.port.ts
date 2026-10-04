@@ -17,6 +17,20 @@ export interface StoragePort {
   /**
    * Mints a presigned GET URL valid `ttlSeconds` (core pins SIGNED_URL_TTL_SECONDS
    * = 300). Per-request only: never persisted, never logged (AD-9).
+   *
+   * Story 3.3: the optional signed response headers ride INSIDE the presigned
+   * URL — `responseContentType` forces the served content type to the
+   * recorded one (the bucket metadata is never the authority) and
+   * `downloadFilename` forces `Content-Disposition: attachment;
+   * filename="..."` so the browser downloads instead of navigating. GET-only
+   * presign, unchanged (AD-9).
    */
-  signedGetUrl(key: string, options: { ttlSeconds: number }): Promise<string>;
+  signedGetUrl(
+    key: string,
+    options: {
+      ttlSeconds: number;
+      responseContentType?: string;
+      downloadFilename?: string;
+    },
+  ): Promise<string>;
 }
