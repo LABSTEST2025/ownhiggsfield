@@ -63,7 +63,7 @@ development_status:
   3-7-suppression-annulable: done
   epic-3-retrospective: optional
 
-  epic-4: in-progress
+  epic-4: done
   4-1-table-des-dépenses-par-jour: done
-  4-2-breakdowns-par-fournisseur-et-modèle: backlog
+  4-2-breakdowns-par-fournisseur-et-modèle: done
   epic-4-retrospective: optional
