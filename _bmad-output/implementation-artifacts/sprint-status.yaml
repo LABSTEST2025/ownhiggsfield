@@ -53,8 +53,8 @@ development_status:
   2-7-échecs-en-français-clair-réconciliation-des-coûts: done
   epic-2-retrospective: optional
 
-  epic-3: backlog
-  3-1-collecte-automatique-grille-bibliothèque: backlog
+  epic-3: in-progress
+  3-1-collecte-automatique-grille-bibliothèque: done
   3-2-visionneuse-plein-écran-le-dossier-complet: backlog
   3-3-téléchargement-avec-noms-de-fichiers-exploitables: backlog
   3-4-reproductibilité-réutiliser-variation-relancer-depuis-la-gal: backlog
