@@ -162,9 +162,11 @@ const LIST_COLUMNS = {
 };
 
 /**
- * The SLIM spend projection's column set (Story 4.1): only what the day
- * bucketing and the figure rule consume — the query never selects the
- * prompt/params/references/outputs jsonb it does not need (< 200 ms p95).
+ * The SLIM spend projection's column set (Story 4.1, extended by Story 4.2):
+ * only what the day bucketing, the per-figure-rule breakdowns and the figure
+ * rule consume — the query never selects the prompt/params/references/outputs
+ * jsonb it does not need (< 200 ms p95). The two Story 4.2 grouping keys are
+ * plain text columns; the read stays ONE bounded query.
  */
 const SPEND_COLUMNS = {
   id: generations.id,
@@ -174,6 +176,8 @@ const SPEND_COLUMNS = {
   costSource: generations.costSource,
   realCost: generations.realCost,
   estimatedCost: generations.estimatedCost,
+  provider: generations.provider,
+  modelLabel: generations.modelLabel,
   createdAt: generations.createdAt,
 };
 
@@ -186,6 +190,8 @@ function toSpendRow(row: {
   costSource: string | null;
   realCost: number | null;
   estimatedCost: number;
+  provider: string;
+  modelLabel: string;
   createdAt: Date;
 }): GenerationSpendRow {
   return {
@@ -196,6 +202,8 @@ function toSpendRow(row: {
     costSource: row.costSource as GenerationSpendRow["costSource"],
     realCost: row.realCost === null ? null : microUsd(row.realCost),
     estimatedCost: microUsd(row.estimatedCost),
+    provider: row.provider,
+    modelLabel: row.modelLabel,
     createdAt: row.createdAt.toISOString(),
   };
 }

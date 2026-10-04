@@ -408,7 +408,9 @@ describe("Bibliothèque and Dépenses pinned empty states (Story 1.5)", () => {
 
   it("renders « Aucune génération pour l'instant » with the CTA to Créer", async () => {
     const DepensesPage = (await import("../src/app/(protected)/depenses/page")).default;
-    const html = renderToString(await DepensesPage());
+    const html = renderToString(
+      await DepensesPage({ searchParams: Promise.resolve({}) }),
+    );
     expect(html).toContain("Aucune génération pour l&#x27;instant");
     expect(html).toContain("dérivées exactement de vos enregistrements de galerie");
     expect(html).toContain("Créer");

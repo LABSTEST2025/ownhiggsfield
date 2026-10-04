@@ -112,7 +112,8 @@ describe("generations store adapter — remove (Story 3.7)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Story 4.1 — `listSpendRowsForUser`: THE slim terminal-rows spend query
+// Story 4.1 (+ 4.2) — `listSpendRowsForUser`: THE slim terminal-rows spend
+// query, its projection extended with the two grouping keys
 // ---------------------------------------------------------------------------
 
 describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () => {
@@ -127,6 +128,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
           costSource: "provider",
           realCost: 57_000,
           estimatedCost: 19_000,
+          provider: "openrouter",
+          modelLabel: "Flux 1.1 Pro",
           createdAt: new Date("2026-10-04T20:15:00Z"),
         },
         {
@@ -137,6 +140,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
           costSource: null,
           realCost: null,
           estimatedCost: 19_000,
+          provider: "wavespeed",
+          modelLabel: "Kling 2.1",
           createdAt: new Date("2026-10-03T23:30:00Z"),
         },
       ],
@@ -155,6 +160,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
       "estimatedCost",
       "id",
       "kind",
+      "modelLabel",
+      "provider",
       "realCost",
       "status",
     ]);
@@ -173,7 +180,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
     expect(statuses).toEqual(GENERATION_STATUSES.filter(isTerminalStatus));
     // Newest first (the launch day anchor, createdAt).
     expect(columnNames(chains[0]!.args[3])).toEqual(["created_at"]);
-    // The mapper: money stays branded micros, dates ISO 8601.
+    // The mapper: money stays branded micros, dates ISO 8601, and BOTH
+    // Story 4.2 grouping keys ride the slim row (provider + model_label).
     expect(rows).toEqual([
       {
         id: "gen-1",
@@ -183,6 +191,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
         costSource: "provider",
         realCost: 57_000,
         estimatedCost: 19_000,
+        provider: "openrouter",
+        modelLabel: "Flux 1.1 Pro",
         createdAt: "2026-10-04T20:15:00.000Z",
       },
       {
@@ -193,6 +203,8 @@ describe("generations store adapter — listSpendRowsForUser (Story 4.1)", () =>
         costSource: null,
         realCost: null,
         estimatedCost: 19_000,
+        provider: "wavespeed",
+        modelLabel: "Kling 2.1",
         createdAt: "2026-10-03T23:30:00.000Z",
       },
     ]);

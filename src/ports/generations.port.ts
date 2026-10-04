@@ -62,10 +62,11 @@ export interface GenerationLaunchCommand {
 }
 
 /**
- * Slim spend projection (Story 4.1): the ONLY columns the day bucketing and
- * the per-row figure rule consume — no prompt, params, references or outputs
- * jsonb crosses this edge. `createdAt` (always present, NOT NULL) is the day
- * anchor: the day the generation was LAUNCHED.
+ * Slim spend projection (Story 4.1, extended by Story 4.2): the ONLY columns
+ * the day bucketing, the per-figure-rule breakdowns and the per-row figure
+ * rule consume — no prompt, params, references or outputs jsonb crosses this
+ * edge. `createdAt` (always present, NOT NULL) is the day anchor: the day the
+ * generation was LAUNCHED.
  */
 export interface GenerationSpendRow {
   readonly id: string;
@@ -76,6 +77,9 @@ export interface GenerationSpendRow {
   readonly costSource: "provider" | "estimated" | null;
   readonly realCost: MicroUsdInt | null;
   readonly estimatedCost: MicroUsdInt;
+  /** Story 4.2 grouping keys — two plain text columns, jsonb untouched. */
+  readonly provider: string;
+  readonly modelLabel: string;
   readonly createdAt: string;
 }
 
