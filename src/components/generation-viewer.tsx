@@ -37,6 +37,16 @@
  * become real buttons (« Utiliser comme référence » only when the card's
  * FIRST output is an image); a failed variation surfaces the action's French
  * message via a role="alert" toast.
+ *
+ * Story 3.5 wires the meta row's ★ toggle: the host owns `toggleFavoriteView`
+ * (ONE toggleGenerationFavoriteAction call with the flipped value — free and
+ * reversible, NO in-flight re-entrancy guard unlike Variation's billing —
+ * then `router.refresh()`, the house idiom: no client-owned favorite state,
+ * no optimistic write) plus the per-card pending ids forwarded to the grid
+ * (that card's button renders `disabled` while its toggle is in flight). A
+ * failure surfaces the action's French message via the role="alert" toast;
+ * success is toast-free (the refreshed ★/☆ IS the confirmation). The viewer
+ * overlay is untouched — favorites render on the gallery cards only.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -44,7 +54,7 @@ import { useRouter } from "next/navigation";
 import type { GenerationDetailView, GenerationView } from "@/core/jobs/generation";
 import { generationCardAnchorId } from "@/core/jobs/generation";
 
-import { varyGenerationAction } from "@/app/actions/generations";
+import { toggleGenerationFavoriteAction, varyGenerationAction } from "@/app/actions/generations";
 import { GenerationGrid } from "@/components/generation-grid";
 import { ToastViewport, useToasts } from "@/components/toast";
 
@@ -65,6 +75,8 @@ const DOWNLOAD_TOAST_TITLE = "Téléchargement lancé";
 const VARIATION_TOAST_TITLE = "Variation lancée";
 /** Story 3.4: the variation failure toast (the action's French copy, or this). */
 const VARIATION_FAILURE_FALLBACK = "La variation a échoué. Réessayez dans un instant.";
+/** Story 3.5: the favorite failure toast (the action's French copy, or this). */
+const FAVORITE_FAILURE_FALLBACK = "Le favori n'a pas pu être enregistré. Réessayez dans un instant.";
 /** Reaping delay of a download iframe: long enough for the signed-URL
  *  download to have started, short enough not to leak frames. */
 const DOWNLOAD_IFRAME_TTL_MS = 60_000;
@@ -456,6 +468,33 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
   const useAsReferenceView = (view: GenerationView) => {
     router.push(`/creer?reference=${view.id}`);
   };
+  // Story 3.5: ONE server-action call persists the flipped favorite, then
+  // `router.refresh()` re-derives the grid from a fresh server read (the URL
+  // filter state rides along — AD-5). No optimistic write, no client-owned
+  // favorite state; no in-flight guard (the toggle is free and reversible —
+  // a double-click converges), only the per-card pending ids that disable
+  // THAT card's button while its toggle is in flight. A failure surfaces the
+  // action's French message (role="alert"); success is toast-free.
+  const [favoritePendingIds, setFavoritePendingIds] = useState<ReadonlySet<string>>(new Set());
+  const toggleFavoriteView = (view: GenerationView) => {
+    setFavoritePendingIds((previous) => new Set(previous).add(view.id));
+    toggleGenerationFavoriteAction(view.id, !view.favorite)
+      .then((result) => {
+        if (result.ok) {
+          router.refresh();
+        } else {
+          push("job-error", result.error ?? FAVORITE_FAILURE_FALLBACK);
+        }
+      })
+      .catch(() => push("job-error", FAVORITE_FAILURE_FALLBACK))
+      .finally(() => {
+        setFavoritePendingIds((previous) => {
+          const next = new Set(previous);
+          next.delete(view.id);
+          return next;
+        });
+      });
+  };
   return (
     <>
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
@@ -466,6 +505,8 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
         onDownload={downloadView}
         onVary={varyView}
         onUseAsReference={useAsReferenceView}
+        onToggleFavorite={toggleFavoriteView}
+        favoritePendingIds={favoritePendingIds}
       />
       {openView !== null && (
         <ViewerOverlay

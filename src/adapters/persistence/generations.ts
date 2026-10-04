@@ -58,6 +58,7 @@ function toRow(row: GenerationDbRow): GenerationRow {
     status: row.status as GenerationRow["status"],
     billed: row.billed,
     stale: row.stale,
+    favorite: row.favorite,
     costSource: row.costSource as GenerationRow["costSource"],
     estimatedCost: row.estimatedCost as MicroUsdInt,
     pricedAt: row.pricedAt.toISOString(),
@@ -141,6 +142,7 @@ const LIST_COLUMNS = {
   status: generations.status,
   billed: generations.billed,
   stale: generations.stale,
+  favorite: generations.favorite,
   costSource: generations.costSource,
   estimatedCost: generations.estimatedCost,
   pricedAt: generations.pricedAt,
@@ -249,6 +251,17 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
         .update(generations)
         .set({ updatedAt: new Date() })
         .where(eq(generations.id, id))
+        .returning(LIST_COLUMNS);
+      return row ? toRow(row) : null;
+    },
+
+    async setFavorite(id: string, userId: string, favorite: boolean): Promise<GenerationRow | null> {
+      // THE guarded write (Story 3.5): the ownership guard is IN the WHERE —
+      // a foreign or absent id matches nothing and resolves null.
+      const [row] = await database
+        .update(generations)
+        .set({ favorite })
+        .where(and(eq(generations.id, id), eq(generations.userId, userId)))
         .returning(LIST_COLUMNS);
       return row ? toRow(row) : null;
     },

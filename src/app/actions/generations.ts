@@ -25,7 +25,9 @@ import {
   launchGeneration,
   relaunchGeneration,
   varyGeneration,
+  setGenerationFavorite,
   GenerationAccessError,
+  GENERATION_UNKNOWN_MESSAGE,
   LaunchParametersError,
   LaunchValidationError,
   type LaunchReferenceInput,
@@ -166,6 +168,31 @@ export async function varyGenerationAction(id: string): Promise<ActionResult<{ i
     if (error instanceof LaunchValidationError) return { ok: false, error: error.message };
     if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
     logger.error("varyGenerationAction failed", { id, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/**
+ * Story 3.5 favorite toggle: thin over-core surface, same shape as the cancel
+ * action. A persisted flip revalidates the Bibliothèque (the gallery is the
+ * only surface that renders favorites); an absent or foreign id resolves
+ * French-error with the grid unchanged — the toggle is free and reversible,
+ * no toast noise on success (the refreshed ★/☆ IS the confirmation).
+ */
+export async function toggleGenerationFavoriteAction(
+  id: string,
+  favorite: boolean,
+): Promise<ActionResult<true>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const persisted = await setGenerationFavorite(session.id, id, favorite);
+    if (!persisted) return { ok: false, error: GENERATION_UNKNOWN_MESSAGE };
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: true };
+  } catch (error) {
+    if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
+    logger.error("toggleGenerationFavoriteAction failed", { id, error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

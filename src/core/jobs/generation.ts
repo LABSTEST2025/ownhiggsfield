@@ -182,6 +182,8 @@ export interface GenerationRow {
   /** Tri-state: null = détermination du débit en cours (reconciliation pending). */
   billed: boolean | null;
   stale: boolean;
+  /** Operator favorite (Story 3.5) — persisted per generation. */
+  favorite: boolean;
   costSource: "provider" | "estimated" | null;
   estimatedCost: MicroUsdInt;
   pricedAt: string;
@@ -209,6 +211,8 @@ export interface GenerationView {
   id: string;
   status: GenerationStatus;
   stale: boolean;
+  /** Operator favorite (Story 3.5) — the meta row's ★/☆ toggle state. */
+  favorite: boolean;
   kind: GenerationKind;
   promptExcerpt: string;
   modelLabel: string;
@@ -383,6 +387,9 @@ export class LaunchParametersError extends LaunchValidationError {
 
 /** Ownership failure or vanished row on cancel/relaunch — same behavior as not-found. */
 export class GenerationAccessError extends Error {}
+
+/** THE one not-found French copy (Story 3.5 reuses it for a foreign favorite target). */
+export const GENERATION_UNKNOWN_MESSAGE = "Génération introuvable.";
 
 /** Relaunch is terminal-only (failed | cancelled) — French rejection otherwise. */
 export const RELAUNCH_NOT_TERMINAL_MESSAGE =
@@ -844,7 +851,7 @@ export async function cancelGeneration(userId: string, id: string): Promise<void
   const port = getGenerations();
   const row = await port.getForUser(id, userId);
   if (!row) {
-    throw new GenerationAccessError("Génération introuvable.");
+    throw new GenerationAccessError(GENERATION_UNKNOWN_MESSAGE);
   }
   if (isTerminalStatus(row.status)) {
     return;
@@ -998,19 +1005,103 @@ export async function varyGeneration(userId: string, id: string): Promise<{ id: 
 }
 
 /**
+ * Operator favorite toggle (Story 3.5): ONE guarded core mutation — the
+ * ownership guard first (`getForUser`: an absent or foreign id resolves
+ * false, existence never leaked), then the port's guarded `setFavorite`
+ * write. Free and reversible — no billing, no transition, no enqueue.
+ */
+export async function setGenerationFavorite(
+  userId: string,
+  id: string,
+  favorite: boolean,
+): Promise<boolean> {
+  const port = getGenerations();
+  const row = await port.getForUser(id, userId);
+  if (!row) {
+    return false;
+  }
+  const updated = await port.setFavorite(id, userId, favorite);
+  return updated !== null;
+}
+
+/**
  * Bounded read (LIMIT 50 newest) with parallel per-request URL minting. The
  * listing policy is THE bounded read below: every ACTIVE row survives the
  * newest-50 terminal-history bound (the adapter feeds the merge with the
  * active set alongside the bound) — an active row dropped by the bound would
  * silently vanish from the strip/grid and its completion would never
  * announce (no baseline entry in the live client).
+ *
+ * Story 3.5: the optional `filters` argument applies the Bibliothèque's
+ * type/model/favorites/prompt-search vocabulary AFTER the bounded merge and
+ * BEFORE any signed-URL minting — the filtered gallery and the unfiltered
+ * gallery read the SAME rows (one read, one merge, one filter, AD-5), and
+ * filtered-out rows never mint URLs.
  */
-export async function listGenerationViews(userId: string): Promise<GenerationView[]> {
-  const rows = mergeActiveGenerationRows(await getGenerations().listForUser(userId));
+export async function listGenerationViews(
+  userId: string,
+  filters?: GenerationListFilters,
+): Promise<GenerationView[]> {
+  const merged = mergeActiveGenerationRows(await getGenerations().listForUser(userId));
+  const rows = filters === undefined ? merged : applyGenerationListFilters(merged, filters);
   const storage = getStorage();
   // One row's storage outage degrades ONE card — mint in parallel, drop the
   // failed mints instead of failing the whole surface.
   return Promise.all(rows.map((row) => toGenerationView(row, storage)));
+}
+
+/**
+ * The Bibliothèque's filter/search vocabulary (Story 3.5, FR-13). Applied
+ * ONLY over the bounded listing rows — the page's searchParams parsing owns
+ * the validation edge (unknown kind/model values and an empty/whitespace
+ * query never reach core); core owns the matching semantics.
+ */
+export interface GenerationListFilters {
+  /** Closed GenerationKind subset — the type filter carries image/video only. */
+  kind?: GenerationKind;
+  /** The row's providerModelId (the model filter option id). */
+  modelId?: string;
+  /** favorites-only: matches `favorite = true` rows. */
+  favoritesOnly?: boolean;
+  /** Case-insensitive substring match over the STORED prompt (trimmed). */
+  query?: string;
+}
+
+/**
+ * THE filter application (Story 3.5): every present filter narrows the SAME
+ * bounded rows conjunctively; a trimmed-empty query degrades to no search.
+ */
+export function applyGenerationListFilters(
+  rows: readonly GenerationRow[],
+  filters: GenerationListFilters,
+): GenerationRow[] {
+  const trimmed = filters.query?.trim() ?? "";
+  const needle = trimmed === "" ? null : trimmed.toLowerCase();
+  return rows.filter((row) => {
+    if (filters.kind !== undefined && row.kind !== filters.kind) return false;
+    if (filters.modelId !== undefined && row.providerModelId !== filters.modelId) return false;
+    if (filters.favoritesOnly === true && !row.favorite) return false;
+    if (needle !== null && !row.prompt.trim().toLowerCase().includes(needle)) return false;
+    return true;
+  });
+}
+
+/**
+ * The model filter's options (Story 3.5): the DISTINCT providerModelId /
+ * modelLabel pairs over the SAME bounded listing rows — no unbounded scan,
+ * no catalog read. Sorted by label; a label collision keeps the FIRST id.
+ */
+export async function listGenerationModelOptions(
+  userId: string,
+): Promise<{ id: string; label: string }[]> {
+  const rows = mergeActiveGenerationRows(await getGenerations().listForUser(userId));
+  const byId = new Map<string, string>();
+  for (const row of rows) {
+    if (!byId.has(row.providerModelId)) byId.set(row.providerModelId, row.modelLabel);
+  }
+  return [...byId.entries()]
+    .map(([id, label]) => ({ id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /**
@@ -1089,6 +1180,7 @@ async function toGenerationView(row: GenerationRow, storage: StoragePort): Promi
     id: row.id,
     status: row.status,
     stale: row.stale,
+    favorite: row.favorite,
     kind: row.kind,
     promptExcerpt: promptExcerpt(row.prompt),
     modelLabel: row.modelLabel,

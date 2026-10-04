@@ -42,6 +42,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     status: "completed",
     billed: true,
     stale: false,
+    favorite: false,
     costSource: "provider",
     estimatedCost: microUsd(5_000_000),
     pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
@@ -105,6 +106,7 @@ function registerPorts() {
     async listPendingReconciliation() {
       return [];
     },
+    async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
     },

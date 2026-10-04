@@ -53,6 +53,14 @@
  * only; a video-only card keeps the chip `aria-disabled`). Without the
  * handlers (Créer strip) every chip stays the `aria-disabled` deferred
  * control, byte-identical (Story 2.6 pins).
+ *
+ * Story 3.5 makes the meta row's decorative ★ a REAL gallery-only favorite
+ * toggle when the host provides `onToggleFavorite`: `aria-pressed` + the
+ * ★/☆ glyph (state conveyed by shape AND pressed state, never color-only),
+ * an sr-only French label, `disabled` while that card's toggle is pending
+ * (the per-card pending state lives in the gallery host — the grid owns no
+ * state). Without the handler (Créer strip) the span stays byte-identical
+ * (Story 2.6 pins) — the strip never receives the handler.
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -88,6 +96,9 @@ const ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-warning";
 const KEY_ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-error";
 /** The billed truth in mono tertiary (Story 2.7): pending copy or not-billed flag. */
 const BILLED_FLAG_CLASS = "font-mono text-xs text-text-tertiary";
+
+/** The favorite toggle button (Story 3.5): shape + pressed state + sr-only label. */
+const FAVORITE_BUTTON_CLASS = "shrink-0 text-text";
 
 /** Done-card actions (UX-DR7) — pending Stories 3.2/3.3/3.4, aria-disabled. */
 const DONE_ACTION_LABELS = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"] as const;
@@ -233,6 +244,8 @@ export function GenerationCard({
   onDownload,
   onVary,
   onUseAsReference,
+  onToggleFavorite,
+  favoritePendingIds,
 }: {
   view: GenerationView;
   /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
@@ -246,6 +259,14 @@ export function GenerationCard({
   onVary?: (view: GenerationView) => void;
   /** Story 3.4: gallery-only use-as-reference trigger (see GenerationMedia). */
   onUseAsReference?: (view: GenerationView) => void;
+  /** Story 3.5 (gallery host only): the meta row's ★ becomes a real
+   *  favorite toggle. Undefined on the strip — the decorative span stays
+   *  byte-identical there (Story 2.6 pins); the strip never receives it. */
+  onToggleFavorite?: (view: GenerationView) => void;
+  /** Story 3.5 (gallery host only): the ids whose favorite toggle is
+   *  in-flight (the per-card pending state lives in the gallery host) —
+   *  those cards' toggle buttons render `disabled`. */
+  favoritePendingIds?: ReadonlySet<string>;
 }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
@@ -290,10 +311,29 @@ export function GenerationCard({
           {view.moneyLabel}
           {view.moneyEstimated ? " · estimé" : ""}
         </span>
-        {/* Decorative favorite star (Story 3.5 owns the behavior). */}
-        <span aria-hidden="true" className="shrink-0">
-          ★
-        </span>
+        {/* Story 3.5: with the gallery handler the decorative ★ becomes a
+            REAL toggle — aria-pressed + ★/☆ glyph (never color-only) + the
+            sr-only French label, disabled while that card's toggle is
+            pending. Without the handler (Créer strip) the span stays
+            byte-identical (Story 2.6 pins). */}
+        {onToggleFavorite !== undefined ? (
+          <button
+            type="button"
+            aria-pressed={view.favorite}
+            disabled={favoritePendingIds?.has(view.id) ?? false}
+            className={FAVORITE_BUTTON_CLASS}
+            onClick={() => onToggleFavorite(view)}
+          >
+            <span aria-hidden="true">{view.favorite ? "★" : "☆"}</span>
+            <span className="sr-only">
+              {view.favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+            </span>
+          </button>
+        ) : (
+          <span aria-hidden="true" className="shrink-0">
+            ★
+          </span>
+        )}
       </div>
       {view.status === "failed" && view.errorMessage !== null && (
         <p className={keyInvalid ? KEY_ERROR_CLASS : ERROR_CLASS}>
@@ -334,6 +374,8 @@ export function GenerationGrid({
   onDownload,
   onVary,
   onUseAsReference,
+  onToggleFavorite,
+  favoritePendingIds,
 }: {
   views: readonly GenerationView[];
   /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
@@ -351,6 +393,11 @@ export function GenerationGrid({
   /** Story 3.4: forwarded to the cards in the GALLERY branch only — the
    *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
   onUseAsReference?: (view: GenerationView) => void;
+  /** Story 3.5: forwarded to the cards in the GALLERY branch only — the
+   *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
+  onToggleFavorite?: (view: GenerationView) => void;
+  /** Story 3.5: forwarded to the cards in the GALLERY branch only. */
+  favoritePendingIds?: ReadonlySet<string>;
 }) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
@@ -370,6 +417,8 @@ export function GenerationGrid({
                 onDownload={onDownload}
                 onVary={onVary}
                 onUseAsReference={onUseAsReference}
+                onToggleFavorite={onToggleFavorite}
+                favoritePendingIds={favoritePendingIds}
               />
             </li>
           ))}

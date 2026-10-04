@@ -237,6 +237,8 @@ export const generations = pgTable(
     billed: boolean("billed"),
     /** Crash-recovery mark: the sweeper-failed rows (stuck running/queued). */
     stale: boolean("stale").notNull().default(false),
+    /** Operator favorite (Story 3.5) — persisted per generation, gallery-only. */
+    favorite: boolean("favorite").notNull().default(false),
     /** provider | estimated once resolved, null while the determination is pending. */
     costSource: text("cost_source"),
     /** Frozen at insert (AD-5 sole writer); never rewritten post-launch. */

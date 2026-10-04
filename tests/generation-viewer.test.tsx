@@ -22,6 +22,7 @@ vi.mock("@/app/actions/generations", () => ({
   cancelGenerationAction: vi.fn(),
   relaunchGenerationAction: vi.fn(),
   varyGenerationAction: vi.fn(),
+  toggleGenerationFavoriteAction: vi.fn(),
 }));
 // Story 3.4: the navigations/assertions need the router's push/refresh spies —
 // the factory stashes them on globalThis (hoisting-safe, one instance).
@@ -40,6 +41,7 @@ const { GenerationGallery, DOWNLOAD_STAGGER_MS } = await import(
   "../src/components/generation-viewer",
 );
 const { varyGenerationAction } = await import("@/app/actions/generations");
+const { toggleGenerationFavoriteAction } = await import("@/app/actions/generations");
 import type { GenerationDetailView, GenerationView } from "../src/core/jobs/generation";
 import { microUsd } from "../src/core/shared/micro-usd";
 
@@ -59,6 +61,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     id: "gen-1",
     status: "completed",
     stale: false,
+    favorite: false,
     kind: "image",
     promptExcerpt: "un chat astronaute…",
     modelLabel: "Test Image",
@@ -589,5 +592,124 @@ describe("GenerationViewer mounted (Story 3.2, UX-DR10/DR11)", () => {
     await pressEscape();
     await openViewer();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.5 — the gallery host's ★ favorite toggle
+// ---------------------------------------------------------------------------
+
+describe("GenerationGallery favorite toggle (Story 3.5)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => detail() });
+    vi.stubGlobal("fetch", fetchMock);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  async function mountGallery(views: GenerationView[]) {
+    await act(async () => {
+      root = createRoot(host);
+      root.render(<GenerationGallery views={views} />);
+    });
+  }
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    vi.unstubAllGlobals();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("a ☆ click calls the action ONCE with the flipped value and refreshes — success is toast-free", async () => {
+    vi.mocked(toggleGenerationFavoriteAction).mockResolvedValue({ ok: true, data: true });
+    await mountGallery([view({ favorite: false })]);
+
+    const toggle = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes("Ajouter aux favoris"),
+    )!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      toggle.click();
+      await vi.waitFor(() =>
+        expect(vi.mocked(toggleGenerationFavoriteAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    // The flipped value rides the call — no client-owned favorite state.
+    expect(vi.mocked(toggleGenerationFavoriteAction)).toHaveBeenCalledWith("gen-1", true);
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+    // No toast noise: the refreshed ★/☆ IS the confirmation.
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      [...host.querySelectorAll('[role="status"]')].filter((node) =>
+        node.textContent!.includes("favori"),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("the ★ state is rendered on the card — shape and aria-pressed always agree", async () => {
+    await mountGallery([view({ favorite: true })]);
+    const toggle = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes("Retirer des favoris"),
+    )!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.textContent).toContain("★");
+  });
+
+  it("a failed toggle surfaces the action's French message via role=alert — no refresh", async () => {
+    vi.mocked(toggleGenerationFavoriteAction).mockResolvedValue({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+    await mountGallery([view({ favorite: false })]);
+    const toggle = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes("Ajouter aux favoris"),
+    )!;
+
+    await act(async () => {
+      toggle.click();
+      await vi.waitFor(() =>
+        expect(vi.mocked(toggleGenerationFavoriteAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(routerMocks().refresh).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Génération introuvable.");
+  });
+
+  it("while the action is in flight THAT card's toggle is disabled (per-card pending)", async () => {
+    vi.mocked(toggleGenerationFavoriteAction).mockReturnValue(new Promise(() => {}));
+    await mountGallery([
+      view({ favorite: false }),
+      view({ id: "gen-2", favorite: false }),
+    ]);
+    const toggle = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes("Ajouter aux favoris"),
+    )!;
+
+    await act(async () => {
+      toggle.click();
+      await vi.waitFor(() =>
+        expect(vi.mocked(toggleGenerationFavoriteAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    // gen-1's button is disabled while ITS toggle is in flight...
+    expect(toggle.hasAttribute("disabled")).toBe(true);
+    // ...gen-2's stays enabled (no global in-flight lock — the toggle is
+    // free and reversible).
+    const other = [...host.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-pressed") === "false" && !button.hasAttribute("disabled"),
+    );
+    expect(other).toBeDefined();
   });
 });

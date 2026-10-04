@@ -112,6 +112,7 @@ function registerGenerationsPort() {
     async listPendingReconciliation() {
       return [];
     },
+    async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
     },
@@ -252,6 +253,7 @@ describe("generation server actions (Story 2.5)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -314,6 +316,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
           status: "running" as const,
           billed: null,
           stale: false,
+          favorite: false,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -344,6 +347,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -379,6 +383,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -419,6 +424,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
           status: "failed" as const,
           billed: null,
           stale: false,
+          favorite: false,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -449,6 +455,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -508,6 +515,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
           status: "queued" as const,
           billed: null,
           stale: false,
+          favorite: false,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -538,6 +546,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -581,6 +590,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
           status: "completed" as const,
           billed: true,
           stale: false,
+          favorite: false,
           costSource: "provider",
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -611,6 +621,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -659,6 +670,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
           status: "completed" as const,
           billed: true,
           stale: false,
+          favorite: false,
           costSource: "provider",
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -689,6 +701,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -744,5 +757,191 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
       "Référence réutilisée introuvable : la génération source n'est plus accessible.",
     );
     expect(launched).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.5 — toggleGenerationFavoriteAction
+// ---------------------------------------------------------------------------
+
+describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
+  it("denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { toggleGenerationFavoriteAction } = await importActions();
+
+    await expect(toggleGenerationFavoriteAction("gen-1", true)).resolves.toEqual({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("maps an absent or foreign id to the French not-found copy — nothing revalidated", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerationsPort(); // getForUser → null (absent/foreign)
+    const { toggleGenerationFavoriteAction } = await importActions();
+
+    await expect(toggleGenerationFavoriteAction("gone", true)).resolves.toEqual({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("persists the flip through the guarded port write and revalidates /bibliotheque", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const ownedRow = {
+      id: "gen-1",
+      userId: SESSION_USER.id,
+      provider: "openrouter",
+      providerModelId: "openrouter/test-image",
+      modelLabel: "Test Image",
+      kind: "image" as const,
+      prompt: "un chat",
+      params: {},
+      references: [],
+      keyId: "key-1",
+      providerTaskId: "task-1",
+      status: "completed" as const,
+      billed: true,
+      stale: false,
+      favorite: false,
+      costSource: "provider" as const,
+      estimatedCost: microUsd(5_000_000),
+      pricedAt: new Date().toISOString(),
+      realCost: null,
+      rawCostUsd: null,
+      isByok: null,
+      outputs: null,
+      errorCode: null,
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      completedAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+    const writes: { id: string; userId: string; favorite: boolean }[] = [];
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser(id, userId) {
+        return id === "gen-1" && userId === SESSION_USER.id ? ownedRow : null;
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async setFavorite(id, userId, favorite) {
+        writes.push({ id, userId, favorite });
+        return { ...ownedRow, favorite };
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { toggleGenerationFavoriteAction } = await importActions();
+
+    await expect(toggleGenerationFavoriteAction("gen-1", true)).resolves.toEqual({
+      ok: true,
+      data: true,
+    });
+    expect(writes).toEqual([{ id: "gen-1", userId: SESSION_USER.id, favorite: true }]);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+  });
+
+  it("keeps unexpected failures generic", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return {
+          id: "gen-1",
+          userId: SESSION_USER.id,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "un chat",
+          params: {},
+          references: [],
+          keyId: "key-1",
+          providerTaskId: "task-1",
+          status: "completed" as const,
+          billed: true,
+          stale: false,
+          favorite: false,
+          costSource: "provider" as const,
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: null,
+          rawCostUsd: null,
+          isByok: null,
+          outputs: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async setFavorite() {
+        throw new Error("db down");
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { toggleGenerationFavoriteAction } = await importActions();
+
+    await expect(toggleGenerationFavoriteAction("gen-1", true)).resolves.toEqual({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
   });
 });

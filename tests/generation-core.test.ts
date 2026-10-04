@@ -76,6 +76,8 @@ const {
   generationCardAnchorId,
   paramsSummary,
   listGenerationViews,
+  listGenerationModelOptions,
+  setGenerationFavorite,
   mergeActiveGenerationRows,
   GENERATIONS_LIST_LIMIT,
   GENERATION_MONEY_PENDING_LABEL,
@@ -330,6 +332,7 @@ function makeGenerationsPort(): GenerationsPort & {
     async listPendingReconciliation() {
       return [];
     },
+    async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
     },
@@ -393,6 +396,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     status: "queued",
     billed: false,
     stale: false,
+    favorite: false,
     costSource: null,
     estimatedCost: microUsd(5_000_000),
     pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
@@ -765,6 +769,208 @@ describe("listGenerationViews (Story 2.6 view extensions)", () => {
     ]);
     expect(merged).toHaveLength(2);
     expect(merged.map((view) => view.id)).toEqual(["gen-1", "gen-2"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.5 — Bibliothèque filters, prompt search, model options, favorites
+// ---------------------------------------------------------------------------
+
+describe("listGenerationViews filters (Story 3.5)", () => {
+  /** Two image rows + two video rows (one favorite), mintable outputs on all. */
+  function registerFilteredRows() {
+    const mintSpy = vi.fn(async (key: string) => `https://signed/${key}`);
+    registerStorage({
+      async put() {
+        throw new Error("not used");
+      },
+      signedGetUrl: mintSpy as unknown as StoragePort["signedGetUrl"],
+    });
+    const port = makeGenerationsPort();
+    const outputsFor = (id: string) => [
+      { key: `generations/user-1/${id}/0.png`, contentType: "image/png", bytes: 8 },
+    ];
+    port.rows.set("gen-img", row({
+      id: "gen-img",
+      status: "completed",
+      kind: "image",
+      prompt: "un chat astronaute",
+      outputs: outputsFor("gen-img"),
+      createdAt: "2026-10-04T10:00:00Z",
+    }));
+    port.rows.set("gen-img-2", row({
+      id: "gen-img-2",
+      status: "completed",
+      kind: "image",
+      prompt: "  un chien pixel  ",
+      outputs: outputsFor("gen-img-2"),
+      createdAt: "2026-10-04T09:00:00Z",
+    }));
+    port.rows.set("gen-vid", row({
+      id: "gen-vid",
+      status: "completed",
+      kind: "video",
+      prompt: "un chat qui code",
+      outputs: outputsFor("gen-vid"),
+      createdAt: "2026-10-04T10:05:00Z",
+    }));
+    port.rows.set("gen-vid-fav", row({
+      id: "gen-vid-fav",
+      status: "completed",
+      kind: "video",
+      favorite: true,
+      prompt: "le chat dans l'espace",
+      outputs: outputsFor("gen-vid-fav"),
+      createdAt: "2026-10-04T10:10:00Z",
+    }));
+    registerGenerations(port);
+    return { port, mintSpy };
+  }
+
+  it("each filter narrows independently — kind, model, favorites-only", async () => {
+    registerFilteredRows();
+
+    const videos = await listGenerationViews("user-1", { kind: "video" });
+    expect(videos.map((view) => view.id)).toEqual(["gen-vid-fav", "gen-vid"]);
+
+    const images = await listGenerationViews("user-1", { kind: "image" });
+    expect(images.map((view) => view.id)).toEqual(["gen-img", "gen-img-2"]);
+
+    const favorites = await listGenerationViews("user-1", { favoritesOnly: true });
+    expect(favorites.map((view) => view.id)).toEqual(["gen-vid-fav"]);
+    expect(favorites[0]!.favorite).toBe(true);
+    // The unfiltered views carry the row's favorite state too.
+    const all = await listGenerationViews("user-1");
+    expect(all.find((view) => view.id === "gen-vid-fav")!.favorite).toBe(true);
+    expect(all.find((view) => view.id === "gen-img")!.favorite).toBe(false);
+  });
+
+  it("the combined filters narrow conjunctively", async () => {
+    registerFilteredRows();
+    const combined = await listGenerationViews("user-1", {
+      kind: "video",
+      favoritesOnly: true,
+      query: "ESPACE",
+    });
+    expect(combined.map((view) => view.id)).toEqual(["gen-vid-fav"]);
+    // A combination matching nothing is an EMPTY list — never a throw.
+    const none = await listGenerationViews("user-1", { kind: "video", query: "inexistant" });
+    expect(none).toEqual([]);
+  });
+
+  it("the prompt search is a case-insensitive substring over the STORED (trimmed) prompt", async () => {
+    registerFilteredRows();
+    const chat = await listGenerationViews("user-1", { query: "CHAT" });
+    expect(chat.map((view) => view.id)).toEqual(["gen-vid-fav", "gen-vid", "gen-img"]);
+    // The trimmed stored prompt matches: «  un chien pixel  » contains "chien".
+    const chien = await listGenerationViews("user-1", { query: "chien pixel" });
+    expect(chien.map((view) => view.id)).toEqual(["gen-img-2"]);
+    // A whitespace-only query degrades to NO search (every row survives).
+    const blank = await listGenerationViews("user-1", { query: "   " });
+    expect(blank).toHaveLength(4);
+  });
+
+  it("filtered-out rows NEVER mint signed URLs (the mint rides the filtered set)", async () => {
+    const { mintSpy } = registerFilteredRows();
+    await listGenerationViews("user-1", { kind: "video" });
+    // Only the two video rows' outputs were minted — the filtered-out images
+    // never reached the storage port.
+    expect(mintSpy).toHaveBeenCalledTimes(2);
+    expect(mintSpy.mock.calls.every((call) => String(call[0]).includes("gen-vid"))).toBe(true);
+  });
+
+  it("filters apply AFTER the bounded merge (the same bounded rows the unfiltered gallery reads)", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    // 60 terminal completed rows + one running row, same shape as the merge pin.
+    for (let index = 0; index < 60; index += 1) {
+      port.rows.set(`gen-done-${index}`, row({
+        id: `gen-done-${index}`,
+        status: "completed",
+        favorite: index === 59,
+        createdAt: new Date(Date.parse("2026-10-04T10:00:00Z") + index * 60_000).toISOString(),
+      }));
+    }
+    port.rows.set("gen-active", row({
+      id: "gen-active",
+      status: "running",
+      createdAt: "2026-10-01T10:00:00Z",
+    }));
+    registerGenerations(port);
+    // The favorites-only filter sees the bounded window's rows: the newest
+    // 50 terminal rows + the active one — the row OUTSIDE the window (the
+    // oldest of the 60, not a favorite anyway) is outside the gallery's
+    // world in BOTH views.
+    const favorites = await listGenerationViews("user-1", { favoritesOnly: true });
+    expect(favorites.map((view) => view.id)).toEqual(["gen-done-59"]);
+    const all = await listGenerationViews("user-1");
+    expect(all).toHaveLength(51);
+  });
+
+  it("listGenerationModelOptions derives DISTINCT, label-sorted pairs from the SAME bounded rows", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-a", row({
+      id: "gen-a",
+      providerModelId: "openrouter/b-model",
+      modelLabel: "Bêta",
+      createdAt: "2026-10-04T10:00:00Z",
+    }));
+    // A duplicate pair collapses (same id, same label).
+    port.rows.set("gen-b", row({
+      id: "gen-b",
+      providerModelId: "openrouter/b-model",
+      modelLabel: "Bêta",
+      createdAt: "2026-10-04T09:00:00Z",
+    }));
+    port.rows.set("gen-c", row({
+      id: "gen-c",
+      providerModelId: "openrouter/a-model",
+      modelLabel: "Alpha",
+      createdAt: "2026-10-04T08:00:00Z",
+    }));
+    registerGenerations(port);
+
+    const options = await listGenerationModelOptions("user-1");
+    expect(options).toEqual([
+      { id: "openrouter/a-model", label: "Alpha" },
+      { id: "openrouter/b-model", label: "Bêta" },
+    ]);
+  });
+
+  it("setGenerationFavorite: an absent or foreign id resolves FALSE and never writes", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    const writes: { id: string; userId: string; favorite: boolean }[] = [];
+    port.setFavorite = async (id, userId, favorite) => {
+      writes.push({ id, userId, favorite });
+      const target = port.rows.get(id);
+      return target && target.userId === userId ? { ...target, favorite } : null;
+    };
+    registerGenerations(port);
+
+    await expect(setGenerationFavorite("user-1", "gone", true)).resolves.toBe(false);
+    // A foreign id (another operator's row) is not found either — existence
+    // is never leaked.
+    await expect(setGenerationFavorite("user-2", "gen-1", true)).resolves.toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it("setGenerationFavorite persists the flip through the port's guarded write", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed", favorite: false }));
+    const writes: { id: string; userId: string; favorite: boolean }[] = [];
+    port.setFavorite = async (id, userId, favorite) => {
+      writes.push({ id, userId, favorite });
+      const target = port.rows.get(id);
+      return target && target.userId === userId ? { ...target, favorite } : null;
+    };
+    registerGenerations(port);
+
+    await expect(setGenerationFavorite("user-1", "gen-1", true)).resolves.toBe(true);
+    expect(writes).toEqual([{ id: "gen-1", userId: "user-1", favorite: true }]);
   });
 });
 

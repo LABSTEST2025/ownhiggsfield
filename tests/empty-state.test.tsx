@@ -64,6 +64,7 @@ function registerEmptyGenerationPorts() {
     async listStaleRunning() { return []; },
     async listStaleQueued() { return []; },
     async listPendingReconciliation() { return []; },
+    async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
   });
   registerStorage({
@@ -267,6 +268,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
             status: "queued" as const,
             billed: false,
             stale: false,
+            favorite: false,
             costSource: null,
             estimatedCost: microUsd(19_000),
             pricedAt: new Date().toISOString(),
@@ -295,6 +297,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
       },
@@ -368,7 +371,7 @@ describe("Bibliothèque and Dépenses pinned empty states (Story 1.5)", () => {
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
     registerEmptyGenerationPorts();
     const BibliothequePage = (await import("../src/app/(protected)/bibliotheque/page")).default;
-    const html = renderToString(await BibliothequePage());
+    const html = renderToString(await BibliothequePage({ searchParams: Promise.resolve({}) }));
     expect(html).toContain("Bibliothèque vide");
     expect(html).toContain("coût réel, sa durée et ses paramètres");
     expect(html).toContain("Créer");

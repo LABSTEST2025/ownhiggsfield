@@ -37,6 +37,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     id: "gen-1",
     status: "queued",
     stale: false,
+    favorite: false,
     kind: "image",
     promptExcerpt: "un chat en pixel art",
     modelLabel: "Test Image",
@@ -703,5 +704,105 @@ describe("GenerationGrid Story 3.4 pins (onVary / onUseAsReference wiring)", () 
     // Even with handlers passed, the strip branch ignores them (gallery-only).
     expect(strip).toMatch(/aria-disabled="true"[^>]*>Variation</);
     expect(strip).toMatch(/aria-disabled="true"[^>]*>Utiliser comme référence</);
+  });
+});
+
+describe("GenerationGrid Story 3.5 pins (onToggleFavorite wiring)", () => {
+  const onToggleFavorite = vi.fn();
+
+  it("with the handler the meta-row ★ is a REAL toggle: aria-pressed + ★/☆ glyph + sr-only French label", () => {
+    const notFavorite = renderToString(
+      <GenerationCard view={view()} onToggleFavorite={onToggleFavorite} />,
+    );
+    expect(notFavorite).toMatch(/<button type="button" aria-pressed="false"[^>]*>/);
+    expect(notFavorite).toContain("☆");
+    expect(notFavorite).toContain("Ajouter aux favoris");
+
+    const favorite = renderToString(
+      <GenerationCard view={view({ favorite: true })} onToggleFavorite={onToggleFavorite} />,
+    );
+    expect(favorite).toMatch(/<button type="button" aria-pressed="true"[^>]*>/);
+    expect(favorite).toContain("★");
+    expect(favorite).toContain("Retirer des favoris");
+  });
+
+  it("that card's toggle renders disabled while ITS toggle is pending (host-owned ids)", () => {
+    const pending = renderToString(
+      <GenerationCard
+        view={view()}
+        onToggleFavorite={onToggleFavorite}
+        favoritePendingIds={new Set(["gen-1"])}
+      />,
+    );
+    expect(pending).toMatch(/<button type="button" aria-pressed="false"[^>]*disabled[^>]*>/);
+    const other = renderToString(
+      <GenerationCard
+        view={view({ id: "gen-2" })}
+        onToggleFavorite={onToggleFavorite}
+        favoritePendingIds={new Set(["gen-1"])}
+      />,
+    );
+    // The OTHER card's toggle stays enabled — pending is per-card.
+    expect(other).not.toMatch(/aria-pressed="false" disabled/);
+  });
+
+  it("without the handler the decorative aria-hidden ★ span stays byte-identical — never a toggle", () => {
+    const html = renderToString(<GenerationCard view={view()} />);
+    expect(html).toMatch(/<span aria-hidden="true" class="shrink-0">★<\/span>/);
+    expect(html).not.toContain("aria-pressed");
+    expect(html).not.toContain("Ajouter aux favoris");
+  });
+
+  it("the strip branch ignores the handler — the Créer meta row keeps the decorative span", () => {
+    const html = renderToString(
+      <GenerationGrid views={[view()]} onToggleFavorite={onToggleFavorite} />,
+    );
+    expect(html).toMatch(/<span aria-hidden="true" class="shrink-0">★<\/span>/);
+    expect(html).not.toContain("aria-pressed");
+
+    const gallery = renderToString(
+      <GenerationGrid views={[view()]} variant="gallery" onToggleFavorite={onToggleFavorite} />,
+    );
+    expect(gallery).toMatch(/<button type="button" aria-pressed="false"/);
+  });
+});
+
+describe("GenerationCard favorite toggle mounted (Story 3.5)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const onToggleFavorite = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    onToggleFavorite.mockClear();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it("a ★ click calls the handler EXACTLY ONCE with the card's view", async () => {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(
+        <GenerationCard view={view({ favorite: false })} onToggleFavorite={onToggleFavorite} />,
+      );
+    });
+
+    const toggle = [...host.querySelectorAll("button")].find((button) =>
+      button.textContent!.includes("Ajouter aux favoris"),
+    )!;
+    expect(toggle).toBeDefined();
+    await act(async () => {
+      toggle.click();
+    });
+
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+    expect(onToggleFavorite).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }));
   });
 });

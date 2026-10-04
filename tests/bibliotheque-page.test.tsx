@@ -56,6 +56,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     status: "completed",
     billed: true,
     stale: false,
+    favorite: false,
     costSource: "provider",
     estimatedCost: microUsd(19_000),
     pricedAt: new Date().toISOString(),
@@ -84,6 +85,7 @@ function registerPorts() {
     async listStaleRunning() { return []; },
     async listStaleQueued() { return []; },
     async listPendingReconciliation() { return []; },
+    async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
   });
   registerStorage({
@@ -101,9 +103,11 @@ beforeEach(() => {
   registerPorts();
 });
 
-async function renderBibliotheque(): Promise<string> {
+async function renderBibliotheque(
+  searchParams: Record<string, string | string[] | undefined> = {},
+): Promise<string> {
   const BibliothequePage = (await import("../src/app/(protected)/bibliotheque/page")).default;
-  return renderToString(await BibliothequePage());
+  return renderToString(await BibliothequePage({ searchParams: Promise.resolve(searchParams) }));
 }
 
 describe("Bibliothèque gallery (Story 3.1)", () => {
@@ -247,5 +251,117 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
     // No shimmer: `animate-pulse` is exclusive to running jobs.
     expect(html).not.toContain("animate-pulse");
     expect(html).not.toContain("animate-");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.5 — filters, prompt search & favorites (searchParams seam)
+// ---------------------------------------------------------------------------
+
+describe("Bibliothèque filters & favorites (Story 3.5)", () => {
+  it("narrows the grid on ?kind=video and reflects the value in the native GET form", async () => {
+    listForUserMock.mockResolvedValue([
+      row({
+        id: "gen-img",
+        kind: "image",
+        outputs: [{ key: "generations/user-1/gen-img/0.png", contentType: "image/png", bytes: 8 }],
+      }),
+      row({
+        id: "gen-vid",
+        kind: "video",
+        outputs: [{ key: "generations/user-1/gen-vid/0.mp4", contentType: "video/mp4", bytes: 8 }],
+      }),
+    ]);
+
+    const html = await renderBibliotheque({ kind: "video" });
+
+    // The form is a native GET form (zero client JS) with visible labels.
+    expect(html).toContain('action="/bibliotheque"');
+    expect(html).toContain('method="get"');
+    expect(html).toContain("Type");
+    expect(html).toContain("Modèle");
+    expect(html).toContain("Favoris uniquement");
+    expect(html).toContain("Recherche");
+    expect(html).toContain("Filtrer");
+    // The video select reflects the active value (the form keeps its values).
+    expect(html).toMatch(/<option value="video"[^>]*selected/);
+    // Only the video card renders.
+    expect(html).toContain('id="generation-gen-vid"');
+    expect(html).not.toContain('id="generation-gen-img"');
+  });
+
+  it("narrows on ?q as a prompt search and on ?model with the row-derived options", async () => {
+    listForUserMock.mockResolvedValue([
+      row({ id: "gen-chat", prompt: "un chat astronaute", providerModelId: "m-2", modelLabel: "Zède" }),
+      row({ id: "gen-chien", prompt: "un chien", providerModelId: "m-1", modelLabel: "Alpha" }),
+    ]);
+
+    const searched = await renderBibliotheque({ q: "CHAT" });
+    expect(searched).toContain('id="generation-gen-chat"');
+    expect(searched).not.toContain('id="generation-gen-chien"');
+    // The search input keeps the active query.
+    expect(searched).toMatch(/name="q"[^>]*value="CHAT"/);
+
+    const modeled = await renderBibliotheque({ model: "m-2" });
+    expect(modeled).toContain('id="generation-gen-chat"');
+    expect(modeled).not.toContain('id="generation-gen-chien"');
+    // The model options come from the ROWS (distinct, label-sorted) — never
+    // a catalog read; the applied option is selected.
+    expect(modeled.indexOf("Alpha")).toBeLessThan(modeled.indexOf("Zède"));
+    expect(modeled).toMatch(/<option value="m-2"[^>]*selected/);
+
+    const favorites = await renderBibliotheque({ favorite: "1" });
+    expect(favorites).not.toContain('id="generation-gen-chat"');
+    expect(favorites).not.toContain('id="generation-gen-chien"');
+  });
+
+  it("renders « Aucun résultat » with the APPLIED filters restated + Réinitialiser — never the empty state", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-img", kind: "image" })]);
+
+    const html = await renderBibliotheque({ kind: "video", q: "dragon" });
+
+    expect(html).toContain("Aucun résultat");
+    expect(html).toContain("type : vidéos");
+    expect(html).toContain("recherche : « dragon »");
+    expect(html).toContain("Réinitialiser");
+    expect(html).toContain('href="/bibliotheque"');
+    expect(html).not.toContain("Bibliothèque vide");
+    // No card, no grid noise.
+    expect(html).not.toContain('id="generation-gen-img"');
+  });
+
+  it("drops bogus params — unknown kind/model, blank query, stray favorite value — and renders the unfiltered gallery", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-a" }), row({ id: "gen-b", favorite: true })]);
+
+    const html = await renderBibliotheque({ kind: "audio", model: "ghost", q: "   ", favorite: "2" });
+
+    expect(html).toContain('id="generation-gen-a"');
+    expect(html).toContain('id="generation-gen-b"');
+    expect(html).not.toContain("Aucun résultat");
+  });
+
+  it("renders the favorite toggle with its state on the gallery cards", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-fav", favorite: true })]);
+
+    const html = await renderBibliotheque();
+
+    // Real aria-pressed button — shape (★/☆) AND pressed state always agree.
+    expect(html).toMatch(/<button[^>]*aria-pressed="true"[^>]*>/);
+    expect(html).toContain("★");
+    expect(html).toContain("Retirer des favoris");
+    // The gallery host forwards the toggle handler — the decorative-only
+    // meta-row span (the Créer strip form) never renders here.
+    expect(html).not.toMatch(/<span aria-hidden="true" class="shrink-0">★<\/span>/);
+  });
+
+  it("zero generations renders the pinned empty state WITHOUT the filter form (byte-identical)", async () => {
+    listForUserMock.mockResolvedValue([]);
+
+    const html = await renderBibliotheque();
+
+    expect(html).toContain("Bibliothèque vide");
+    expect(html).not.toContain('action="/bibliotheque"');
+    expect(html).not.toContain("Filtrer");
+    expect(html).not.toContain("Aucun résultat");
   });
 });

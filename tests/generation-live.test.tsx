@@ -31,6 +31,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     id: "gen-1",
     status: "running",
     stale: false,
+    favorite: false,
     kind: "image",
     promptExcerpt: "un chat en pixel art",
     modelLabel: "Test Image",

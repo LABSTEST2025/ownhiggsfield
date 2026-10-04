@@ -80,6 +80,13 @@ export interface GenerationsPort {
   /** Bumps updatedAt (the poll-loop touch) and returns the fresh row — poll-loop abort signal. */
   touch(id: string): Promise<GenerationRow | null>;
 
+  /**
+   * Guarded favorite write (Story 3.5): sets `favorite` ONLY on the row owned
+   * by `userId` — a foreign or absent id writes nothing and resolves null.
+   * Returns the fresh row (the core's persistence guard stays adapter-owned).
+   */
+  setFavorite(id: string, userId: string, favorite: boolean): Promise<GenerationRow | null>;
+
   /** Rows stuck in `running` untouched since `before` (crash-recovery sweep). */
   listStaleRunning(before: Date): Promise<GenerationRow[]>;
 
