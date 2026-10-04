@@ -113,6 +113,7 @@ function registerPorts() {
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   });
   registerStorage({
     async deleteObject() {},

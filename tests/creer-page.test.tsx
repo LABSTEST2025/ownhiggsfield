@@ -163,6 +163,7 @@ beforeEach(() => {
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   });
   registerStorage({
     async deleteObject() {},

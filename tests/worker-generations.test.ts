@@ -136,6 +136,7 @@ function makePort(initial: GenerationRow | null): GenerationsPort & {
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   };
 }
 

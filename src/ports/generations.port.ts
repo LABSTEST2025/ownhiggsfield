@@ -61,6 +61,24 @@ export interface GenerationLaunchCommand {
   readonly pricedAt: Date;
 }
 
+/**
+ * Slim spend projection (Story 4.1): the ONLY columns the day bucketing and
+ * the per-row figure rule consume — no prompt, params, references or outputs
+ * jsonb crosses this edge. `createdAt` (always present, NOT NULL) is the day
+ * anchor: the day the generation was LAUNCHED.
+ */
+export interface GenerationSpendRow {
+  readonly id: string;
+  readonly kind: GenerationKind;
+  readonly status: GenerationStatus;
+  /** Tri-state money truth (Story 2.7): null = determination pending. */
+  readonly billed: boolean | null;
+  readonly costSource: "provider" | "estimated" | null;
+  readonly realCost: MicroUsdInt | null;
+  readonly estimatedCost: MicroUsdInt;
+  readonly createdAt: string;
+}
+
 export interface GenerationsPort {
   /** Inserts the `queued` row + sends the pg-boss generation job in ONE transaction. */
   launch(command: GenerationLaunchCommand): Promise<{ id: string }>;
@@ -125,4 +143,13 @@ export interface GenerationsPort {
    * written (false = already resolved or gone).
    */
   reconcileGenerationCost(id: string, usage: GenerationUsage | null): Promise<boolean>;
+
+  /**
+   * ALL terminal rows for the user (Story 4.1 spend-to-date, FR-10 / AD-5),
+   * newest first, as the SLIM spend projection — never prompt/params/
+   * references/outputs jsonb: the dashboard read stays one bounded indexed
+   * query (< 200 ms p95). The terminal-status set derives from the core
+   * machine (`isTerminalStatus`), never a hand-copied list.
+   */
+  listSpendRowsForUser(userId: string): Promise<GenerationSpendRow[]>;
 }

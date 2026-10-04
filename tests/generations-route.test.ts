@@ -113,6 +113,7 @@ describe("GET /api/generations (Story 2.5)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { GET } = await import("../src/app/api/generations/route");
 

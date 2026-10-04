@@ -120,6 +120,7 @@ function registerGenerationsPort() {
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   });
   return launched;
 }
@@ -264,6 +265,7 @@ describe("generation server actions (Story 2.5)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { cancelGenerationAction } = await importActions();
 
@@ -361,6 +363,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const nonTerminal = await relaunchGenerationAction("gen-1");
     expect(nonTerminal.ok).toBe(false);
@@ -399,6 +402,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const gone = await relaunchGenerationAction("gone");
     expect(gone.ok).toBe(false);
@@ -474,6 +478,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { relaunchGenerationAction } = await importActions();
 
@@ -568,6 +573,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { varyGenerationAction } = await importActions();
 
@@ -646,6 +652,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { varyGenerationAction } = await importActions();
 
@@ -729,6 +736,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { launchGenerationAction } = await importActions();
 
@@ -886,6 +894,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { toggleGenerationFavoriteAction } = await importActions();
 
@@ -965,6 +974,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     const { toggleGenerationFavoriteAction } = await importActions();
 
@@ -1185,6 +1195,7 @@ describe("Story 3.6 project actions", () => {
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
       async reconcileGenerationCost() { return false; },
+      async listSpendRowsForUser() { return []; }
     });
     const { assignGenerationProjectAction } = await importActions();
 
@@ -1260,6 +1271,7 @@ describe("Story 3.6 project actions", () => {
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
       async reconcileGenerationCost() { return false; },
+      async listSpendRowsForUser() { return []; }
     });
     const { assignGenerationProjectAction } = await importActions();
 
@@ -1414,6 +1426,7 @@ describe("deleteGenerationAction (Story 3.7)", () => {
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
       async reconcileGenerationCost() { return false; },
+      async listSpendRowsForUser() { return []; }
     });
     const { deleteGenerationAction } = await importActions();
 
@@ -1450,6 +1463,7 @@ describe("deleteGenerationAction (Story 3.7)", () => {
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
       async reconcileGenerationCost() { return false; },
+      async listSpendRowsForUser() { return []; }
     });
     const { deleteGenerationAction } = await importActions();
 
@@ -1479,6 +1493,7 @@ describe("deleteGenerationAction (Story 3.7)", () => {
       async listStaleQueued() { return []; },
       async listPendingReconciliation() { return []; },
       async reconcileGenerationCost() { return false; },
+      async listSpendRowsForUser() { return []; }
     });
     const { deleteGenerationAction } = await importActions();
 

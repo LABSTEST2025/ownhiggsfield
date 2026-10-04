@@ -16,6 +16,7 @@ import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { transitionTarget } from "../../ports/generations.port";
 import type {
   GenerationLaunchCommand,
+  GenerationSpendRow,
   GenerationTransitionEvent,
   GenerationsPort,
 } from "../../ports/generations.port";
@@ -159,6 +160,45 @@ const LIST_COLUMNS = {
   completedAt: generations.completedAt,
   updatedAt: generations.updatedAt,
 };
+
+/**
+ * The SLIM spend projection's column set (Story 4.1): only what the day
+ * bucketing and the figure rule consume — the query never selects the
+ * prompt/params/references/outputs jsonb it does not need (< 200 ms p95).
+ */
+const SPEND_COLUMNS = {
+  id: generations.id,
+  kind: generations.kind,
+  status: generations.status,
+  billed: generations.billed,
+  costSource: generations.costSource,
+  realCost: generations.realCost,
+  estimatedCost: generations.estimatedCost,
+  createdAt: generations.createdAt,
+};
+
+/** The spend projection row mapper (the `toRow` twin — money stays branded). */
+function toSpendRow(row: {
+  id: string;
+  kind: string;
+  status: string;
+  billed: boolean | null;
+  costSource: string | null;
+  realCost: number | null;
+  estimatedCost: number;
+  createdAt: Date;
+}): GenerationSpendRow {
+  return {
+    id: row.id,
+    kind: row.kind as GenerationSpendRow["kind"],
+    status: row.status as GenerationSpendRow["status"],
+    billed: row.billed,
+    costSource: row.costSource as GenerationSpendRow["costSource"],
+    realCost: row.realCost === null ? null : microUsd(row.realCost),
+    estimatedCost: microUsd(row.estimatedCost),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
 
 export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsPort {
   return {
@@ -327,6 +367,23 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
         .orderBy(asc(generations.createdAt))
         .limit(limit);
       return rows.map(toRow);
+    },
+
+    async listSpendRowsForUser(userId: string): Promise<GenerationSpendRow[]> {
+      // THE slim terminal-rows read (Story 4.1): the user stays in the WHERE,
+      // the terminal set derives from the core machine (never a hand-copied
+      // list), newest first — one bounded indexed query, jsonb untouched.
+      const rows = await database
+        .select(SPEND_COLUMNS)
+        .from(generations)
+        .where(
+          and(
+            eq(generations.userId, userId),
+            inArray(generations.status, GENERATION_STATUSES.filter(isTerminalStatus)),
+          ),
+        )
+        .orderBy(desc(generations.createdAt));
+      return rows.map(toSpendRow);
     },
 
     async reconcileGenerationCost(id: string, usage: GenerationUsage | null): Promise<boolean> {

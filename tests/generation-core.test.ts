@@ -344,6 +344,7 @@ function makeGenerationsPort(): GenerationsPort & {
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   };
 }
 

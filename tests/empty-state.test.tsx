@@ -88,6 +88,7 @@ function registerEmptyGenerationPorts() {
     async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
+    async listSpendRowsForUser() { return []; }
   });
   registerStorage({
     async deleteObject() {},
@@ -327,6 +328,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     registerCatalogStore({
       replaceProviderCatalog: vi.fn(),

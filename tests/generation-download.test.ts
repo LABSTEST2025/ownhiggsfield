@@ -256,6 +256,7 @@ describe("downloadGenerationOutput (the core download read)", () => {
       async reconcileGenerationCost() {
         return false;
       },
+      async listSpendRowsForUser() { return []; }
     });
     registerStorage({
       async deleteObject() {},

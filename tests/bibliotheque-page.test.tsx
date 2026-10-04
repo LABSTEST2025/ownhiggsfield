@@ -101,6 +101,7 @@ function registerPorts() {
     async remove() { return false; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
+    async listSpendRowsForUser() { return []; }
   });
   registerStorage({
     async deleteObject() {},

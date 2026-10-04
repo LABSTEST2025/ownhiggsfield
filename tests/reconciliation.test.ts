@@ -113,6 +113,7 @@ function makePort(rows: GenerationRow[]): GenerationsPort & { resolves: { id: st
       resolves.push({ id, usage });
       return true;
     },
+    async listSpendRowsForUser() { return []; }
   };
   return Object.assign(base, { resolves });
 }

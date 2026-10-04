@@ -102,6 +102,7 @@ function registerPorts(row: GenerationRow | null, mint: typeof signedGetUrl = si
     async reconcileGenerationCost() {
       return false;
     },
+    async listSpendRowsForUser() { return []; }
   });
   registerStorage({
     async deleteObject() {},
