@@ -11,7 +11,13 @@
  * Contract fixtures: fixtures/openrouter/*.json (synthetic, sanitized). Raw
  * response bodies never propagate — bounded `providerMessage` at most.
  */
-import { boundProviderMessage, notImplemented, providerError } from "../../core/errors";
+import {
+  boundProviderMessage,
+  isModerationProviderMessage,
+  isTimeoutLikeError,
+  notImplemented,
+  providerError,
+} from "../../core/errors";
 import { microsFromUsd } from "../../core/shared/micro-usd";
 import type {
   BalanceReport,
@@ -85,14 +91,19 @@ const VIDEO_STATUS: Record<string, ProviderStatus> = {
 
 /**
  * Shared OpenRouter classification idiom (this module + the LLM chat module):
- * fetch throw → network_error; 401/403 → key_invalid; 402 (insufficient
- * credits) → provider_error with the bounded error.message — a money-state
- * error, not a key problem; other non-OK → provider_error (retryable).
+ * fetch throw → timeout-like rejection → timeout, else network_error;
+ * 401/403 → key_invalid; 402 (insufficient credits) → insufficient_balance
+ * (retryable false — a money-state error, not a key problem); other non-OK
+ * → provider_error (retryable), or content_refused when the bounded message
+ * matches the core moderation markers.
  */
 export async function openRouterFetch(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
-  } catch {
+  } catch (error) {
+    if (isTimeoutLikeError(error)) {
+      throw providerError({ code: "timeout", provider: CATALOG_ID });
+    }
     throw providerError({ code: "network_error", provider: CATALOG_ID });
   }
 }
@@ -117,16 +128,30 @@ export async function assertOpenRouterOk(response: Response): Promise<void> {
     throw providerError({ code: "key_invalid", provider: CATALOG_ID, providerMessage });
   }
   if (response.status === 402) {
-    throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: false, providerMessage });
+    throw providerError({ code: "insufficient_balance", provider: CATALOG_ID, retryable: false, providerMessage });
+  }
+  // Content-refusal classification over the BOUNDED message only — a marker
+  // miss falls back to provider_error (never a guessed refusal). A 5xx is a
+  // server problem — always retryable provider_error, never a refusal verdict.
+  if (response.status < 500 && isModerationProviderMessage(providerMessage)) {
+    throw providerError({ code: "content_refused", provider: CATALOG_ID, retryable: false, providerMessage });
   }
   throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true, providerMessage });
 }
 
-/** Parse a JSON body, classified — a malformed success envelope is a provider failure. */
+/** Parse a JSON body, classified — a malformed success envelope is a provider
+ *  failure; a moderation refusal conveyed in a non-JSON body is classified
+ *  over the BOUNDED raw text (never propagated past the bounded field). */
 export async function openRouterJson<T>(response: Response): Promise<T> {
+  let raw: string | null = null;
   try {
-    return (await response.json()) as T;
+    raw = await response.text();
+    return JSON.parse(raw) as T;
   } catch {
+    const bounded = raw === null ? null : boundProviderMessage(raw);
+    if (isModerationProviderMessage(bounded)) {
+      throw providerError({ code: "content_refused", provider: CATALOG_ID, retryable: false, providerMessage: bounded });
+    }
     throw providerError({ code: "provider_error", provider: CATALOG_ID, retryable: true });
   }
 }
@@ -364,9 +389,11 @@ async function cancel(taskId: string, key: string): Promise<void> {
 }
 
 async function getBillingRecords(_range: { from: string; to: string }, _key: string): Promise<BillingRecord[]> {
-  // Documented stub (spec 2.1): OpenRouter billing-records retrieval is decided
-  // in Story 2.7 (usage.cost on generation responses is the cost source until
-  // then). Throws the core notImplemented ProviderError.
+  // Recorded decision (Story 2.7): OpenRouter exposes NO per-generation
+  // billing-list endpoint — the response usage path (usage.cost / GET
+  // /api/v1/generation, is_byok captured) governs the money truth. Pending
+  // rows resolve cost_source: estimated on the first reconciliation leg
+  // (not_implemented catch). Throws the core notImplemented ProviderError.
   throw notImplemented(CATALOG_ID, "getBillingRecords");
 }
 

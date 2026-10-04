@@ -16,7 +16,12 @@
  */
 import { registerProvider } from "../core/providers/registry";
 import { requireEnv } from "../core/shared/env";
-import { SWEEPER_INTERVAL_MS, sweepStaleGenerations } from "../core/jobs/generation";
+import {
+  RECONCILIATION_INTERVAL_MS,
+  SWEEPER_INTERVAL_MS,
+  sweepStaleGenerations,
+} from "../core/jobs/generation";
+import { reconcileGenerationCosts } from "../core/jobs/reconciliation";
 import { decodeMasterKey } from "../core/vault";
 import { createOpenRouterModule } from "../adapters/openrouter/module";
 import { createWaveSpeedModule } from "../adapters/wavespeed/module";
@@ -62,8 +67,23 @@ async function main(): Promise<void> {
   const sweeper = setInterval(() => {
     void sweepStaleGenerations();
   }, SWEEPER_INTERVAL_MS);
+  // Story 2.7: the cost-reconciliation leg — resolves terminal rows whose
+  // `billed` determination is still open (never throws; worker idiom). An
+  // in-flight guard serializes the legs: a tick slower than the interval must
+  // never overlap the next one (two legs could otherwise both act on the same
+  // pending row, and an estimated-resolution could win the guarded write over
+  // a real-cost match).
+  let reconciling = false;
+  const reconciler = setInterval(() => {
+    if (reconciling) return;
+    reconciling = true;
+    void reconcileGenerationCosts(new Date()).finally(() => {
+      reconciling = false;
+    });
+  }, RECONCILIATION_INTERVAL_MS);
   stop = async () => {
     clearInterval(sweeper);
+    clearInterval(reconciler);
     // Both workers share ONE lazily-created pg-boss instance — each stop()
     // calls boss.stop({close:true}); the second close on an already-closed
     // boss can reject. Each leg is isolated in turn: a failure in one must
@@ -81,7 +101,7 @@ async function main(): Promise<void> {
   await bootstrapCatalogSync();
 
   log.info(
-    "nova-worker started — key-ingest + key-test + key-balance + catalog-sync + generation + generation-cancel queues running",
+    "nova-worker started — key-ingest + key-test + key-balance + catalog-sync + generation + generation-cancel queues + cost reconciliation running",
   );
 }
 

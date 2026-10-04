@@ -125,6 +125,12 @@ function makePort(initial: GenerationRow | null): GenerationsPort & {
     async listStaleQueued() {
       return [];
     },
+    async listPendingReconciliation() {
+      return [];
+    },
+    async reconcileGenerationCost() {
+      return false;
+    },
   };
 }
 
@@ -315,7 +321,7 @@ describe("createGenerationHandler", () => {
     expect(port.events).toHaveLength(1);
     const event = port.events[0]!.event as Extract<GenerationTransitionEvent, { kind: "failed" }>;
     expect(event.code).toBe("key_invalid");
-    expect(event.plainMessage).toBe("La clé a été refusée par le fournisseur.");
+    expect(event.plainMessage).toBe("La clé a été révoquée.");
     expect(event.usage).toBeNull();
   });
 

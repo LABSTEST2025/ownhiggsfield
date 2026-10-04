@@ -63,6 +63,8 @@ function registerEmptyGenerationPorts() {
     async touch() { return null; },
     async listStaleRunning() { return []; },
     async listStaleQueued() { return []; },
+    async listPendingReconciliation() { return []; },
+    async reconcileGenerationCost() { return false; },
   });
   registerStorage({
     async put() { throw new Error("not used"); },
@@ -287,6 +289,12 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
       },
       async listStaleQueued() {
         return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
       },
     });
     registerCatalogStore({

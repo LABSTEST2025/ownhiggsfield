@@ -281,3 +281,85 @@ describe("wavespeed adapter — getBillingRecords (Story 2.7 reconciliation sour
     });
   });
 });
+
+describe("wavespeed adapter — Story 2.7 classification additions", () => {
+  it("moderation-marker message (in-body code) → content_refused with the AC copy; marker miss stays provider_error", async () => {
+    const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
+    const adapter = createWaveSpeedAdapter();
+
+    stubFetch(200, JSON.stringify({ code: 400, message: "prompt flagged by moderation (fixture)" }));
+    const refused = (await adapter.submit(imageRequest(), WAVESPEED_KEY).catch((e) => e)) as ProviderError;
+    expect(refused.code).toBe("content_refused");
+    expect(refused.retryable).toBe(false);
+    expect(refused.plainMessage).toBe("Le prompt a été refusé par le fournisseur (politique de contenu).");
+    expect(refused.providerMessage).toBe("prompt flagged by moderation (fixture)");
+
+    stubFetch(200, JSON.stringify({ code: 400, message: "something else (fixture)" }));
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({
+      code: "provider_error",
+      retryable: true,
+    });
+  });
+
+  it("timeout-like fetch rejection → timeout; other network failures stay network_error", async () => {
+    const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
+    const adapter = createWaveSpeedAdapter();
+
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw Object.assign(new Error("aborted due to timeout"), { name: "TimeoutError" });
+    }));
+    afterFetches.push(() => vi.unstubAllGlobals());
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({ code: "timeout" });
+
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
+    afterFetches.push(() => vi.unstubAllGlobals());
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({ code: "network_error" });
+  });
+
+  it("402 (HTTP and in-body code) → insufficient_balance with the AC copy (retryable false)", async () => {
+    const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
+    const adapter = createWaveSpeedAdapter();
+
+    stubFetch(402, JSON.stringify({ code: 402, message: "Insufficient balance (fixture)" }));
+    const http402 = (await adapter.submit(imageRequest(), WAVESPEED_KEY).catch((e) => e)) as ProviderError;
+    expect(http402.code).toBe("insufficient_balance");
+    expect(http402.retryable).toBe(false);
+    expect(http402.plainMessage).toBe("Solde de la clé insuffisant chez le fournisseur.");
+
+    stubFetch(200, JSON.stringify({ code: 402, message: "Insufficient balance (fixture)" }));
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({
+      code: "insufficient_balance",
+      retryable: false,
+    });
+  });
+
+  it("a 5xx body containing a moderation marker stays retryable provider_error (never a refusal verdict)", async () => {
+    const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
+    const adapter = createWaveSpeedAdapter();
+
+    stubFetch(500, JSON.stringify({ code: 500, message: "moderation service crashed (fixture)" }));
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({
+      code: "provider_error",
+      retryable: true,
+    });
+
+    stubFetch(200, JSON.stringify({ code: 503, message: "moderation service unavailable (fixture)" }));
+    await expect(adapter.submit(imageRequest(), WAVESPEED_KEY)).rejects.toMatchObject({
+      code: "provider_error",
+      retryable: true,
+    });
+  });
+
+  it("getBillingRecords reconciliation behavior untouched (contract unchanged by Story 2.7)", async () => {
+    const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
+    const fetchMock = stubFetch(200, await fixture(join("wavespeed", "billings-search-200.json")));
+    const adapter = createWaveSpeedAdapter();
+    const records = await adapter.getBillingRecords(
+      { from: "2026-10-01T00:00:00.000Z", to: "2026-10-02T00:00:00.000Z" },
+      WAVESPEED_KEY,
+    );
+    expect(records).toHaveLength(2);
+    expect(records[0]?.taskId).toBe("fixture-prediction-uuid-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

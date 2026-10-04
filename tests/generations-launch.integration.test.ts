@@ -122,7 +122,9 @@ describe.skipIf(!TEST_DATABASE_URL)("generations launch atomicity (integration, 
       expect(counts).toEqual({ generations: 1, jobs: 1 });
 
       const row = await g!.pool.query(`SELECT status, estimated_cost, billed FROM generations WHERE id = $1`, [id]);
-      expect(row.rows[0]).toMatchObject({ status: "queued", billed: false });
+      // Story 2.7: the determination opens PENDING (billed null) — no money
+      // verdict exists on a queued row.
+      expect(row.rows[0]).toMatchObject({ status: "queued", billed: null });
 
       const job = await g!.pool.query(
         `SELECT name, state, data FROM pgboss.job WHERE data->>'generationId' = $1`,
@@ -204,15 +206,111 @@ describe.skipIf(!TEST_DATABASE_URL)("generations launch atomicity (integration, 
       await sweepStaleGenerations(new Date());
 
       const row = await g!.pool.query(
-        `SELECT status, stale, cost_source, error_message FROM generations WHERE id = $1`,
+        `SELECT status, stale, cost_source, billed, error_message FROM generations WHERE id = $1`,
         [id],
       );
+      // Story 2.7: the sweep no longer stamps `estimated` prematurely — the
+      // failed-with-null-usage event leaves the determination PENDING (billed
+      // null); the reconciliation leg resolves it (estimated on the first tick
+      // for capability-missing providers).
       expect(row.rows[0]).toMatchObject({
         status: "failed",
         stale: true,
-        cost_source: "estimated",
+        cost_source: null,
+        billed: null,
       });
       await g!.pool.query(`DELETE FROM generations WHERE id = $1`, [id]);
+    },
+    30_000,
+  );
+
+  itWhenDb(
+    "Story 2.7 reconciliation: pending listing + guarded reconcile writes through the money mapping",
+    async () => {
+      const { microUsd } = await import("../src/core/shared/micro-usd");
+      const id = "it-gen-" + Date.now() + "-recon";
+      // A failed row whose determination is still open (billed null).
+      await g!.pool.query(
+        `INSERT INTO generations
+           (id, user_id, provider, provider_model_id, model_label, kind, prompt,
+            params, "references", key_id, provider_task_id, status, billed, stale,
+            estimated_cost, priced_at, error_code, error_message,
+            created_at, completed_at, updated_at)
+         VALUES ($1, $2, 'wavespeed', 'wavespeed-ai/z-image/turbo', 'Z-Image', 'image',
+                 'un chat', '{}', '[]'::jsonb, 'it-key-1', 'task-it-recon', 'failed',
+                 null, false, 5000000, now() - interval '1 hour', 'provider_error',
+                 'Le fournisseur est momentanément indisponible.',
+                 now() - interval '1 hour', now() - interval '30 minutes', now() - interval '30 minutes')`,
+        [id, COMMAND.userId],
+      );
+      try {
+        // The pending listing sees exactly this open-determination terminal row.
+        const pending = await g!.store.listPendingReconciliation(50);
+        const mine = pending.filter((candidate) => candidate.id === id);
+        expect(mine).toHaveLength(1);
+        expect(mine[0]).toMatchObject({ status: "failed", billed: null, providerTaskId: "task-it-recon" });
+
+        // A real figure resolves through the money mapping: billed true + provider.
+        const written = await g!.store.reconcileGenerationCost(id, {
+          costMicroUsd: microUsd(21_500),
+          rawCostUsd: 0.0215,
+          isByok: null,
+        });
+        expect(written).toBe(true);
+        const resolved = await g!.pool.query(
+          `SELECT billed, cost_source, real_cost, error_message, status FROM generations WHERE id = $1`,
+          [id],
+        );
+        expect(resolved.rows[0]).toMatchObject({
+          billed: true,
+          cost_source: "provider",
+          real_cost: "21500", // bigint reads back as a string through pg
+          error_message: "Le fournisseur est momentanément indisponible.", // untouched
+          status: "failed", // stays terminal
+        });
+
+        // THE guard: an already-determined row is never rewritten.
+        const second = await g!.store.reconcileGenerationCost(id, {
+          costMicroUsd: microUsd(99_000),
+          rawCostUsd: 0.099,
+          isByok: null,
+        });
+        expect(second).toBe(false);
+        const unchanged = await g!.pool.query(`SELECT real_cost FROM generations WHERE id = $1`, [id]);
+        expect(Number(unchanged.rows[0]!.real_cost)).toBe(21_500);
+      } finally {
+        await g!.pool.query(`DELETE FROM generations WHERE id = $1`, [id]);
+      }
+    },
+    30_000,
+  );
+
+  itWhenDb(
+    "Story 2.7 reconciliation: null usage resolves estimated + unbilled on a pending row",
+    async () => {
+      const id = "it-gen-" + Date.now() + "-recon-est";
+      await g!.pool.query(
+        `INSERT INTO generations
+           (id, user_id, provider, provider_model_id, model_label, kind, prompt,
+            params, "references", key_id, provider_task_id, status, billed, stale,
+            estimated_cost, priced_at, created_at, completed_at, updated_at)
+         VALUES ($1, $2, 'openrouter', 'openrouter/test-image', 'Test Image', 'image',
+                 'un chat', '{}', '[]'::jsonb, 'it-key-1', 'task-it-est', 'failed',
+                 null, false, 5000000, now() - interval '1 hour',
+                 now() - interval '1 hour', now() - interval '30 minutes', now() - interval '30 minutes')`,
+        [id, COMMAND.userId],
+      );
+      try {
+        const written = await g!.store.reconcileGenerationCost(id, null);
+        expect(written).toBe(true);
+        const row = await g!.pool.query(
+          `SELECT billed, cost_source, real_cost FROM generations WHERE id = $1`,
+          [id],
+        );
+        expect(row.rows[0]).toMatchObject({ billed: false, cost_source: "estimated", real_cost: null });
+      } finally {
+        await g!.pool.query(`DELETE FROM generations WHERE id = $1`, [id]);
+      }
     },
     30_000,
   );

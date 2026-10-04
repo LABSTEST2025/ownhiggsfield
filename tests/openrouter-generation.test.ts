@@ -166,7 +166,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     expect(result.usageCost).toBeNull();
   });
 
-  it("error classification: 401 → key_invalid, 402 → provider_error (money state, not a key problem), 500 → provider_error, network → network_error", async () => {
+  it("error classification: 401 → key_invalid, 402 → insufficient_balance (money state, not a key problem), 500 → provider_error, timeout → timeout, network → network_error", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
     const adapter = createOpenRouterAdapter();
@@ -176,7 +176,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
 
     stubFetch(402, JSON.stringify({ error: { message: "Insufficient credits (fixture)", code: 402 } }));
     const credits = (await adapter.submit(request, OPENROUTER_KEY).catch((e) => e)) as ProviderError;
-    expect(credits.code).toBe("provider_error");
+    expect(credits.code).toBe("insufficient_balance");
     expect(credits.retryable).toBe(false);
     expect(credits.providerMessage).toBe("Insufficient credits (fixture)");
 
@@ -186,6 +186,49 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
     afterFetches.push(() => vi.unstubAllGlobals());
     await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({ code: "network_error" });
+
+    // Story 2.7: a timeout-like rejection (AbortSignal.timeout) classifies as
+    // `timeout` — not network_error.
+    vi.stubGlobal("fetch", vi.fn(async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }));
+    afterFetches.push(() => vi.unstubAllGlobals());
+    await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({ code: "timeout" });
+  });
+
+  it("moderation-marker message → content_refused (AC copy, bounded message, no raw body); marker miss stays provider_error", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
+    const adapter = createOpenRouterAdapter();
+
+    stubFetch(400, JSON.stringify({ error: { message: "Input flagged by our moderation system (fixture)", code: 400 } }));
+    const refused = (await adapter.submit(request, OPENROUTER_KEY).catch((e) => e)) as ProviderError;
+    expect(refused.code).toBe("content_refused");
+    expect(refused.retryable).toBe(false);
+    expect(refused.plainMessage).toBe("Le prompt a été refusé par le fournisseur (politique de contenu).");
+    expect(refused.providerMessage).toBe("Input flagged by our moderation system (fixture)");
+
+    // Marker miss → provider_error (never a guessed refusal).
+    stubFetch(400, JSON.stringify({ error: { message: "Something else went wrong (fixture)", code: 400 } }));
+    await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({ code: "provider_error", retryable: true });
+  });
+
+  it("a 5xx body containing a moderation marker stays retryable provider_error; a refusal in a NON-JSON body is classified over the bounded raw text", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
+    const adapter = createOpenRouterAdapter();
+
+    // 5xx + marker → server problem, never a refusal verdict.
+    stubFetch(500, JSON.stringify({ error: { message: "moderation service crashed (fixture)", code: 500 } }));
+    await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({ code: "provider_error", retryable: true });
+
+    // Refusal conveyed in a malformed (non-JSON) body → content_refused over
+    // the bounded raw text; a malformed body without a marker stays generic.
+    stubFetch(200, "not json — prompt flagged by moderation (fixture)");
+    await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({
+      code: "content_refused",
+      retryable: false,
+    });
+    stubFetch(200, "not json — something else (fixture)");
+    await expect(adapter.submit(request, OPENROUTER_KEY)).rejects.toMatchObject({ code: "provider_error", retryable: true });
   });
 });
 
@@ -334,7 +377,7 @@ describe("openrouter adapter — cancel (best-effort, ASSUMPTION-pinned)", () =>
   });
 });
 
-describe("openrouter adapter — getBillingRecords stays stubbed (Story 2.7)", () => {
+describe("openrouter adapter — getBillingRecords stays a documented stub (Story 2.7 recorded decision: the response usage path governs; no list endpoint)", () => {
   it("not_implemented ProviderError", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const adapter = createOpenRouterAdapter();

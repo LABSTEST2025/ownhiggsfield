@@ -11,7 +11,7 @@
  * `moneyFromUsage` (core) is the single money mapping applied on succeeded /
  * failed; `cancelled` leaves `billed` untouched (2.7 reconciliation targets).
  */
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 
 import { transitionTarget } from "../../ports/generations.port";
 import type {
@@ -22,11 +22,15 @@ import type {
 import {
   ACTIVE_GENERATION_STATUSES,
   GENERATIONS_LIST_LIMIT,
+  GENERATION_STATUSES,
+  estimatedMoneyFields,
+  isTerminalStatus,
   moneyFromUsage,
   statusesThatCanTransitionTo,
   type GenerationOutputRecord,
   type GenerationReferenceRecord,
   type GenerationRow,
+  type GenerationUsage,
 } from "../../core/jobs/generation";
 import { microUsd, type MicroUsdInt } from "../../core/shared/micro-usd";
 
@@ -108,12 +112,14 @@ function patchFor(event: GenerationTransitionEvent, at: Date) {
       };
     }
     case "cancelled":
-      // Cancelled is terminal too: it carries the contract's costSource (the
-      // money display truth stays « Remboursé » via billed alone); billed is
-      // never written here (2.7 reconciliation owns the final money truth).
+      // Cancelled is terminal too — but it is NOT a money event: neither
+      // `billed` nor `costSource` is stamped here (Story 2.7: the
+      // reconciliation leg owns the final money truth, and a mid-run cancel
+      // may still incur charges). A cancelled row reads « Remboursé » only
+      // once its determination resolved unbilled; while pending it shows the
+      // pending copy.
       return {
         status: "cancelled" as const,
-        costSource: "estimated" as const,
         completedAt: at,
         updatedAt: at,
       };
@@ -166,7 +172,9 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
           references: [...command.references],
           keyId: command.keyId,
           status: "queued",
-          billed: false,
+          // Tri-state: the determination opens pending — a queued row carries
+          // no money verdict yet (Story 2.7).
+          billed: null,
           stale: false,
           estimatedCost: command.estimatedCost,
           pricedAt: command.pricedAt,
@@ -259,6 +267,45 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
         .from(generations)
         .where(and(eq(generations.status, "queued"), lt(generations.updatedAt, before)));
       return rows.map(toRow);
+    },
+
+    async listPendingReconciliation(limit: number): Promise<GenerationRow[]> {
+      // Terminal rows only (the closed machine, derived — never a hand-copied
+      // list) whose billed determination is still open, oldest-first so the
+      // oldest pending rows resolve first within the bounded tick.
+      const terminalStatuses = GENERATION_STATUSES.filter(isTerminalStatus);
+      const rows = await database
+        .select(LIST_COLUMNS)
+        .from(generations)
+        .where(
+          and(
+            inArray(generations.status, terminalStatuses),
+            isNull(generations.billed),
+          ),
+        )
+        .orderBy(asc(generations.createdAt))
+        .limit(limit);
+      return rows.map(toRow);
+    },
+
+    async reconcileGenerationCost(id: string, usage: GenerationUsage | null): Promise<boolean> {
+      // THE guarded write: billed IS NULL only — a row whose determination has
+      // landed (response usage or an earlier reconcile) is never rewritten.
+      // The money fields come ONLY from the core mapping (usage → real cost
+      // billed true; null usage → resolve-without-figure estimated/unbilled).
+      const money = usage === null ? estimatedMoneyFields() : moneyFromUsage(usage);
+      const updated = await database
+        .update(generations)
+        .set({ ...money, updatedAt: new Date() })
+        .where(
+          and(
+            eq(generations.id, id),
+            isNull(generations.billed),
+            inArray(generations.status, GENERATION_STATUSES.filter(isTerminalStatus)),
+          ),
+        )
+        .returning({ id: generations.id });
+      return updated.length > 0;
     },
   };
 }

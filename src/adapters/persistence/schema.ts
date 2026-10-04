@@ -196,9 +196,12 @@ export const verifications = pgTable("verifications", {
  *
  * Money columns (AD-5): `estimated_cost` is frozen at insert (server-side
  * recompute via core estimateGeneration + `priced_at`); `real_cost` /
- * `raw_cost_usd` / `is_byok` come ONLY from a response UsageCostReport;
- * `billed` is true only then (cancelled rows stay 2.7 reconciliation targets);
- * `cost_source` ∈ {provider, estimated} on every terminal row.
+ * `raw_cost_usd` / `is_byok` come ONLY from a response UsageCostReport or the
+ * 2.7 reconciliation leg; `billed` is TRI-STATE — true only from a determined
+ * money truth, null while the determination is pending (the row's displayed
+ * « détermination du débit en cours » state; cancelled rows stay
+ * reconciliation targets); `cost_source` ∈ {provider, estimated} once
+ * resolved, null while pending.
  *
  * `references` / `outputs` hold recorded bucket objects
  * (`[{slot,key,contentType,bytes}]` / `[{key,contentType,bytes}]`) — never
@@ -229,11 +232,12 @@ export const generations = pgTable(
     providerTaskId: text("provider_task_id"),
     /** queued | running | completed | failed | cancelled — closed machine (AD-4). */
     status: text("status").notNull().default("queued"),
-    /** True ONLY from a response UsageCostReport — adapter classification never sets it. */
-    billed: boolean("billed").notNull().default(false),
+    /** Tri-state: true/false determined (response usage or reconciliation only),
+     *  null = determination pending — adapter classification never sets it. */
+    billed: boolean("billed"),
     /** Crash-recovery mark: the sweeper-failed rows (stuck running/queued). */
     stale: boolean("stale").notNull().default(false),
-    /** provider | estimated — present on every terminal row (money display truth). */
+    /** provider | estimated once resolved, null while the determination is pending. */
     costSource: text("cost_source"),
     /** Frozen at insert (AD-5 sole writer); never rewritten post-launch. */
     estimatedCost: bigint("estimated_cost", { mode: "number" }).notNull(),

@@ -66,7 +66,7 @@ describe("openrouter adapter (key-test primitive)", () => {
     const adapter = createOpenRouterAdapter();
     await expect(adapter.getBalance(OPENROUTER_KEY)).rejects.toMatchObject({
       code: "key_invalid",
-      plainMessage: "La clé a été refusée par le fournisseur.",
+      plainMessage: "La clé a été révoquée.",
     });
   });
 
@@ -96,7 +96,7 @@ describe("openrouter adapter (key-test primitive)", () => {
     await expect(adapter.getBalance(OPENROUTER_KEY)).rejects.toMatchObject({ code: "network_error" });
   });
 
-  it("getBillingRecords stays a documented not_implemented stub (decided in Story 2.7)", async () => {
+  it("getBillingRecords stays a documented not_implemented stub (Story 2.7 recorded decision: the response usage path governs; no list endpoint)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const adapter: ProviderPort = createOpenRouterAdapter();
     await expect(

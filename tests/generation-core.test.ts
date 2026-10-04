@@ -45,6 +45,7 @@ const {
   statusesThatCanTransitionTo,
   isTerminalStatus,
   moneyFromUsage,
+  estimatedMoneyFields,
   validateLaunchInput,
   LaunchValidationError,
   LaunchParametersError,
@@ -52,12 +53,15 @@ const {
   generationStateLabel,
   generationStateIcon,
   generationMoneyLabel,
+  generationBilledFlagLabel,
   extensionFor,
   launchGeneration,
   cancelGeneration,
+  relaunchGeneration,
   sweepStaleGenerations,
   STALE_RUNNING_MESSAGE,
   STALE_QUEUED_MESSAGE,
+  LAUNCH_UNPRICED_MESSAGE,
   LAUNCH_REFERENCE_DUPLICATE_MESSAGE,
   LAUNCH_REFERENCE_COUNT_MESSAGE,
   UI_POLL_INTERVAL_MS,
@@ -70,6 +74,13 @@ const {
   listGenerationViews,
   mergeActiveGenerationRows,
   GENERATIONS_LIST_LIMIT,
+  GENERATION_MONEY_PENDING_LABEL,
+  GENERATION_MONEY_NOT_BILLED_LABEL,
+  RELAUNCH_NOT_TERMINAL_MESSAGE,
+  RECONCILIATION_INTERVAL_MS,
+  RECONCILIATION_MAX_AGE_MS,
+  RECONCILIATION_WINDOW_DELTA_MS,
+  RECONCILIATION_LIST_LIMIT,
 } = await import("../src/core/jobs/generation");
 
 const { registerProvider } = await import("../src/core/providers/registry");
@@ -128,14 +139,31 @@ describe("the money mapping (AD-5/AD-6 — the single billed/costSource writer)"
     });
   });
 
-  it("usage absent → estimate stays the displayed truth, billed false", () => {
+  it("usage absent → the determination stays PENDING (billed null) — reconciliation owns the truth (Story 2.7)", () => {
     expect(moneyFromUsage(null)).toEqual({
+      realCost: null,
+      rawCostUsd: null,
+      isByok: null,
+      costSource: null,
+      billed: null,
+    });
+  });
+
+  it("resolve-without-figure → estimated + unbilled (the money question answered, never silent)", () => {
+    expect(estimatedMoneyFields()).toEqual({
       realCost: null,
       rawCostUsd: null,
       isByok: null,
       costSource: "estimated",
       billed: false,
     });
+  });
+
+  it("reconciliation constants are NAMED in core", () => {
+    expect(RECONCILIATION_INTERVAL_MS).toBeGreaterThan(0);
+    expect(RECONCILIATION_MAX_AGE_MS).toBeGreaterThan(RECONCILIATION_INTERVAL_MS);
+    expect(RECONCILIATION_WINDOW_DELTA_MS).toBeGreaterThan(0);
+    expect(RECONCILIATION_LIST_LIMIT).toBeGreaterThan(0);
   });
 });
 
@@ -291,6 +319,12 @@ function makeGenerationsPort(): GenerationsPort & {
     },
     async listStaleQueued() {
       return [];
+    },
+    async listPendingReconciliation() {
+      return [];
+    },
+    async reconcileGenerationCost() {
+      return false;
     },
   };
 }
@@ -658,7 +692,7 @@ describe("listGenerationViews (Story 2.6 view extensions)", () => {
       id: "gen-2",
       status: "failed",
       errorCode: "key_invalid",
-      errorMessage: "La clé a été refusée par le fournisseur.",
+      errorMessage: "La clé a été révoquée.",
     }));
     registerGenerations(port);
 
@@ -724,5 +758,167 @@ describe("listGenerationViews (Story 2.6 view extensions)", () => {
     ]);
     expect(merged).toHaveLength(2);
     expect(merged.map((view) => view.id)).toEqual(["gen-1", "gen-2"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 2.7 — tri-state money display, billed-flag matrix, relaunch path
+// ---------------------------------------------------------------------------
+
+describe("generationMoneyLabel — the pending determination (Story 2.7)", () => {
+  it("a terminal row with billed null shows the pending copy and NO figure", () => {
+    expect(
+      generationMoneyLabel({ status: "failed", billed: null, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: GENERATION_MONEY_PENDING_LABEL, estimated: false });
+    expect(
+      generationMoneyLabel({ status: "cancelled", billed: null, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: GENERATION_MONEY_PENDING_LABEL, estimated: false });
+    expect(
+      generationMoneyLabel({ status: "completed", billed: null, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: GENERATION_MONEY_PENDING_LABEL, estimated: false });
+  });
+
+  it("a non-terminal row (queued/running) keeps the live estimate — billed null is no pending signal there", () => {
+    expect(
+      generationMoneyLabel({ status: "running", billed: null, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: expect.stringMatching(/^5\s\$$/), estimated: true });
+  });
+
+  it("resolved unbilled keeps the shipped mapping: estimate+estimé (failed), Remboursé (cancelled)", () => {
+    expect(
+      generationMoneyLabel({ status: "failed", billed: false, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: expect.stringMatching(/^5\s\$$/), estimated: true });
+    expect(
+      generationMoneyLabel({ status: "cancelled", billed: false, realCost: null, estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: "Remboursé", estimated: false });
+  });
+
+  it("a determined billed row shows the real-cost figure — the money truth (no flag)", () => {
+    expect(
+      generationMoneyLabel({ status: "failed", billed: true, realCost: microUsd(4_200_000), estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: expect.stringMatching(/^4,20\s\$$/), estimated: false });
+  });
+
+  it("a determined billed CANCELLED row shows the real-cost figure — never « Remboursé » (the charge happened)", () => {
+    expect(
+      generationMoneyLabel({ status: "cancelled", billed: true, realCost: microUsd(21_500), estimatedCost: microUsd(5_000_000) }),
+    ).toEqual({ label: expect.stringMatching(/^0,022\s\$$/), estimated: false });
+  });
+});
+
+describe("generationBilledFlagLabel matrix (Story 2.7)", () => {
+  it("pending terminal → the pending copy; non-terminal → null", () => {
+    expect(generationBilledFlagLabel("failed", null)).toBe(GENERATION_MONEY_PENDING_LABEL);
+    expect(generationBilledFlagLabel("cancelled", null)).toBe(GENERATION_MONEY_PENDING_LABEL);
+    expect(generationBilledFlagLabel("completed", null)).toBe(GENERATION_MONEY_PENDING_LABEL);
+    expect(generationBilledFlagLabel("queued", null)).toBeNull();
+    expect(generationBilledFlagLabel("running", null)).toBeNull();
+  });
+
+  it("billed true → null (the figure is the truth); billed false → non débité / Remboursé", () => {
+    expect(generationBilledFlagLabel("failed", true)).toBeNull();
+    expect(generationBilledFlagLabel("cancelled", true)).toBeNull();
+    expect(generationBilledFlagLabel("completed", true)).toBeNull();
+    expect(generationBilledFlagLabel("failed", false)).toBe(GENERATION_MONEY_NOT_BILLED_LABEL);
+    expect(generationBilledFlagLabel("cancelled", false)).toBe("Remboursé");
+    expect(generationBilledFlagLabel("completed", false)).toBeNull();
+  });
+});
+
+describe("relaunchGeneration (Story 2.7 — new row, references verbatim, fresh estimate)", () => {
+  it("maps a foreign/vanished row to GenerationAccessError", async () => {
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    await expect(relaunchGeneration("user-1", "gone")).rejects.toThrow("Génération introuvable.");
+  });
+
+  it("rejects a non-terminal row with the French terminal-only copy, no write", async () => {
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "running" }));
+    registerGenerations(port);
+    await expect(relaunchGeneration("user-1", "gen-1")).rejects.toThrow(RELAUNCH_NOT_TERMINAL_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("creates a NEW queued row: same prompt/model/params, references verbatim, NO re-upload, fresh frozen estimate", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    const { puts } = makeStorage();
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({
+      id: "gen-1",
+      status: "failed",
+      params: { output_count: 2 },
+      references: [{ slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 }],
+    }));
+    registerGenerations(port);
+
+    const { id } = await relaunchGeneration("user-1", "gen-1");
+
+    expect(port.commands).toHaveLength(1);
+    const command = port.commands[0]!;
+    expect(command.id).toBe(id);
+    expect(command.id).not.toBe("gen-1"); // a NEW row — never a resurrection
+    expect(command.prompt).toBe("un chat");
+    expect(command.provider).toBe("openrouter");
+    expect(command.providerModelId).toBe(MODEL.providerModelId);
+    expect(command.kind).toBe("image");
+    // AD-5 re-freeze: effective params (defaults filled) recomputed server-side.
+    expect(command.params).toEqual({ ratio: "1:1", output_count: 2 });
+    expect(command.estimatedCost).toBe(microUsd(10_000_000));
+    expect(command.pricedAt).toBeInstanceOf(Date);
+    expect(command.keyId).toBe("key-1");
+    // The recorded references ride VERBATIM — no re-upload, no download.
+    expect(command.references).toEqual([
+      { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+    ]);
+    expect(puts).toHaveLength(0);
+  });
+
+  it("works from a cancelled row too (the AC's failed AND cancelled cards)", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "cancelled" }));
+    registerGenerations(port);
+
+    await relaunchGeneration("user-1", "gen-1");
+    expect(port.commands).toHaveLength(1);
+  });
+
+  it("rejects an unpriced model (the fresh estimate recompute) before any write", async () => {
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? [{ ...MODEL, priceMicroUsd: null }] : [];
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed" }));
+    registerGenerations(port);
+
+    await expect(relaunchGeneration("user-1", "gen-1")).rejects.toThrow(LAUNCH_UNPRICED_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("rejects when the provider has no active key (French copy), no write", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return null; } } as never);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed" }));
+    registerGenerations(port);
+
+    await expect(relaunchGeneration("user-1", "gen-1")).rejects.toThrow(
+      "Ajoutez une clé OpenRouter pour générer.",
+    );
+    expect(port.commands).toHaveLength(0);
   });
 });

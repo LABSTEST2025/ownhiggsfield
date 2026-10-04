@@ -23,6 +23,7 @@ import "@/adapters/providers/register";
 import {
   cancelGeneration,
   launchGeneration,
+  relaunchGeneration,
   GenerationAccessError,
   LaunchParametersError,
   LaunchValidationError,
@@ -104,6 +105,23 @@ export async function cancelGenerationAction(id: string): Promise<ActionResult<t
   } catch (error) {
     if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
     logger.error("cancelGenerationAction failed", { id, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/** Story 2.7 Relancer: thin over-core surface, same shape as the cancel action. */
+export async function relaunchGenerationAction(id: string): Promise<ActionResult<{ id: string }>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const { id: newId } = await relaunchGeneration(session.id, id);
+    revalidatePath("/creer");
+    return { ok: true, data: { id: newId } };
+  } catch (error) {
+    // Validation errors carry their own French copy — surfaced verbatim.
+    if (error instanceof LaunchValidationError) return { ok: false, error: error.message };
+    if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
+    logger.error("relaunchGenerationAction failed", { id, error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

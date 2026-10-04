@@ -75,7 +75,7 @@ describe("pollKeyTerminalState (terminal branches)", () => {
     };
     expect(pollTerminalToToast({ kind: "row", row }, false)).toEqual({
       kind: "key-error",
-      title: "La clé a été refusée par le fournisseur.",
+      title: "La clé a été révoquée.",
     });
   });
 

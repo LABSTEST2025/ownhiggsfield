@@ -101,6 +101,12 @@ describe("GET /api/generations (Story 2.5)", () => {
       async listStaleQueued() {
         return [];
       },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
     });
     const { GET } = await import("../src/app/api/generations/route");
 

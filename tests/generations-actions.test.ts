@@ -109,6 +109,12 @@ function registerGenerationsPort() {
     async listStaleQueued() {
       return [];
     },
+    async listPendingReconciliation() {
+      return [];
+    },
+    async reconcileGenerationCost() {
+      return false;
+    },
   });
   return launched;
 }
@@ -241,6 +247,12 @@ describe("generation server actions (Story 2.5)", () => {
       async listStaleQueued() {
         return [];
       },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
     });
     const { cancelGenerationAction } = await importActions();
 
@@ -248,5 +260,203 @@ describe("generation server actions (Story 2.5)", () => {
       ok: false,
       error: "Génération introuvable.",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 2.7 — the relaunch action: auth, French error paths, success revalidate
+// ---------------------------------------------------------------------------
+
+describe("relaunchGenerationAction (Story 2.7)", () => {
+  it("denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { relaunchGenerationAction } = await importActions();
+
+    await expect(relaunchGenerationAction("gen-1")).resolves.toMatchObject({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the core French copy for a non-terminal row and the access error, verbatim", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const { relaunchGenerationAction } = await importActions();
+    const { GenerationAccessError } = await import("../src/core/jobs/generation");
+
+    // Non-terminal → LaunchValidationError with the terminal-only copy.
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return {
+          id: "gen-1",
+          userId: SESSION_USER.id,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "un chat",
+          params: {},
+          references: [],
+          keyId: "key-1",
+          providerTaskId: "task-1",
+          status: "running" as const,
+          billed: null,
+          stale: false,
+          costSource: null,
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: null,
+          rawCostUsd: null,
+          isByok: null,
+          outputs: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+          startedAt: null,
+          completedAt: null,
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const nonTerminal = await relaunchGenerationAction("gen-1");
+    expect(nonTerminal.ok).toBe(false);
+    expect(nonTerminal.error).toBe("Seules les générations échouées ou annulées peuvent être relancées.");
+
+    // A vanished/foreign row → the access copy.
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return null;
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const gone = await relaunchGenerationAction("gone");
+    expect(gone.ok).toBe(false);
+    expect(gone.error).toBe(new GenerationAccessError("Génération introuvable.").message);
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the NEW id and revalidates /creer on success (core relaunch path ran)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const launched: string[] = [];
+    registerGenerations({
+      async launch(command) {
+        launched.push(command.id);
+        return { id: command.id };
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return {
+          id: "gen-1",
+          userId: SESSION_USER.id,
+          provider: "openrouter",
+          providerModelId: "openrouter/test-image",
+          modelLabel: "Test Image",
+          kind: "image" as const,
+          prompt: "un chat",
+          params: {},
+          references: [],
+          keyId: "key-1",
+          providerTaskId: "task-1",
+          status: "failed" as const,
+          billed: null,
+          stale: false,
+          costSource: null,
+          estimatedCost: microUsd(5_000_000),
+          pricedAt: new Date().toISOString(),
+          realCost: null,
+          rawCostUsd: null,
+          isByok: null,
+          outputs: null,
+          errorCode: "provider_error",
+          errorMessage: "Le fournisseur est momentanément indisponible.",
+          createdAt: new Date().toISOString(),
+          startedAt: null,
+          completedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+      async listPendingReconciliation() {
+        return [];
+      },
+      async reconcileGenerationCost() {
+        return false;
+      },
+    });
+    const { relaunchGenerationAction } = await importActions();
+
+    const result = await relaunchGenerationAction("gen-1");
+    expect(result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(result.data?.id).not.toBe("gen-1");
+    expect(launched).toHaveLength(1);
+    expect(revalidateMock).toHaveBeenCalledWith("/creer");
   });
 });

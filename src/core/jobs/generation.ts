@@ -15,9 +15,12 @@
  *    cancelled. `canTransition`/`statusesThatCanTransitionTo` are THE machine
  *    encoding — the persistence adapter derives its SQL guards from them
  *    (never a hand-copied status list);
- *  - `billed` is set ONLY from a response `UsageCostReport` (moneyFromUsage):
- *    adapter classification never sets it; every terminal row carries
- *    costSource ∈ {provider, estimated}.
+ *  - `billed` is set ONLY from a response `UsageCostReport` (moneyFromUsage)
+ *    or by reconciliation — adapter classification never sets it. Tri-state
+ *    (Story 2.7): null = determination pending on the terminal row; resolved
+ *    rows carry costSource ∈ {provider, estimated}. The reconciliation leg
+ *    (core/jobs/reconciliation.ts) resolves pending rows through the helpers
+ *    below, never around them.
  */
 import type { CatalogModelRow } from "../../ports/catalog.port";
 import type { GenerationKind } from "../../ports/provider.port";
@@ -104,18 +107,22 @@ export interface GenerationMoneyFields {
   realCost: MicroUsdInt | null;
   rawCostUsd: number | null;
   isByok: boolean | null;
-  costSource: "provider" | "estimated";
-  billed: boolean;
+  costSource: "provider" | "estimated" | null;
+  /** Tri-state (Story 2.7): null = determination pending, true/false = determined. */
+  billed: boolean | null;
 }
 
 /**
  * THE money mapping: `billed` and `costSource` are decided HERE and nowhere
- * else. WaveSpeed reconciliation (Story 2.7) may later flip a row — through
- * this function, never around it.
+ * else. A response usage → provider-confirmed real cost, billed true. A null
+ * usage → PENDING (`billed: null`, no costSource) — the terminal transition
+ * no longer stamps `estimated`/unbilled prematurely: the reconciliation leg
+ * resolves the pending rows (through this module's helpers, never around
+ * them).
  */
 export function moneyFromUsage(usage: GenerationUsage | null): GenerationMoneyFields {
   if (usage === null) {
-    return { realCost: null, rawCostUsd: null, isByok: null, costSource: "estimated", billed: false };
+    return { realCost: null, rawCostUsd: null, isByok: null, costSource: null, billed: null };
   }
   return {
     realCost: usage.costMicroUsd,
@@ -124,6 +131,16 @@ export function moneyFromUsage(usage: GenerationUsage | null): GenerationMoneyFi
     costSource: "provider",
     billed: true,
   };
+}
+
+/**
+ * Resolve-without-figure (Story 2.7 reconciliation): the money question is
+ * answered with the estimate — costSource "estimated", billed false. Used
+ * when reconciliation finds no match past the bounded window, the provider
+ * lacks the capability, or the row has no provider task id.
+ */
+export function estimatedMoneyFields(): GenerationMoneyFields {
+  return { realCost: null, rawCostUsd: null, isByok: null, costSource: "estimated", billed: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +179,8 @@ export interface GenerationRow {
   keyId: string;
   providerTaskId: string | null;
   status: GenerationStatus;
-  billed: boolean;
+  /** Tri-state: null = détermination du débit en cours (reconciliation pending). */
+  billed: boolean | null;
   stale: boolean;
   costSource: "provider" | "estimated" | null;
   estimatedCost: MicroUsdInt;
@@ -194,7 +212,8 @@ export interface GenerationView {
   kind: GenerationKind;
   promptExcerpt: string;
   modelLabel: string;
-  /** Mono money label (« Remboursé » on an unbilled cancel, else the cost). */
+  /** Mono money label (« Remboursé » on an unbilled cancel, the pending copy
+   *  while the determination is open, else the cost). */
   moneyLabel: string;
   /** True when the displayed cost is still the estimate (« estimé » chip). */
   moneyEstimated: boolean;
@@ -207,6 +226,8 @@ export interface GenerationView {
   errorCode: string | null;
   /** Schema-labeled parameter summary (« Ratio 1:1 · Nombre d'images 2 »). */
   paramsSummary: string;
+  /** Tri-state billed truth — the grid renders the flag via generationBilledFlagLabel. */
+  billed: boolean | null;
   createdAt: string;
 }
 
@@ -225,6 +246,14 @@ export const SWEEPER_INTERVAL_MS = 60_000;
 export const STUCK_RUNNING_THRESHOLD_MS = 35 * 60 * 1000;
 /** Stuck-queued sweep threshold (45 min — expireInSeconds 2400 = 40 min backstop). */
 export const STUCK_QUEUED_THRESHOLD_MS = 45 * 60 * 1000;
+/** Reconciliation leg cadence (Story 2.7 — same worker idiom as the sweeper). */
+export const RECONCILIATION_INTERVAL_MS = 60_000;
+/** Bounded retry window: a pending row older than this resolves `estimated`. */
+export const RECONCILIATION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Look-back buffer before the row's createdAt (clock skew / provider lag). */
+export const RECONCILIATION_WINDOW_DELTA_MS = 5 * 60 * 1000;
+/** Bounded pending-listing per reconciliation tick. */
+export const RECONCILIATION_LIST_LIMIT = 50;
 /** Signed-URL TTL (AD-9: short, per-request, never persisted). */
 export const SIGNED_URL_TTL_SECONDS = 300;
 /** Prompt cap (I/O matrix: 1–8000 chars). */
@@ -283,6 +312,9 @@ const GENERATION_STATE_ICONS: Readonly<Record<GenerationStatus, string>> = {
   cancelled: "⊘",
 };
 export const GENERATION_MONEY_REIMBURSED_LABEL = "Remboursé";
+export const GENERATION_MONEY_NOT_BILLED_LABEL = "non débité";
+/** Terminal card with `billed === null` — no figure until the truth lands. */
+export const GENERATION_MONEY_PENDING_LABEL = "détermination du débit en cours";
 export const GENERATION_MONEY_ESTIMATED_SUFFIX = "estimé";
 
 // ---------------------------------------------------------------------------
@@ -303,8 +335,12 @@ export class LaunchParametersError extends LaunchValidationError {
   }
 }
 
-/** Ownership failure or vanished row on cancel — same behavior as not-found. */
+/** Ownership failure or vanished row on cancel/relaunch — same behavior as not-found. */
 export class GenerationAccessError extends Error {}
+
+/** Relaunch is terminal-only (failed | cancelled) — French rejection otherwise. */
+export const RELAUNCH_NOT_TERMINAL_MESSAGE =
+  "Seules les générations échouées ou annulées peuvent être relancées.";
 
 // ---------------------------------------------------------------------------
 // Launch input validation (pure, unit-tested matrix)
@@ -458,13 +494,34 @@ export function paramsSummary(
 export function generationMoneyLabel(
   row: Pick<GenerationRow, "status" | "billed" | "realCost" | "estimatedCost">,
 ): { label: string; estimated: boolean } {
-  if (row.status === "cancelled" && !row.billed) {
+  if (isTerminalStatus(row.status) && row.billed === null) {
+    return { label: GENERATION_MONEY_PENDING_LABEL, estimated: false };
+  }
+  if (row.status === "cancelled" && row.billed === false) {
     return { label: GENERATION_MONEY_REIMBURSED_LABEL, estimated: false };
   }
   if (row.realCost !== null) {
     return { label: formatUsd(row.realCost), estimated: false };
   }
   return { label: formatUsd(row.estimatedCost), estimated: true };
+}
+
+/**
+ * THE billed flag for the card (mono tertiary): pending → the pending copy;
+ * determined unbilled → « non débité » (failed) / « Remboursé » (cancelled);
+ * billed true → null — the real-cost figure IS the money truth, no flag.
+ * Non-terminal rows carry no flag (billed is null until terminal anyway).
+ */
+export function generationBilledFlagLabel(
+  status: GenerationStatus,
+  billed: boolean | null,
+): string | null {
+  if (!isTerminalStatus(status)) return null;
+  if (billed === null) return GENERATION_MONEY_PENDING_LABEL;
+  if (billed) return null;
+  if (status === "failed") return GENERATION_MONEY_NOT_BILLED_LABEL;
+  if (status === "cancelled") return GENERATION_MONEY_REIMBURSED_LABEL;
+  return null;
 }
 
 /** Bucket-key extension for a content type (fallback `bin`). */
@@ -616,6 +673,64 @@ export async function cancelGeneration(userId: string, id: string): Promise<void
 }
 
 /**
+ * Operator relaunch (Story 2.7): one click on a failed/cancelled card creates
+ * a NEW queued row with the same prompt/model/params and a FRESHLY RECOMPUTED
+ * frozen estimate (AD-5 — the old estimate is never rewritten, the old row is
+ * the audit trail; rows are never resurrected). The recorded references
+ * ({slot, key, contentType, bytes} bucket objects) are reused verbatim — no
+ * re-upload: provider reference injection stays a recorded no-op (2.4
+ * deferral) and the bucket objects persist. Same core pipeline as launch:
+ * active model → schema/effectiveParams → estimate recompute → active key
+ * re-selection → port.launch (new uuidv7 id + same-transaction enqueue).
+ */
+export async function relaunchGeneration(userId: string, id: string): Promise<{ id: string }> {
+  const port = getGenerations();
+  const row = await port.getForUser(id, userId);
+  if (!row) {
+    throw new GenerationAccessError("Génération introuvable.");
+  }
+  if (row.status !== "failed" && row.status !== "cancelled") {
+    throw new LaunchValidationError(RELAUNCH_NOT_TERMINAL_MESSAGE);
+  }
+  const model = await findActiveModel(row.providerModelId);
+  if (model === null) {
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const schema = getProviderModule(model.provider).getParameterSchema(model.providerModelId);
+  if (schema === null) {
+    // Same AD-10 stance as launch: no schema authority → never launch.
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const params = effectiveParams(schema, row.params);
+  const estimate = estimateGeneration(model, params);
+  if (estimate.kind === "unpriced") {
+    throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);
+  }
+  const keyId = await getKeyStore().findActiveKeyIdByProvider(model.provider);
+  if (keyId === null) {
+    throw new LaunchValidationError(`Ajoutez une clé ${providerLabel(model.provider)} pour générer.`);
+  }
+  const command: GenerationLaunchCommand = {
+    id: uuidv7(),
+    userId,
+    provider: model.provider,
+    providerModelId: model.providerModelId,
+    modelLabel: model.label,
+    kind: model.modality,
+    prompt: row.prompt,
+    params,
+    // The row's recorded references, verbatim — bucket objects persist, no
+    // re-upload (provider injection stays a recorded no-op).
+    references: row.references,
+    keyId,
+    estimatedCost: estimate.micros,
+    pricedAt: new Date(),
+  };
+  await port.launch(command);
+  return { id: command.id };
+}
+
+/**
  * Bounded read (LIMIT 50 newest) with parallel per-request URL minting. The
  * listing policy is THE bounded read below: every ACTIVE row survives the
  * newest-50 terminal-history bound (the adapter feeds the merge with the
@@ -705,6 +820,7 @@ async function toGenerationView(row: GenerationRow, storage: StoragePort): Promi
     startedAt: row.startedAt,
     errorCode: row.errorCode,
     paramsSummary: paramsSummary(row.params, schema),
+    billed: row.billed,
     createdAt: row.createdAt,
   };
 }

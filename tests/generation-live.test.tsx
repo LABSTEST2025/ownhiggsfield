@@ -42,6 +42,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     errorCode: null,
     startedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
     paramsSummary: "Ratio 9:16",
+    billed: null,
     createdAt: "2026-10-04T10:00:00Z",
     ...overrides,
   };
@@ -77,7 +78,7 @@ describe("toastForTransition (the one terminal-toast mapping)", () => {
   it("failed key_invalid → the distinct key-error treatment (key icon + « Clé » label)", () => {
     expect(
       toastForTransition(
-        view({ status: "failed", canCancel: false, errorCode: "key_invalid", errorMessage: "La clé a été refusée par le fournisseur." }),
+        view({ status: "failed", canCancel: false, errorCode: "key_invalid", errorMessage: "La clé a été révoquée." }),
       ),
     ).toEqual(expect.objectContaining({ kind: "key-error", title: "Clé invalide" }));
   });
@@ -198,7 +199,7 @@ describe("GenerationLive mounted (fetch-mocked poll sequences)", () => {
 
   it("key_invalid failures use the key-error treatment — visually distinct from job failures", async () => {
     pollSequence([
-      [view({ status: "failed", canCancel: false, errorCode: "key_invalid", errorMessage: "La clé a été refusée par le fournisseur." })],
+      [view({ status: "failed", canCancel: false, errorCode: "key_invalid", errorMessage: "La clé a été révoquée." })],
     ]);
     await mountLive([view()]);
 

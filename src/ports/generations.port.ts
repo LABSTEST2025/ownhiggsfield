@@ -85,4 +85,20 @@ export interface GenerationsPort {
 
   /** Rows stuck in `queued` untouched since `before` (crash-recovery sweep). */
   listStaleQueued(before: Date): Promise<GenerationRow[]>;
+
+  /**
+   * Terminal rows with `billed IS NULL` (Story 2.7 reconciliation targets),
+   * oldest-first, bounded by the caller (core RECONCILIATION_LIST_LIMIT).
+   */
+  listPendingReconciliation(limit: number): Promise<GenerationRow[]>;
+
+  /**
+   * Guarded reconciliation write (Story 2.7): ONLY a row with `billed IS NULL`
+   * is touched — the row stays terminal, errorMessage untouched, and the
+   * money fields come ONLY from the core money mapping (`moneyFromUsage` for
+   * a real figure, the resolve-without-figure helper for null usage →
+   * costSource "estimated", billed false). Resolves to whether a row was
+   * written (false = already resolved or gone).
+   */
+  reconcileGenerationCost(id: string, usage: GenerationUsage | null): Promise<boolean>;
 }

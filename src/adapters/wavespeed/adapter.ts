@@ -11,7 +11,7 @@
  * (synthetic, sanitized). Unknown-provider responses are classified only —
  * bounded message or none, never a raw body.
  */
-import { providerError } from "../../core/errors";
+import { isModerationProviderMessage, isTimeoutLikeError, providerError } from "../../core/errors";
 import { microsFromUsd } from "../../core/shared/micro-usd";
 import type {
   BalanceReport,
@@ -122,12 +122,19 @@ function headers(key: string): HeadersInit {
 }
 
 /** Envelope-first classification shared by submit/poll/cancel/billings (and
- *  the Story 2.2 catalog fetch). */
+ *  the Story 2.2 catalog fetch): timeout-like fetch rejections → timeout,
+ *  402 (HTTP or in-body) → insufficient_balance (retryable false),
+ *  moderation-marker messages on non-5xx responses → content_refused
+ *  (retryable false) — a 5xx is always a retryable provider_error, never a
+ *  refusal verdict. */
 export async function fetchEnvelope<T>(url: string, init: RequestInit): Promise<WaveSpeedEnvelope<T>> {
   let response: Response;
   try {
     response = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
-  } catch {
+  } catch (error) {
+    if (isTimeoutLikeError(error)) {
+      throw providerError({ code: "timeout", provider: CATALOG_ID });
+    }
     throw providerError({ code: "network_error", provider: CATALOG_ID });
   }
 
@@ -141,9 +148,27 @@ export async function fetchEnvelope<T>(url: string, init: RequestInit): Promise<
   if (response.status === 401 || response.status === 403) {
     throw providerError({ code: "key_invalid", provider: CATALOG_ID });
   }
+  if (response.status === 402) {
+    throw providerError({ code: "insufficient_balance", provider: CATALOG_ID, retryable: false, providerMessage: body?.message });
+  }
   if (body?.code !== undefined && body.code !== 0 && body.code !== 200) {
     if (body.code === 401 || body.code === 403) {
       throw providerError({ code: "key_invalid", provider: CATALOG_ID, providerMessage: body.message });
+    }
+    if (body.code === 402) {
+      throw providerError({ code: "insufficient_balance", provider: CATALOG_ID, retryable: false, providerMessage: body.message });
+    }
+    // Content-refusal classification over the BOUNDED message only — a marker
+    // miss falls back to provider_error (never a guessed refusal). Server-
+    // error codes (5xx) are always retryable provider problems, never a
+    // refusal verdict.
+    if (body.code < 500 && isModerationProviderMessage(body.message)) {
+      throw providerError({
+        code: "content_refused",
+        provider: CATALOG_ID,
+        retryable: false,
+        providerMessage: body.message,
+      });
     }
     throw providerError({
       code: "provider_error",
@@ -153,6 +178,16 @@ export async function fetchEnvelope<T>(url: string, init: RequestInit): Promise<
     });
   }
   if (!response.ok) {
+    // A 5xx is a server problem — always retryable provider_error, never a
+    // refusal verdict (marker words in a 5xx body must not flip it).
+    if (response.status < 500 && isModerationProviderMessage(body?.message)) {
+      throw providerError({
+        code: "content_refused",
+        provider: CATALOG_ID,
+        retryable: false,
+        providerMessage: body?.message,
+      });
+    }
     throw providerError({
       code: "provider_error",
       provider: CATALOG_ID,

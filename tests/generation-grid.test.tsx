@@ -19,6 +19,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 vi.mock("@/app/actions/generations", () => ({
   cancelGenerationAction: vi.fn(),
+  relaunchGenerationAction: vi.fn(),
 }));
 // The cancel button refreshes the server grid through the app router.
 vi.mock("next/navigation", () => ({
@@ -27,7 +28,8 @@ vi.mock("next/navigation", () => ({
 
 const { GenerationGrid, GenerationCard } = await import("../src/components/generation-grid");
 const { GenerationCancelButton } = await import("../src/components/generation-cancel-button");
-const { cancelGenerationAction } = await import("@/app/actions/generations");
+const { GenerationRelaunchButton } = await import("../src/components/generation-relaunch-button");
+const { cancelGenerationAction, relaunchGenerationAction } = await import("@/app/actions/generations");
 import type { GenerationView } from "../src/core/jobs/generation";
 
 function view(overrides: Partial<GenerationView> = {}): GenerationView {
@@ -46,6 +48,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     errorCode: null,
     startedAt: null,
     paramsSummary: "Ratio 9:16",
+    billed: null,
     createdAt: new Date("2026-10-04T10:00:00Z").toISOString(),
     ...overrides,
   };
@@ -109,10 +112,10 @@ describe("GenerationGrid SSR pins (Story 2.5, UX-DR19)", () => {
   it("the failed card shows the plain-French errorMessage; cancelled unbilled shows « Remboursé »", () => {
     const failed = renderToString(
       <GenerationCard
-        view={view({ status: "failed", errorMessage: "La clé a été refusée par le fournisseur." })}
+        view={view({ status: "failed", errorMessage: "La clé a été révoquée." })}
       />,
     );
-    expect(failed).toContain("La clé a été refusée par le fournisseur.");
+    expect(failed).toContain("La clé a été révoquée.");
 
     const reimbursed = renderToString(
       <GenerationCard view={view({ status: "cancelled", moneyLabel: "Remboursé", moneyEstimated: false })} />,
@@ -215,7 +218,7 @@ describe("GenerationCard Story 2.6 pins (UX-DR7, review pass 1)", () => {
           status: "failed",
           canCancel: false,
           errorCode: "key_invalid",
-          errorMessage: "La clé a été refusée par le fournisseur.",
+          errorMessage: "La clé a été révoquée.",
         })}
       />,
     );
@@ -304,5 +307,149 @@ describe("GenerationCancelButton mounted (the cancel wiring, happy-dom)", () => 
 
     expect(cancelGenerationAction).toHaveBeenCalledWith("gen-1");
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 2.7 — billed flag (mono tertiary) + accent Relancer on failed AND
+// cancelled cards
+// ---------------------------------------------------------------------------
+
+describe("GenerationCard Story 2.7 pins (billed truth + Relancer)", () => {
+  it("a terminal card with billed null shows the pending copy and NO figure flag — rendered EXACTLY once", () => {
+    const failed = renderToString(
+      <GenerationCard view={view({ status: "failed", canCancel: false, billed: null, moneyLabel: "détermination du débit en cours" })} />,
+    );
+    expect(failed).toContain("détermination du débit en cours");
+    expect(failed.split("détermination du débit en cours").length - 1).toBe(1); // dedup: money line XOR flag, never both
+    expect(failed).not.toContain("non débité");
+    expect(failed).toContain("font-mono");
+  });
+
+  it("failed + determined unbilled → « non débité »; cancelled + unbilled → « Remboursé »", () => {
+    const failed = renderToString(
+      <GenerationCard view={view({ status: "failed", canCancel: false, billed: false })} />,
+    );
+    expect(failed).toContain("non débité");
+    const cancelled = renderToString(
+      <GenerationCard view={view({ status: "cancelled", canCancel: false, billed: false })} />,
+    );
+    expect(cancelled).toContain("Remboursé");
+    expect(cancelled.split("Remboursé").length - 1).toBe(1); // dedup: the flag never doubles the money line
+  });
+
+  it("a billed-true failed card shows NO flag — the real-cost figure is the money truth", () => {
+    const billed = renderToString(
+      <GenerationCard
+        view={view({ status: "failed", canCancel: false, billed: true, moneyLabel: "4,20 $", moneyEstimated: false })}
+      />,
+    );
+    expect(billed).toContain("4,20 $");
+    expect(billed).not.toContain("non débité");
+    expect(billed).not.toContain("détermination du débit en cours");
+  });
+
+  it("a billed-true CANCELLED card (charged mid-run cancel) shows the figure — never « Remboursé », no flag", () => {
+    const billed = renderToString(
+      <GenerationCard
+        view={view({ status: "cancelled", canCancel: false, billed: true, moneyLabel: "0,02 $", moneyEstimated: false })}
+      />,
+    );
+    expect(billed).toContain("0,02 $");
+    expect(billed).not.toContain("Remboursé");
+    expect(billed).not.toContain("détermination du débit en cours");
+  });
+
+  it("non-terminal cards carry no billed flag even with billed null", () => {
+    for (const status of ["queued", "running"] as const) {
+      expect(renderToString(<GenerationCard view={view({ status })} />)).not.toContain(
+        "détermination du débit en cours",
+      );
+    }
+  });
+
+  it("Relancer renders on failed AND cancelled cards; never on queued/running/completed", () => {
+    expect(renderToString(<GenerationCard view={view({ status: "failed", canCancel: false })} />)).toContain("Relancer");
+    expect(renderToString(<GenerationCard view={view({ status: "cancelled", canCancel: false })} />)).toContain("Relancer");
+    expect(renderToString(<GenerationCard view={view({ status: "queued", canCancel: true })} />)).not.toContain("Relancer");
+    expect(renderToString(<GenerationCard view={view({ status: "running", canCancel: true })} />)).not.toContain("Relancer");
+    expect(renderToString(<GenerationCard view={view({ status: "completed", canCancel: false })} />)).not.toContain("Relancer");
+  });
+
+  it("the Relancer button is a real accent button (permanent tab order — no aria-disabled)", () => {
+    const html = renderToString(<GenerationCard view={view({ status: "failed", canCancel: false })} />);
+    expect(html).toContain("<button");
+    expect(html).toContain("bg-accent");
+    expect(html).not.toContain('aria-disabled="true"');
+  });
+});
+
+describe("GenerationRelaunchButton mounted (the relaunch wiring, happy-dom)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    vi.restoreAllMocks();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  async function mountButton() {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(<GenerationRelaunchButton generationId="gen-1" />);
+    });
+  }
+
+  it("a success click announces « Génération relancée » (role=status) and refreshes the grid", async () => {
+    vi.mocked(relaunchGenerationAction).mockResolvedValue({ ok: true, data: { id: "gen-2" } });
+    await mountButton();
+
+    await act(async () => {
+      host.querySelector("button")!.click();
+    });
+
+    expect(relaunchGenerationAction).toHaveBeenCalledWith("gen-1");
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Génération relancée");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("a French validation failure surfaces verbatim in a role=alert (never swallowed)", async () => {
+    vi.mocked(relaunchGenerationAction).mockResolvedValue({
+      ok: false,
+      error: "Ajoutez une clé OpenRouter pour générer.",
+    });
+    await mountButton();
+
+    await act(async () => {
+      host.querySelector("button")!.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Ajoutez une clé OpenRouter pour générer.",
+    );
+    expect(host.querySelector("button")!.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("a rejected action (network crash) degrades to the generic French line", async () => {
+    vi.mocked(relaunchGenerationAction).mockRejectedValue(new Error("offline"));
+    await mountButton();
+
+    await act(async () => {
+      host.querySelector("button")!.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "La relance a échoué. Réessayez dans un instant.",
+    );
   });
 });

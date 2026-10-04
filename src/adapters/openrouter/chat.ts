@@ -4,7 +4,7 @@
  * `choices[0].message.content` → text, `usage.cost` → usageCost. Lives in the
  * same adapter package as the ProviderPort implementation and shares its
  * classification/error idiom (fetch → network_error, 401/403 → key_invalid,
- * 402 → provider_error, other non-OK → provider_error). Registered into the
+ * 402 → insufficient_balance, other non-OK → provider_error). Registered into the
  * LLM registry by the first consumer's composition root (Story 2.4).
  */
 import { providerError } from "../../core/errors";

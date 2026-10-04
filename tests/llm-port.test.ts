@@ -62,7 +62,7 @@ describe("openrouter llm adapter — complete (chat completions)", () => {
     expect(JSON.parse(init.body as string)).toEqual(llmRequest());
   });
 
-  it("error classification: 401 → key_invalid, 402 → provider_error, 500 → provider_error (retryable), network → network_error", async () => {
+  it("error classification: 401 → key_invalid, 402 → insufficient_balance, 500 → provider_error (retryable), network → network_error", async () => {
     const { createOpenRouterLlmAdapter } = await import("../src/adapters/openrouter/chat");
     const adapter = createOpenRouterLlmAdapter();
     const request = llmRequest();
@@ -72,7 +72,7 @@ describe("openrouter llm adapter — complete (chat completions)", () => {
 
     stubFetch(402, JSON.stringify({ error: { message: "Insufficient credits (fixture)", code: 402 } }));
     await expect(adapter.complete(request, OPENROUTER_KEY)).rejects.toMatchObject({
-      code: "provider_error",
+      code: "insufficient_balance",
       retryable: false,
     });
 

@@ -92,7 +92,7 @@ describe("ToastViewport (Story 1.3 + Story 2.6 job-success)", () => {
         toasts={[
           { id: "1", kind: "pending", title: "Test en cours…" },
           { id: "2", kind: "success", title: "Clé connectée." },
-          { id: "3", kind: "key-error", title: "La clé a été refusée par le fournisseur." },
+          { id: "3", kind: "key-error", title: "La clé a été révoquée." },
           { id: "4", kind: "job-error", title: "Une erreur est survenue pendant le test de la clé." },
           // Story 2.6 completions: the distinct « Tâche » label word with the
           // SUCCESS treatment — never the key-error treatment.

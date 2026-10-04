@@ -48,6 +48,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     errorCode: null,
     startedAt: new Date(Date.now() - 42_000).toISOString(),
     paramsSummary: "Ratio 9:16",
+    billed: null,
     createdAt: new Date(Date.now() - 60_000).toISOString(),
     ...overrides,
   };

@@ -17,11 +17,16 @@
  * article (`tabIndex={0}`, §4.3) so tap/focus reveals the actions.
  *
  * Money rendering flows through the view's `moneyLabel` (core-mapped) — the
- * grid never re-derives a cost, never formats micros itself. Static surface:
+ * grid never re-derives a cost, never formats micros itself. Story 2.7 adds
+ * the billed truth as mono tertiary (pending copy while the determination is
+ * open, « non débité » / « Remboursé » once resolved unbilled — a billed-true
+ * card shows the figure and no flag) and the accent Relancer button on failed
+ * AND cancelled cards. Static surface:
  * no aria-live here; the completion/failure toast is the announcement point.
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
+  generationBilledFlagLabel,
   generationCardAnchorId,
   generationStateIcon,
   generationStateLabel,
@@ -29,6 +34,7 @@ import {
 } from "@/core/jobs/generation";
 
 import { GenerationCancelButton } from "@/components/generation-cancel-button";
+import { GenerationRelaunchButton } from "@/components/generation-relaunch-button";
 
 const CARD_CLASS =
   "group relative flex flex-col gap-1.5 rounded-panel border border-border bg-surface px-4 py-3";
@@ -45,6 +51,8 @@ const CHIP_CLASS =
   "rounded-control border border-border-interactive bg-raised px-2 py-1 text-xs text-text";
 const ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-warning";
 const KEY_ERROR_CLASS = "flex items-center gap-1.5 text-xs text-status-error";
+/** The billed truth in mono tertiary (Story 2.7): pending copy or not-billed flag. */
+const BILLED_FLAG_CLASS = "font-mono text-xs text-text-tertiary";
 
 /** Done-card actions (UX-DR7) — pending Stories 3.2/3.3/3.4, aria-disabled. */
 const DONE_ACTION_LABELS = ["Télécharger", "Variation", "Utiliser comme référence", "Voir"] as const;
@@ -115,6 +123,11 @@ function GenerationMedia({ view }: { view: GenerationView }) {
 
 export function GenerationCard({ view }: { view: GenerationView }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
+  // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
+  // truth — pending copy while the determination is open, « non débité » /
+  // « Remboursé » once resolved unbilled; billed true shows the figure (in the
+  // money line) and NO flag. The core mapping owns every label.
+  const billedFlag = generationBilledFlagLabel(view.status, view.billed);
   return (
     <article
       id={generationCardAnchorId(view.id)}
@@ -161,6 +174,19 @@ export function GenerationCard({ view }: { view: GenerationView }) {
           )}
           <span>{view.errorMessage}</span>
         </p>
+      )}
+      {/* THE billed truth (Story 2.7). Suppressed when the money line already
+          carries the same label (pending copy; cancelled « Remboursé ») — the
+          text must appear ONCE on the card. */}
+      {billedFlag !== null && billedFlag !== view.moneyLabel && (
+        <p className={BILLED_FLAG_CLASS}>
+          <span>{billedFlag}</span>
+        </p>
+      )}
+      {/* Failed AND cancelled cards persist in place with the accent Relancer
+          action (Story 2.7) — a real button in the permanent tab order. */}
+      {(view.status === "failed" || view.status === "cancelled") && (
+        <GenerationRelaunchButton generationId={view.id} />
       )}
       {view.canCancel && <GenerationCancelButton generationId={view.id} />}
     </article>
