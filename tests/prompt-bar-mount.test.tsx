@@ -1,18 +1,82 @@
 // @vitest-environment happy-dom
 /**
- * Story 2.4 — the REAL PromptBar mounted: paste/drop/file-change wiring only
- * runs in a DOM. Events are dispatched on the mounted tree (clipboardData /
- * dataTransfer stubbed with the files — the acceptance decision is the pure
- * core `acceptReference`), object URLs are spied so the revoke-on-replace
- * and revoke-on-unmount lifecycle is asserted, never the real upload path.
+ * Story 2.4 (+2.5) — the REAL PromptBar mounted through a controlled wrapper:
+ * paste/drop/file-change wiring only runs in a DOM. Events are dispatched on
+ * the mounted tree (clipboardData / dataTransfer stubbed with the files — the
+ * acceptance decision is the pure core `acceptReference`), object URLs are
+ * spied so the revoke-on-replace and revoke-on-unmount lifecycle is asserted,
+ * never the real upload path. Since Story 2.5 the bar is controlled — the
+ * wrapper mirrors the chips row's lift (it owns the Files + object URLs and
+ * revokes on replace/unmount).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 const { PromptBar, filesFromTransfer } = await import(
   "../src/components/prompt-bar"
 );
+type PromptBarReferences = import("../src/components/prompt-bar").PromptBarReferences;
+import { acceptReference, REFERENCE_SLOTS, type ReferenceSlotId } from "../src/core/references/slots";
+
+const EMPTY_REFERENCES: PromptBarReferences = {
+  depart: null,
+  fin: null,
+  personnage: null,
+  style: null,
+};
+
+/** The parent-side lift (parameter-chips idiom): Files + object URLs owned here. */
+function ControlledBar() {
+  const [prompt, setPrompt] = useState("");
+  const [references, setReferences] = useState<PromptBarReferences>(EMPTY_REFERENCES);
+  const urlsRef = useRef<Partial<Record<ReferenceSlotId, string>>>({});
+  const referencesRef = useRef<PromptBarReferences>(EMPTY_REFERENCES);
+
+  useEffect(() => {
+    const urls = urlsRef.current;
+    return () => {
+      for (const url of Object.values(urls)) {
+        if (url) URL.revokeObjectURL(url);
+      }
+    };
+  }, []);
+
+  const assign = (slotId: ReferenceSlotId, file: File) => {
+    const previous = urlsRef.current[slotId];
+    if (previous) URL.revokeObjectURL(previous);
+    const url = URL.createObjectURL(file);
+    urlsRef.current[slotId] = url;
+    referencesRef.current = { ...referencesRef.current, [slotId]: { file, url } };
+    setReferences((current) => ({ ...current, [slotId]: { file, url } }));
+  };
+
+  /** The parent-side untargeted routing (the chips idiom): mirror-driven. */
+  const accept = (
+    file: File,
+  ):
+    | { assigned: true }
+    | { assigned: false; target: ReferenceSlotId | "bar"; reason: "type" | "count" } => {
+    const empty = REFERENCE_SLOTS.find((slot) => referencesRef.current[slot.id] === null);
+    const decision = acceptReference({ contentType: file.type }, empty === undefined);
+    if (decision.kind === "reject") {
+      return {
+        assigned: false,
+        reason: decision.reason,
+        target: decision.reason === "count" ? "bar" : (empty?.id ?? "bar"),
+      };
+    }
+    if (empty !== undefined) assign(empty.id, file);
+    return { assigned: true };
+  };
+
+  return (
+    <PromptBar prompt={prompt} onPromptChange={setPrompt} references={references} onAssign={assign} onAccept={accept}>
+      <button type="button">Générer</button>
+    </PromptBar>
+  );
+}
 
 const PNG = () => new File(["png-bytes"], "ref.png", { type: "image/png" });
 const TXT = () => new File(["text"], "note.txt", { type: "text/plain" });
@@ -49,11 +113,7 @@ afterEach(() => {
 function mount() {
   return act(async () => {
     root = createRoot(host);
-    root.render(
-      <PromptBar>
-        <button type="button">Générer</button>
-      </PromptBar>,
-    );
+    root.render(<ControlledBar />);
   });
 }
 
@@ -196,7 +256,7 @@ describe("PromptBar mounted (the event wiring, happy-dom)", () => {
     expect(message).not.toContain("Aucun emplacement libre");
   });
 
-  it("typing updates the prompt value (controlled textarea wiring)", async () => {
+  it("typing updates the lifted prompt (controlled textarea wiring)", async () => {
     await mount();
     const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
     textarea.value = "un prompt";

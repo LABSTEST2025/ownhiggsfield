@@ -67,6 +67,10 @@ const CALLER_RULES: Rule[] = FORBIDDEN_RULES.slice(0, 7);
 //      of '@/adapters/providers/register' (the two provider modules — the web
 //      process reads adapter parameter schemas through the registry, it never
 //      calls fetchCatalog).
+//   6. src/app/api/generations/route.ts + src/app/actions/generations.ts —
+//      the generation surfaces execute outside the render path: the two
+//      register modules (Story 2.5) plus the provider modules register (the
+//      AD-10 schema authority feeds core's launch validation).
 // Only the adapters group opens for these files, and only these exact modules:
 // anything else importing adapters stays a violation.
 const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
@@ -84,8 +88,14 @@ const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
       /(?:@\/|\.{1,2}\/)adapters\/(?:persistence\/register|queue\/pg-boss-queue|openrouter\/module|wavespeed\/module)$/,
   },
   {
-    file: /src[\\/]app[\\/](?:api[\\/]keys[\\/]route\.ts|actions[\\/]keys\.ts)$/,
+    file: /src[\\/]app[\\/](?:api[\\/](?:keys|generations)[\\/]route\.ts|actions[\\/](?:keys|generations)\.ts)$/,
     allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
+  },
+  {
+    // Story 2.5: the generation surfaces also register the provider modules
+    // (schema authority for the launch validation).
+    file: /src[\\/]app[\\/](?:api[\\/]generations[\\/]route\.ts|actions[\\/]generations\.ts)$/,
+    allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence|providers)\/register$/,
   },
 ]
 

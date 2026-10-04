@@ -40,6 +40,27 @@ export interface CatalogSyncMessage {
   jobId: string;
 }
 
+/**
+ * Generation job (Story 2.5, AD-4): ids ONLY — never key material, never the
+ * plaintext key, never a signed URL. The worker resolves + decrypts the key
+ * by keyId at handler time.
+ */
+export interface GenerationJobMessage {
+  jobId: string;
+  payload: { generationId: string; keyId: string };
+}
+
+/**
+ * Generation-cancel job (Story 2.5): the operator-cancel stop for a RUNNING
+ * generation. Ids only; the row is committed `cancelled` BEFORE the job is
+ * sent, so the handler observes the terminal row and stops the provider task
+ * best-effort.
+ */
+export interface GenerationCancelJobMessage {
+  jobId: string;
+  payload: { generationId: string; keyId: string; providerTaskId: string };
+}
+
 export type IngestJobHandler = (batch: KeyIngestMessage[]) => Promise<void>;
 export type TestJobHandler = (batch: KeyTestMessage[]) => Promise<void>;
 
@@ -57,6 +78,12 @@ export type BalanceJobHandler = (batch: KeyBalanceMessage[]) => Promise<BalanceJ
 
 /** Catalog sync handler (Story 2.2): batch-1, never throws, keeps the catalog on error. */
 export type CatalogSyncJobHandler = (batch: CatalogSyncMessage[]) => Promise<void>;
+
+/** Generation handler (Story 2.5): batch-1, never throws, owns every provider call. */
+export type GenerationJobHandler = (batch: GenerationJobMessage[]) => Promise<void>;
+
+/** Generation-cancel handler (Story 2.5): best-effort provider stop, never throws. */
+export type GenerationCancelJobHandler = (batch: GenerationCancelJobMessage[]) => Promise<void>;
 
 /** Closed read shape for the web's bounded poll of a balance job. */
 export type BalanceJobResult =
@@ -90,4 +117,28 @@ export interface JobsPort {
    * cron (03:07 UTC) alone would leave the catalog empty until then.
    */
   enqueueCatalogSync(): Promise<void>;
+
+  /**
+   * Enqueues the operator-cancel stop for a RUNNING generation (Story 2.5):
+   * ids only, never key material.
+   */
+  enqueueGenerationCancel(payload: {
+    generationId: string;
+    keyId: string;
+    providerTaskId: string;
+  }): Promise<void>;
+
+  /**
+   * Cancels the still-live pg-boss generation job(s) of a generation id
+   * (cancel-queued path, the cancelKeyJobs precedent).
+   */
+  cancelGenerationJobs(generationId: string): Promise<void>;
+
+  /**
+   * Job-level state of a generation id for the stuck-queued crash-recovery
+   * sweep (Story 2.5): `live` (created/retry/active — a backlog behind the
+   * concurrency cap is legitimate), `terminal` (failed/cancelled/completed),
+   * `absent` (retention-swept).
+   */
+  getGenerationJobState(generationId: string): Promise<"live" | "terminal" | "absent">;
 }

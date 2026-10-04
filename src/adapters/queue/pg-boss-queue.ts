@@ -21,7 +21,8 @@
  * The pg-boss instance starts lazily on first use so importing this module
  * (build/prerender) never opens a connection.
  */
-import { PgBoss, type Job } from "pg-boss";
+import { PgBoss, fromDrizzle, type Job } from "pg-boss";
+import { sql } from "drizzle-orm";
 
 import { createLogger } from "../../core/observability/logger";
 import { requireEnv } from "../../core/shared/env";
@@ -30,6 +31,10 @@ import type {
   BalanceJobOutput,
   BalanceJobResult,
   CatalogSyncJobHandler,
+  GenerationCancelJobHandler,
+  GenerationCancelJobMessage,
+  GenerationJobHandler,
+  GenerationJobMessage,
   IngestJobHandler,
   JobsPort,
   KeyBalanceMessage,
@@ -44,6 +49,8 @@ export const KEY_INGEST_QUEUE = "key-ingest";
 export const KEY_TEST_QUEUE = "key-test";
 export const KEY_BALANCE_QUEUE = "key-balance";
 export const CATALOG_SYNC_QUEUE = "catalog-sync";
+export const GENERATION_QUEUE = "generation";
+export const GENERATION_CANCEL_QUEUE = "generation-cancel";
 
 const KEY_JOB_SEND_OPTIONS = {
   retryLimit: 0,
@@ -86,6 +93,30 @@ const CATALOG_SYNC_SEND_OPTIONS = {
 /** Daily cron — 03:07 UTC (off midnight, low EU-traffic hour; decision recorded). */
 const CATALOG_SYNC_CRON = "7 3 * * *";
 
+/**
+ * Generation queue (Story 2.5, AD-4): no retries (retryLimit 0 — the handler
+ * never throws and marks the row itself), a 40 min expiry that kills a
+ * fetched-but-unprocessed job (the job-level crash backstop behind the
+ * 45 min stuck-queued sweep) and a short retention after completion (the row
+ * is the durable record — the payload carries ids only).
+ */
+const GENERATION_SEND_OPTIONS = {
+  retryLimit: 0,
+  expireInSeconds: 2400,
+  deleteAfterSeconds: 600,
+} as const;
+
+/**
+ * Generation-cancel queue (Story 2.5): key-job-style short options — the
+ * payload carries ids only (never key material), the handler is best-effort
+ * by design and the row is already `cancelled` before the job is sent.
+ */
+const GENERATION_CANCEL_SEND_OPTIONS = {
+  retryLimit: 0,
+  deleteAfterSeconds: 1,
+  expireInSeconds: 120,
+} as const;
+
 const globalScope = globalThis as { __nova_pgBoss__?: Promise<PgBoss> };
 
 async function getBoss(): Promise<PgBoss> {
@@ -110,6 +141,8 @@ async function getBoss(): Promise<PgBoss> {
       [KEY_TEST_QUEUE, KEY_JOB_SEND_OPTIONS],
       [KEY_BALANCE_QUEUE, KEY_BALANCE_SEND_OPTIONS],
       [CATALOG_SYNC_QUEUE, CATALOG_SYNC_SEND_OPTIONS],
+      [GENERATION_QUEUE, GENERATION_SEND_OPTIONS],
+      [GENERATION_CANCEL_QUEUE, GENERATION_CANCEL_SEND_OPTIONS],
     ] as const) {
       await boss.createQueue(queue, { ...options });
     }
@@ -194,6 +227,72 @@ export function createPgBossQueue(): JobsPort {
         }
       }
     },
+
+    /**
+     * Enqueues the operator-cancel stop for a RUNNING generation (Story 2.5):
+     * ids only — { generationId, keyId, providerTaskId }; the worker decrypts
+     * the key by keyId at handler time. The row is committed `cancelled` BEFORE
+     * this job is sent, so the handler observes the terminal row.
+     */
+    async enqueueGenerationCancel(payload: {
+      generationId: string;
+      keyId: string;
+      providerTaskId: string;
+    }): Promise<void> {
+      const boss = await getBoss();
+      await boss.send(GENERATION_CANCEL_QUEUE, payload, { ...GENERATION_CANCEL_SEND_OPTIONS });
+    },
+
+    /**
+     * Cancels the still-live pg-boss generation job(s) of a generation id
+     * (cancel-queued path). Found via the pgboss.job query on
+     * `data->>'generationId'` (the cancelKeyJobs precedent). Best-effort: a job
+     * already mid-handler completes but the generation handler re-checks the
+     * row and aborts on a terminal status.
+     */
+    async cancelGenerationJobs(generationId: string): Promise<void> {
+      const boss = await getBoss();
+      const log = createLogger({ service: "nova-web", bindings: { domain: "generations" } });
+      const result = await getPool().query<{ id: string; name: string }>(
+        `SELECT name, id FROM pgboss.job
+          WHERE data->>'generationId' = $1
+            AND state IN ('created', 'retry', 'active')`,
+        [generationId],
+      );
+      for (const row of result.rows) {
+        try {
+          await boss.cancel(row.name, row.id);
+        } catch (error) {
+          log.warn("Generation job cancel was rejected (already finished?)", {
+            generationId,
+            jobId: row.id,
+            error,
+          });
+        }
+      }
+    },
+
+    /**
+     * Job-level state of a generation id for the stuck-queued sweep: `live`
+     * (created/retry/active — a created backlog behind the concurrency cap is
+     * legitimate, and an active job is pg-boss `expire`'s own responsibility),
+     * `terminal` (failed/cancelled/completed — expire kills a fetched-but-
+     * unprocessed job), `absent` (retention-swept). Rides the pgboss.job query
+     * on `data->>'generationId'` (the cancelGenerationJobs precedent).
+     */
+    async getGenerationJobState(generationId: string): Promise<"live" | "terminal" | "absent"> {
+      const result = await getPool().query<{ state: string }>(
+        `SELECT state FROM pgboss.job
+          WHERE name = $1 AND data->>'generationId' = $2
+          ORDER BY created_on DESC
+          LIMIT 1`,
+        [GENERATION_QUEUE, generationId],
+      );
+      const state = result.rows[0]?.state;
+      if (state === undefined) return "absent";
+      if (state === "failed" || state === "cancelled" || state === "completed") return "terminal";
+      return "live";
+    },
   };
 }
 
@@ -267,6 +366,110 @@ export async function startKeyJobsWorker(handlers: {
     ...CATALOG_SYNC_SEND_OPTIONS,
     tz: "UTC",
   });
+
+  return {
+    stop: async () => {
+      await boss.stop({ close: true, graceful: false });
+    },
+  };
+}
+
+/**
+ * The AD-4 transactional send (Story 2.5): enqueues the generation job over
+ * the CALLER's Postgres transaction (pg-boss 12.36 `send(..., { db:
+ * fromDrizzle(tx, sql) })` — verified in node_modules) so the queued row and
+ * its job commit or roll back together. Exported for the persistence adapter
+ * (adapter→adapter import precedent: pg-boss-queue.ts imports persistence/db).
+ */
+export async function sendGenerationJobInTransaction(
+  tx: Parameters<typeof fromDrizzle>[0],
+  payload: { generationId: string; keyId: string },
+): Promise<void> {
+  const boss = await getBoss();
+  const jobId = await boss.send(GENERATION_QUEUE, payload, {
+    ...GENERATION_SEND_OPTIONS,
+    db: fromDrizzle(tx, sql),
+  });
+  // Null-jobId guard (AD-4): a send that produced no job id must fail the
+  // transaction — never a row without its job.
+  if (jobId === null) {
+    throw new Error("pg-boss send returned no job id — rolling back the launch transaction");
+  }
+}
+
+/**
+ * Runtime shape guards for the two generation queues (the isBalanceJobOutput
+ * idiom): a malformed payload degrades to a logged no-op — never a shapeless
+ * handler call.
+ */
+function isGenerationJobPayload(value: unknown): value is { generationId: string; keyId: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { generationId?: unknown }).generationId === "string" &&
+    typeof (value as { keyId?: unknown }).keyId === "string"
+  );
+}
+
+function isGenerationCancelJobPayload(
+  value: unknown,
+): value is { generationId: string; keyId: string; providerTaskId: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { generationId?: unknown }).generationId === "string" &&
+    typeof (value as { keyId?: unknown }).keyId === "string" &&
+    typeof (value as { providerTaskId?: unknown }).providerTaskId === "string"
+  );
+}
+
+/**
+ * Worker side: registers the generation + generation-cancel handlers. Up to
+ * 10 generation jobs run concurrently (solo, single node). Called only from
+ * the worker composition root.
+ */
+export async function startGenerationWorker(handlers: {
+  generation: GenerationJobHandler;
+  cancel: GenerationCancelJobHandler;
+}): Promise<{ stop: () => Promise<void> }> {
+  const boss = await getBoss();
+  const log = createLogger({ service: "nova-worker", bindings: { domain: "generations" } });
+
+  await boss.work<Record<string, unknown>>(
+    GENERATION_QUEUE,
+    { batchSize: 1, localConcurrency: 10 },
+    async (jobs: Job<Record<string, unknown>>[]) => {
+      const batch: GenerationJobMessage[] = [];
+      for (const job of jobs) {
+        if (!isGenerationJobPayload(job.data)) {
+          log.warn("Malformed generation job payload — degrading to a no-op", { jobId: job.id });
+          continue;
+        }
+        batch.push({ jobId: job.id, payload: job.data });
+      }
+      if (batch.length === 0) return;
+      await handlers.generation(batch);
+    },
+  );
+
+  await boss.work<Record<string, unknown>>(
+    GENERATION_CANCEL_QUEUE,
+    { batchSize: 1 },
+    async (jobs: Job<Record<string, unknown>>[]) => {
+      const batch: GenerationCancelJobMessage[] = [];
+      for (const job of jobs) {
+        if (!isGenerationCancelJobPayload(job.data)) {
+          log.warn("Malformed generation-cancel job payload — degrading to a no-op", {
+            jobId: job.id,
+          });
+          continue;
+        }
+        batch.push({ jobId: job.id, payload: job.data });
+      }
+      if (batch.length === 0) return;
+      await handlers.cancel(batch);
+    },
+  );
 
   return {
     stop: async () => {

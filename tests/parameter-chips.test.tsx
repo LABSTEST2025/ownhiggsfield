@@ -15,6 +15,18 @@ vi.mock("@/app/actions/keys", () => ({
   balanceSnapshotAction: vi.fn(async () => ({ ok: true, data: null })),
 }));
 
+// Story 2.5: the wired launch action — mocked (the launch path is exercised
+// in generation-core/worker-generations; the chips only collect the state).
+vi.mock("@/app/actions/generations", () => ({
+  launchGenerationAction: vi.fn(async () => ({ ok: true, data: { id: "gen-1" } })),
+}));
+
+// Story 2.5: the chips row is a client component under the app router —
+// `useRouter` needs the router context, absent under renderToString.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
 import { microUsd } from "../src/core/shared/micro-usd";
 import type { CatalogModelRow, ParameterSchema } from "../src/ports/catalog.port";
 

@@ -1,0 +1,681 @@
+/**
+ * Generation job policy (Story 2.5, AD-4/AD-5/AD-9) — the closed vocabulary,
+ * validation, transition machine and money rules for generations. Pure or
+ * port-driven only: the persistence/queue/storage mechanics sit behind the
+ * GenerationsPort (src/ports/generations.port.ts), the StoragePort and the
+ * JobsPort; every constant the worker/sweeper honour is NAMED here.
+ *
+ * AD-4 invariants encoded in this module:
+ *  - a launch is validated BEFORE any write (French errors, per-parameter for
+ *    schema violations — AD-10 schema authority via validateAgainstSchema);
+ *  - the estimate is RECOMPUTED server-side with core `estimateGeneration`
+ *    (AD-5 sole writer of estimated_cost) — the client value is never trusted
+ *    — and frozen at insert with `pricedAt`;
+ *  - the status machine is CLOSED: queued → running → completed | failed |
+ *    cancelled. `canTransition`/`statusesThatCanTransitionTo` are THE machine
+ *    encoding — the persistence adapter derives its SQL guards from them
+ *    (never a hand-copied status list);
+ *  - `billed` is set ONLY from a response `UsageCostReport` (moneyFromUsage):
+ *    adapter classification never sets it; every terminal row carries
+ *    costSource ∈ {provider, estimated}.
+ */
+import type { CatalogModelRow } from "../../ports/catalog.port";
+import type { GenerationKind } from "../../ports/provider.port";
+import type { MicroUsdInt } from "../shared/micro-usd";
+import { formatUsd } from "../shared/micro-usd";
+import { uuidv7 } from "../shared/uuid";
+import { estimateGeneration } from "../cost/estimate";
+import { createLogger } from "../observability/logger";
+import {
+  validateAgainstSchema,
+  effectiveParams,
+  type ParameterError,
+} from "../providers/validate";
+import { MAX_REFERENCES, REFERENCE_SLOTS, type ReferenceSlotId } from "../references/slots";
+import type { ParameterSchema } from "../../ports/catalog.port";
+import { isProviderId, PROVIDER_CATALOG } from "../providers/catalog";
+import { getCatalogStore } from "../providers/catalog-registry";
+import { getProviderModule } from "../providers/registry";
+import { getKeyStore } from "../keys/registry";
+import { getJobs, getGenerations } from "./registry";
+import { getStorage } from "../storage/registry";
+import type { StoragePort } from "../../ports/storage.port";
+import type {
+  GenerationLaunchCommand,
+  GenerationsPort,
+} from "../../ports/generations.port";
+
+const log = createLogger({ service: "nova-web", bindings: { domain: "generations" } });
+
+// ---------------------------------------------------------------------------
+// Closed status machine — THE one encoding (the adapter derives its SQL guards
+// from TRANSITIONS; queued → completed is structurally impossible).
+// ---------------------------------------------------------------------------
+
+export type GenerationStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export const GENERATION_STATUSES: readonly GenerationStatus[] = [
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+];
+
+/** Allowed source statuses per target — derived once from the closed table.
+ *  `queued → failed` is part of the machine: a submit that never reached
+ *  `running` (ProviderError, key_invalid, internal crash) and the stuck-queued
+ *  sweep must land the row `failed` — the I/O matrix pins "row queued → submit
+ *  ProviderError → row failed". `queued → completed` stays forbidden. */
+const TRANSITIONS: Readonly<Record<GenerationStatus, readonly GenerationStatus[]>> = {
+  queued: ["running", "failed", "cancelled"],
+  running: ["completed", "failed", "cancelled"],
+  completed: [],
+  failed: [],
+  cancelled: [],
+};
+
+export function canTransition(from: GenerationStatus, to: GenerationStatus): boolean {
+  return TRANSITIONS[from].includes(to);
+}
+
+/** Source statuses that may reach `to` — the persistence guard derives from this. */
+export function statusesThatCanTransitionTo(to: GenerationStatus): GenerationStatus[] {
+  return GENERATION_STATUSES.filter((from) => canTransition(from, to));
+}
+
+export function isTerminalStatus(status: GenerationStatus): boolean {
+  return TRANSITIONS[status].length === 0;
+}
+
+// ---------------------------------------------------------------------------
+// Money rules (AD-5/AD-6): usage present → provider-confirmed real cost and
+// billed=true; absent → estimate stays the displayed truth (estimated).
+// ---------------------------------------------------------------------------
+
+/** The adapter-captured response usage (UsageCostReport at the port edge). */
+export interface GenerationUsage {
+  costMicroUsd: MicroUsdInt;
+  rawCostUsd: number;
+  isByok: boolean | null;
+}
+
+export interface GenerationMoneyFields {
+  realCost: MicroUsdInt | null;
+  rawCostUsd: number | null;
+  isByok: boolean | null;
+  costSource: "provider" | "estimated";
+  billed: boolean;
+}
+
+/**
+ * THE money mapping: `billed` and `costSource` are decided HERE and nowhere
+ * else. WaveSpeed reconciliation (Story 2.7) may later flip a row — through
+ * this function, never around it.
+ */
+export function moneyFromUsage(usage: GenerationUsage | null): GenerationMoneyFields {
+  if (usage === null) {
+    return { realCost: null, rawCostUsd: null, isByok: null, costSource: "estimated", billed: false };
+  }
+  return {
+    realCost: usage.costMicroUsd,
+    rawCostUsd: usage.rawCostUsd,
+    isByok: usage.isByok,
+    costSource: "provider",
+    billed: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Row / view DTOs
+// ---------------------------------------------------------------------------
+
+/** One recorded reference on the row (bucket key + content type + bytes). */
+export interface GenerationReferenceRecord {
+  slot: ReferenceSlotId;
+  key: string;
+  contentType: string;
+  bytes: number;
+}
+
+/** One recorded output on the row (uploaded to the bucket BEFORE completion). */
+export interface GenerationOutputRecord {
+  key: string;
+  contentType: string;
+  bytes: number;
+}
+
+/**
+ * Full row as read through the port. Dates are ISO 8601 at this edge
+ * (timestamptz UTC inside Postgres — the SafeKeyRecord precedent).
+ */
+export interface GenerationRow {
+  id: string;
+  userId: string;
+  provider: string;
+  providerModelId: string;
+  modelLabel: string;
+  kind: GenerationKind;
+  prompt: string;
+  params: Record<string, unknown>;
+  references: GenerationReferenceRecord[];
+  keyId: string;
+  providerTaskId: string | null;
+  status: GenerationStatus;
+  billed: boolean;
+  stale: boolean;
+  costSource: "provider" | "estimated" | null;
+  estimatedCost: MicroUsdInt;
+  pricedAt: string;
+  realCost: MicroUsdInt | null;
+  rawCostUsd: number | null;
+  isByok: boolean | null;
+  outputs: GenerationOutputRecord[] | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+/** One completed output as rendered by the grid: per-request signed URL. */
+export interface GenerationOutputView {
+  url: string;
+  contentType: string;
+  kind: GenerationKind;
+}
+
+/** The closed read shape for the grid / poll endpoint — never key material. */
+export interface GenerationView {
+  id: string;
+  status: GenerationStatus;
+  stale: boolean;
+  kind: GenerationKind;
+  promptExcerpt: string;
+  modelLabel: string;
+  /** Mono money label (« Remboursé » on an unbilled cancel, else the cost). */
+  moneyLabel: string;
+  /** True when the displayed cost is still the estimate (« estimé » chip). */
+  moneyEstimated: boolean;
+  outputs: GenerationOutputView[];
+  canCancel: boolean;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Named constants (the four timing constants + caps live HERE, in core).
+// ---------------------------------------------------------------------------
+
+/** Poll cadence inside the worker's bounded loop. */
+export const POLL_INTERVAL_IMAGE_MS = 2_000;
+export const POLL_INTERVAL_VIDEO_MS = 5_000;
+/** In-handler wall-clock bound (30 min) — then the row is failed, not hung. */
+export const GENERATION_TIME_BOUND_MS = 30 * 60 * 1000;
+/** Crash-recovery sweep cadence (60 s). */
+export const SWEEPER_INTERVAL_MS = 60_000;
+/** Stuck-running sweep threshold (35 min without a row touch). */
+export const STUCK_RUNNING_THRESHOLD_MS = 35 * 60 * 1000;
+/** Stuck-queued sweep threshold (45 min — expireInSeconds 2400 = 40 min backstop). */
+export const STUCK_QUEUED_THRESHOLD_MS = 45 * 60 * 1000;
+/** Signed-URL TTL (AD-9: short, per-request, never persisted). */
+export const SIGNED_URL_TTL_SECONDS = 300;
+/** Prompt cap (I/O matrix: 1–8000 chars). */
+export const PROMPT_MAX_LENGTH = 8_000;
+/** Reference byte cap per image (NAMED — rejected in French pre-upload). */
+export const REFERENCE_MAX_BYTES = 10 * 1024 * 1024;
+/** Prompt excerpt length on the grid card (~80 chars). */
+export const PROMPT_EXCERPT_LENGTH = 80;
+/** Bounded grid/poll listing. */
+export const GENERATIONS_LIST_LIMIT = 50;
+
+// ---------------------------------------------------------------------------
+// French copy (one spelling per concept — validation, recovery, money).
+// ---------------------------------------------------------------------------
+
+export const LAUNCH_PROMPT_EMPTY_MESSAGE = "Décrivez votre génération avant de lancer : le prompt est vide.";
+export const LAUNCH_PROMPT_TOO_LONG_MESSAGE = `Votre prompt est trop long (${PROMPT_MAX_LENGTH} caractères maximum).`;
+export const LAUNCH_MODEL_UNKNOWN_MESSAGE = "Modèle inconnu ou inactif. Choisissez un modèle dans la liste.";
+export const LAUNCH_UNPRICED_MESSAGE = "Ce modèle n'a pas de prix connu : la génération est refusée.";
+export const LAUNCH_REFERENCE_TYPE_MESSAGE = "Seules les images sont acceptées en référence.";
+export const LAUNCH_REFERENCE_COUNT_MESSAGE = `Trop de références : ${MAX_REFERENCES} maximum.`;
+/** Dedicated duplicate-slot copy — distinct from the count copy (server-callable surface). */
+export const LAUNCH_REFERENCE_DUPLICATE_MESSAGE =
+  "Chaque emplacement de référence accepte un seul fichier : retirez la référence existante avant d'en ajouter une autre.";
+export const LAUNCH_REFERENCE_SIZE_MESSAGE = `Référence trop lourde : ${Math.round(REFERENCE_MAX_BYTES / (1024 * 1024))} Mo maximum par image.`;
+export const LAUNCH_REFERENCE_SLOT_UNKNOWN_MESSAGE = "Emplacement de référence inconnu.";
+/** Worker-side copy. */
+export const GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE = "Le résultat n'a pas pu être sauvegardé.";
+export const GENERATION_TIMEOUT_MESSAGE = "La génération a pris trop de temps et a été abandonnée.";
+/** Crash-recovery copy — the stale rows the sweeper produces (distinct voices). */
+export const STALE_RUNNING_MESSAGE =
+  "La génération a été interrompue par un redémarrage du serveur et n'a pas pu aboutir.";
+export const STALE_QUEUED_MESSAGE =
+  "La génération n'a pas pu être lancée : le serveur a redémarré pendant la file d'attente.";
+/** Grid card labels/icons — closed vocabulary, one spelling. */
+export const GENERATION_STATE_LABELS: Readonly<Record<GenerationStatus, string>> = {
+  queued: "File d'attente",
+  running: "En cours",
+  completed: "Terminé",
+  failed: "Échoué",
+  cancelled: "Annulé",
+};
+const GENERATION_STATE_ICONS: Readonly<Record<GenerationStatus, string>> = {
+  queued: "⏳",
+  running: "◐",
+  completed: "✓",
+  failed: "✕",
+  cancelled: "⊘",
+};
+export const GENERATION_MONEY_REIMBURSED_LABEL = "Remboursé";
+export const GENERATION_MONEY_ESTIMATED_SUFFIX = "estimé";
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/** Rejected before any write (I/O matrix) — French message, no row, no job. */
+export class LaunchValidationError extends Error {}
+
+/** Per-parameter schema violation (AD-10) — carries the ParameterError list. */
+export class LaunchParametersError extends LaunchValidationError {
+  readonly errors: readonly ParameterError[];
+
+  constructor(message: string, errors: readonly ParameterError[]) {
+    super(message);
+    this.name = "LaunchParametersError";
+    this.errors = errors;
+  }
+}
+
+/** Ownership failure or vanished row on cancel — same behavior as not-found. */
+export class GenerationAccessError extends Error {}
+
+// ---------------------------------------------------------------------------
+// Launch input validation (pure, unit-tested matrix)
+// ---------------------------------------------------------------------------
+
+/** One reference riding a launch: bytes decoded by the action from base64. */
+export interface LaunchReferenceInput {
+  slot: ReferenceSlotId;
+  fileName: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+export interface LaunchInput {
+  prompt: string;
+  modelId: string;
+  params: Record<string, unknown>;
+  references: readonly LaunchReferenceInput[];
+}
+
+function validateLaunchReferences(references: readonly LaunchReferenceInput[]): void {
+  if (references.length > MAX_REFERENCES) {
+    throw new LaunchValidationError(LAUNCH_REFERENCE_COUNT_MESSAGE);
+  }
+  const seen = new Set<string>();
+  for (const reference of references) {
+    if (!REFERENCE_SLOTS.some((slot) => slot.id === reference.slot)) {
+      throw new LaunchValidationError(LAUNCH_REFERENCE_SLOT_UNKNOWN_MESSAGE);
+    }
+    if (seen.has(reference.slot)) {
+      throw new LaunchValidationError(LAUNCH_REFERENCE_DUPLICATE_MESSAGE);
+    }
+    seen.add(reference.slot);
+    if (!reference.contentType.startsWith("image/")) {
+      throw new LaunchValidationError(LAUNCH_REFERENCE_TYPE_MESSAGE);
+    }
+    if (reference.bytes.byteLength > REFERENCE_MAX_BYTES) {
+      throw new LaunchValidationError(LAUNCH_REFERENCE_SIZE_MESSAGE);
+    }
+  }
+}
+
+/**
+ * Pure launch validation — model row, prompt, params (unknown fields AND
+ * schema rules) and references. Throws LaunchValidationError /
+ * LaunchParametersError; `null` model means "unknown or inactive".
+ */
+export function validateLaunchInput(
+  input: Pick<LaunchInput, "prompt" | "params" | "references">,
+  model: CatalogModelRow | null,
+  schema: ParameterSchema | null,
+): void {
+  if (model === null) {
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const prompt = input.prompt.trim();
+  if (prompt.length === 0) {
+    throw new LaunchValidationError(LAUNCH_PROMPT_EMPTY_MESSAGE);
+  }
+  if (prompt.length > PROMPT_MAX_LENGTH) {
+    throw new LaunchValidationError(LAUNCH_PROMPT_TOO_LONG_MESSAGE);
+  }
+  const declaredFields = schema?.fields ?? [];
+  const unknownFields = Object.keys(input.params).filter(
+    (key) => !declaredFields.some((field) => field.id === key),
+  );
+  const parameterErrors: ParameterError[] = unknownFields.map((field) => ({
+    parameter: field,
+    message: `Paramètre invalide : « ${field} » n'est pas un paramètre de ce modèle.`,
+  }));
+  if (schema !== null) {
+    const schemaResult = validateAgainstSchema(schema, input.params);
+    if (!schemaResult.ok) parameterErrors.push(...schemaResult.errors);
+  }
+  if (parameterErrors.length > 0) {
+    throw new LaunchParametersError(parameterErrors[0]!.message, parameterErrors);
+  }
+  validateLaunchReferences(input.references);
+}
+
+// ---------------------------------------------------------------------------
+// Display helpers (the grid renders from these — never a duplicate mapping)
+// ---------------------------------------------------------------------------
+
+export function promptExcerpt(prompt: string): string {
+  const trimmed = prompt.trim();
+  if (trimmed.length <= PROMPT_EXCERPT_LENGTH) return trimmed;
+  return `${trimmed.slice(0, PROMPT_EXCERPT_LENGTH - 1)}…`;
+}
+
+export function generationStateLabel(status: GenerationStatus): string {
+  return GENERATION_STATE_LABELS[status];
+}
+
+export function generationStateIcon(status: GenerationStatus): string {
+  return GENERATION_STATE_ICONS[status];
+}
+
+/**
+ * THE one money mapping for display: real cost once provider-confirmed, the
+ * frozen estimate otherwise, « Remboursé » iff a cancelled row is unbilled
+ * (the sole displayed truth). `estimated` drives the « estimé » chip.
+ */
+export function generationMoneyLabel(
+  row: Pick<GenerationRow, "status" | "billed" | "realCost" | "estimatedCost">,
+): { label: string; estimated: boolean } {
+  if (row.status === "cancelled" && !row.billed) {
+    return { label: GENERATION_MONEY_REIMBURSED_LABEL, estimated: false };
+  }
+  if (row.realCost !== null) {
+    return { label: formatUsd(row.realCost), estimated: false };
+  }
+  return { label: formatUsd(row.estimatedCost), estimated: true };
+}
+
+/** Bucket-key extension for a content type (fallback `bin`). */
+export function extensionFor(contentType: string): string {
+  const MAP: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+  };
+  return MAP[contentType] ?? "bin";
+}
+
+// ---------------------------------------------------------------------------
+// Core launch / cancel / read paths
+// ---------------------------------------------------------------------------
+
+/** Newest active model row of ANY modality by providerModelId, or null. */
+async function findActiveModel(modelId: string): Promise<CatalogModelRow | null> {
+  const store = getCatalogStore();
+  const [images, videos] = await Promise.all([
+    store.listActiveModels("image"),
+    store.listActiveModels("video"),
+  ]);
+  return [...images, ...videos].find((model) => model.providerModelId === modelId) ?? null;
+}
+
+function providerLabel(provider: string): string {
+  return isProviderId(provider) ? PROVIDER_CATALOG[provider].label : provider;
+}
+
+/**
+ * The launch path (AD-4): validate → recompute the estimate (AD-5 sole
+ * writer) → resolve the newest active key id for the provider → upload the
+ * references to the private bucket → port.launch inserts the queued row AND
+ * enqueues the pg-boss job in ONE Postgres transaction. No row without its
+ * job, no job without its row.
+ *
+ * Accepted residual (Design Notes): the uploads precede the transaction, so a
+ * rollback can orphan reference objects on the private bucket — no operator
+ * surface exists for them and a compensation delete would add a public
+ * StoragePort.delete surface for a rare path.
+ */
+export async function launchGeneration(userId: string, input: LaunchInput): Promise<{ id: string }> {
+  const model = await findActiveModel(input.modelId);
+  const schema =
+    model !== null
+      ? getProviderModule(model.provider).getParameterSchema(model.providerModelId)
+      : null;
+  validateLaunchInput(input, model, schema);
+  const modelRow = model as CatalogModelRow;
+  if (schema === null) {
+    // A model without an adapter-exported schema has no validation authority
+    // (AD-10) — never launch it (the latent cast would crash in French-less
+    // TypeError territory).
+    throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+  }
+  const schemaRow = schema as ParameterSchema;
+
+  // Server-side recompute with the core estimator (AD-5) over the effective
+  // params (schema defaults filled server-side — never the client's estimate).
+  const params = effectiveParams(schemaRow, input.params);
+  const estimate = estimateGeneration(modelRow, params);
+  if (estimate.kind === "unpriced") {
+    throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);
+  }
+
+  const keyId = await getKeyStore().findActiveKeyIdByProvider(modelRow.provider);
+  if (keyId === null) {
+    throw new LaunchValidationError(
+      `Ajoutez une clé ${providerLabel(modelRow.provider)} pour générer.`,
+    );
+  }
+
+  const id = uuidv7();
+  // References are uploaded BEFORE the insert (files are not rows) and recorded
+  // on the row always — injection into provider params stays a recorded no-op
+  // until a synced schema declares an image-input field (2.4 deferral family).
+  const storage = getStorage();
+  const references: GenerationReferenceRecord[] = [];
+  for (const reference of input.references) {
+    const key = `references/${userId}/${id}/${reference.slot}.${extensionFor(reference.contentType)}`;
+    const { bytes } = await storage.put(key, reference.bytes, reference.contentType);
+    references.push({ slot: reference.slot, key, contentType: reference.contentType, bytes });
+  }
+
+  const command: GenerationLaunchCommand = {
+    id,
+    userId,
+    provider: modelRow.provider,
+    providerModelId: modelRow.providerModelId,
+    modelLabel: modelRow.label,
+    kind: modelRow.modality,
+    prompt: input.prompt.trim(),
+    params,
+    references,
+    keyId,
+    estimatedCost: estimate.micros,
+    pricedAt: new Date(),
+  };
+  await getGenerations().launch(command);
+  return { id };
+}
+
+/**
+ * Operator cancel. Terminal rows: idempotent no-op. Queued rows: guarded
+ * transition + the matching pg-boss job cancelled (found via the
+ * `data->>'generationId'` query). Running rows: guarded transition FIRST
+ * (the committed state is the displayed truth), then the keyId-only cancel
+ * job — the worker stops the provider task best-effort; a provider cancel
+ * failure never blocks the row transition.
+ */
+export async function cancelGeneration(userId: string, id: string): Promise<void> {
+  const port = getGenerations();
+  const row = await port.getForUser(id, userId);
+  if (!row) {
+    throw new GenerationAccessError("Génération introuvable.");
+  }
+  if (isTerminalStatus(row.status)) {
+    return;
+  }
+  await port.transition(id, { kind: "cancelled" });
+  // Branch on the ACTUAL post-transition status: a queued → running flip
+  // between the read and the guarded transition must route the stop to the
+  // worker (a pg-boss job cannot be retracted once fetched), and vice versa.
+  const after = await port.get(id);
+  const actualStatus = after?.status ?? row.status;
+  const keyId = after?.keyId ?? row.keyId;
+  if (actualStatus === "running" && (after?.providerTaskId ?? row.providerTaskId) !== null) {
+    try {
+      await getJobs().enqueueGenerationCancel({
+        generationId: id,
+        keyId,
+        providerTaskId: after?.providerTaskId ?? row.providerTaskId!,
+      });
+    } catch (error) {
+      // The row is already cancelled — a queue outage must never undo it, but
+      // the lost stop is recorded (the reconciliation sweep can still catch up).
+      log.warn("Generation-cancel job could not be enqueued (row already cancelled)", {
+        generationId: id,
+        error,
+      });
+    }
+  } else if (actualStatus === "queued") {
+    await getJobs().cancelGenerationJobs(id);
+  }
+}
+
+/** Bounded read (LIMIT 50 newest) with parallel per-request URL minting. */
+export async function listGenerationViews(userId: string): Promise<GenerationView[]> {
+  const rows = await getGenerations().listForUser(userId);
+  const storage = getStorage();
+  // One row's storage outage degrades ONE card — mint in parallel, drop the
+  // failed mints instead of failing the whole surface.
+  return Promise.all(rows.map((row) => toGenerationView(row, storage)));
+}
+
+async function toGenerationView(row: GenerationRow, storage: StoragePort): Promise<GenerationView> {
+  const money = generationMoneyLabel(row);
+  const outputs: GenerationOutputView[] = [];
+  if (row.status === "completed" && row.outputs !== null) {
+    const minted = await Promise.all(
+      row.outputs.map(async (output): Promise<GenerationOutputView | null> => {
+        try {
+          return {
+            url: await storage.signedGetUrl(output.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
+            contentType: output.contentType,
+            kind: row.kind,
+          };
+        } catch (error) {
+          log.warn("Signed URL minting failed for one output — card degraded", {
+            generationId: row.id,
+            key: output.key,
+            error,
+          });
+          return null;
+        }
+      }),
+    );
+    for (const output of minted) {
+      if (output !== null) outputs.push(output);
+    }
+  }
+  return {
+    id: row.id,
+    status: row.status,
+    stale: row.stale,
+    kind: row.kind,
+    promptExcerpt: promptExcerpt(row.prompt),
+    modelLabel: row.modelLabel,
+    moneyLabel: money.label,
+    moneyEstimated: money.estimated,
+    outputs,
+    canCancel: row.status === "queued" || row.status === "running",
+    errorMessage: row.errorMessage,
+    createdAt: row.createdAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Crash-recovery sweep (worker cadence — SWEEPER_INTERVAL_MS)
+// ---------------------------------------------------------------------------
+
+/**
+ * Closes BOTH stuck states (review pass 1):
+ *  - stuck-`running`: untouched past STUCK_RUNNING_THRESHOLD_MS → failed +
+ *    stale=true + costSource=estimated (money possibly spent never unrecorded);
+ *  - stuck-`queued`: past STUCK_QUEUED_THRESHOLD_MS with a TERMINAL
+ *    (failed/cancelled/completed) or ABSENT pg-boss generation job → failed +
+ *    stale=true + estimated; a live `created` backlog job is NEVER falsely
+ *    failed (a backlog behind the concurrency cap is legitimate). pg-boss
+ *    `expireInSeconds: 2400` is the job-level backstop that makes the
+ *    observation sound (a fetched-but-unprocessed job expires to failed).
+ *
+ * Never throws: a sweep error degrades to a logged warning and the next tick.
+ */
+export async function sweepStaleGenerations(now: Date = new Date()): Promise<void> {
+  const port: GenerationsPort = getGenerations();
+  try {
+    const staleRunning = await port.listStaleRunning(
+      new Date(now.getTime() - STUCK_RUNNING_THRESHOLD_MS),
+    );
+    for (const row of staleRunning) {
+      try {
+        await port.transition(row.id, {
+          kind: "failed",
+          code: null,
+          plainMessage: STALE_RUNNING_MESSAGE,
+          usage: null,
+          stale: true,
+        });
+        log.warn("Stuck running row swept to failed (worker presumed dead)", { generationId: row.id });
+      } catch (error) {
+        log.warn("Stale-running sweep transition failed — retried next tick", {
+          generationId: row.id,
+          error,
+        });
+      }
+    }
+  } catch (error) {
+    log.warn("Stale-running sweep read failed — retried next tick", { error });
+  }
+
+  try {
+    const staleQueued = await port.listStaleQueued(
+      new Date(now.getTime() - STUCK_QUEUED_THRESHOLD_MS),
+    );
+    for (const row of staleQueued) {
+      try {
+        const jobState = await getJobs().getGenerationJobState(row.id);
+        if (jobState === "live") continue;
+        await port.transition(row.id, {
+          kind: "failed",
+          code: null,
+          plainMessage: STALE_QUEUED_MESSAGE,
+          usage: null,
+          stale: true,
+        });
+        log.warn("Stuck queued row swept to failed (job terminal or absent)", {
+          generationId: row.id,
+          jobState,
+        });
+      } catch (error) {
+        log.warn("Stale-queued sweep failed for one row — retried next tick", {
+          generationId: row.id,
+          error,
+        });
+      }
+    }
+  } catch (error) {
+    log.warn("Stale-queued sweep read failed — retried next tick", { error });
+  }
+}

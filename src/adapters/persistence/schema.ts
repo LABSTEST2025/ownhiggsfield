@@ -14,10 +14,11 @@
  * `betterAuth` instance (src/adapters/auth/better-auth.ts) passes this schema
  * to the drizzle adapter with `usePlural: true` (house table naming).
  */
-import { sql } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  doublePrecision,
   index,
   jsonb,
   pgTable,
@@ -25,6 +26,10 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type {
+  GenerationOutputRecord,
+  GenerationReferenceRecord,
+} from "../../core/jobs/generation";
 
 export const users = pgTable(
   "users",
@@ -182,3 +187,79 @@ export const verifications = pgTable("verifications", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
+
+/**
+ * Generation rows (Story 2.5, AD-4/AD-5/AD-9) — the sole status/money truth
+ * the UI reads (through the poll endpoint and the grid); the provider is only
+ * ever touched by the worker. Conventions: snake_case plural table, UUIDv7
+ * text PK, user_id cascade, timestamptz UTC.
+ *
+ * Money columns (AD-5): `estimated_cost` is frozen at insert (server-side
+ * recompute via core estimateGeneration + `priced_at`); `real_cost` /
+ * `raw_cost_usd` / `is_byok` come ONLY from a response UsageCostReport;
+ * `billed` is true only then (cancelled rows stay 2.7 reconciliation targets);
+ * `cost_source` ∈ {provider, estimated} on every terminal row.
+ *
+ * `references` / `outputs` hold recorded bucket objects
+ * (`[{slot,key,contentType,bytes}]` / `[{key,contentType,bytes}]`) — never
+ * signed URLs, never key material (AD-9).
+ */
+export const generations = pgTable(
+  "generations",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Catalog provider id ("wavespeed" | "openrouter"). */
+    provider: text("provider").notNull(),
+    providerModelId: text("provider_model_id").notNull(),
+    /** Display label snapshot — the catalog may drift, the row never does. */
+    modelLabel: text("model_label").notNull(),
+    /** image | video | audio (closed GenerationKind vocabulary). */
+    kind: text("kind").notNull(),
+    prompt: text("prompt").notNull(),
+    params: jsonb("params").$type<Record<string, unknown>>().notNull(),
+    references: jsonb("references")
+      .$type<GenerationReferenceRecord[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** The api_key row whose plaintext the worker decrypts at job time (id only). */
+    keyId: text("key_id").notNull(),
+    providerTaskId: text("provider_task_id"),
+    /** queued | running | completed | failed | cancelled — closed machine (AD-4). */
+    status: text("status").notNull().default("queued"),
+    /** True ONLY from a response UsageCostReport — adapter classification never sets it. */
+    billed: boolean("billed").notNull().default(false),
+    /** Crash-recovery mark: the sweeper-failed rows (stuck running/queued). */
+    stale: boolean("stale").notNull().default(false),
+    /** provider | estimated — present on every terminal row (money display truth). */
+    costSource: text("cost_source"),
+    /** Frozen at insert (AD-5 sole writer); never rewritten post-launch. */
+    estimatedCost: bigint("estimated_cost", { mode: "number" }).notNull(),
+    pricedAt: timestamp("priced_at", { withTimezone: true }).notNull(),
+    realCost: bigint("real_cost", { mode: "number" }),
+    rawCostUsd: doublePrecision("raw_cost_usd"),
+    isByok: boolean("is_byok"),
+    outputs: jsonb("outputs").$type<GenerationOutputRecord[]>(),
+    /** Classified provider code, or null for internal failures (the port's contract). */
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    // Grid/poll listing: the operator's rows, newest first.
+    generationsUserCreatedAtIdx: index("generations_user_created_at_idx").on(
+      table.userId,
+      desc(table.createdAt),
+    ),
+    // Crash-recovery sweep: stuck-running / stuck-queued scans by (status, updatedAt).
+    generationsStatusUpdatedAtIdx: index("generations_status_updated_at_idx").on(
+      table.status,
+      table.updatedAt,
+    ),
+  }),
+);

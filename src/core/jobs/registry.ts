@@ -26,3 +26,31 @@ export function getJobs(): JobsPort {
   }
   return jobs;
 }
+
+/**
+ * Port registry for the generations port (Story 2.5) — same pattern. The
+ * persistence register module registers the Drizzle-backed implementation for
+ * the web AND worker processes.
+ */
+import type { GenerationsPort } from "../../ports/generations.port";
+
+const GENERATIONS_KEY = "__nova_generations__";
+
+interface GenerationsRegistryGlobal {
+  __nova_generations__?: GenerationsPort;
+}
+
+export function registerGenerations(generations: GenerationsPort): void {
+  (globalThis as GenerationsRegistryGlobal)[GENERATIONS_KEY] = generations;
+}
+
+export function getGenerations(): GenerationsPort {
+  const generations = (globalThis as GenerationsRegistryGlobal)[GENERATIONS_KEY];
+  if (!generations) {
+    throw new Error(
+      "Generations port not registered. The root layout must keep its side-effect " +
+        "import of '@/adapters/persistence/register' (scoped boundary exception, Story 2.5).",
+    );
+  }
+  return generations;
+}

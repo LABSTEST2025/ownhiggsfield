@@ -183,6 +183,28 @@ function withSessionAndKeyStoreRegisterExceptions(rule) {
 const HEXAGONAL_BOUNDARY_CALLERS_KEYS_REGISTER_ONLY =
   HEXAGONAL_BOUNDARY_CALLERS.map(withSessionAndKeyStoreRegisterExceptions);
 
+// Same two-register sandwich as the key surfaces, for the Story 2.5
+// generation surfaces (route handler + server actions execute outside the
+// render path). The provider-modules register opens too — the AD-10 schema
+// authority feeds core's launch validation. Mirrors the CALLER_EXCEPTIONS of
+// tests/architecture.test.ts.
+function withGenerationSurfaceRegisterExceptions(rule) {
+  if (!rule.group.includes("**/adapters/**")) return rule;
+  return {
+    ...rule,
+    group: [
+      ...withSessionAndKeyStoreRegisterExceptions(rule).group,
+      "!**/adapters/providers",
+      "**/adapters/providers/**",
+      "!**/adapters/providers/register",
+      "!@/adapters/providers/register",
+    ],
+  };
+}
+
+const HEXAGONAL_BOUNDARY_CALLERS_GENERATIONS_REGISTER_ONLY =
+  HEXAGONAL_BOUNDARY_CALLERS.map(withGenerationSurfaceRegisterExceptions);
+
 const eslintConfig = [
   {
     ignores: [
@@ -259,6 +281,21 @@ const eslintConfig = [
       "no-restricted-imports": [
         "error",
         { patterns: HEXAGONAL_BOUNDARY_CALLERS_KEYS_REGISTER_ONLY },
+      ],
+    },
+  },
+  {
+    // Hexagonal-boundary exception (Story 2.5): the generation route handler
+    // and server actions execute outside the render path — they register the
+    // session + key/jobs/catalog/generations/storage ports themselves via the
+    // two register modules, plus the provider modules register (schema
+    // authority). Mirrored by the CALLER_EXCEPTIONS in
+    // tests/architecture.test.ts.
+    files: ["src/app/api/generations/route.ts", "src/app/actions/generations.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: HEXAGONAL_BOUNDARY_CALLERS_GENERATIONS_REGISTER_ONLY },
       ],
     },
   },

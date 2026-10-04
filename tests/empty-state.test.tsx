@@ -23,6 +23,9 @@ vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     redirects.push(path);
   },
+  // Story 2.5: the chips client component uses useRouter().refresh() after a
+  // successful launch.
+  useRouter: () => ({ refresh: () => {} }),
 }));
 vi.mock("@/adapters/auth/register", () => ({}));
 vi.mock("@/adapters/persistence/register", () => ({}));
@@ -44,6 +47,28 @@ function makeKey(status: SafeKeyRecord["status"]): SafeKeyRecord {
 }
 
 const { registerAuthGateway } = await import("../src/core/auth/registry");
+const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerStorage } = await import("../src/core/storage/registry");
+
+// Story 2.5: Créer renders the server-state grid below the composer — the
+// ports must be registered with empty fakes for every render (no generations
+// → the grid renders nothing).
+function registerEmptyGenerationPorts() {
+  registerGenerations({
+    async launch() { throw new Error("not used"); },
+    async transition() {},
+    async get() { return null; },
+    async getForUser() { return null; },
+    async listForUser() { return []; },
+    async touch() { return null; },
+    async listStaleRunning() { return []; },
+    async listStaleQueued() { return []; },
+  });
+  registerStorage({
+    async put() { throw new Error("not used"); },
+    async signedGetUrl() { return ""; },
+  });
+}
 const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
 const { registerProvider } = await import("../src/core/providers/registry");
 const { microUsd } = await import("../src/core/shared/micro-usd");
@@ -92,6 +117,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
   it("renders the first-launch empty state when no key exists", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     listKeysMock.mockResolvedValue([]);
 
     const html = await renderCreer();
@@ -105,6 +131,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
   it("treats pending-only keys as not connected (first-launch state still)", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     listKeysMock.mockResolvedValue([makeKey("pending"), makeKey("failed")]);
 
     const html = await renderCreer();
@@ -116,6 +143,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
   it("renders the neutral placeholder when an active key is connected but the catalog is empty (Story 2.2)", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     listKeysMock.mockResolvedValue([makeKey("active")]);
     registerCatalogStore({
       replaceProviderCatalog: vi.fn(),
@@ -132,6 +160,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
   it("renders the parameter chips when an active key + synced catalog exist (Story 2.2)", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     listKeysMock.mockResolvedValue([makeKey("active")]);
     registerCatalogStore({
       replaceProviderCatalog: vi.fn(),
@@ -177,6 +206,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
   it("renders the info line when models exist but the catalog is stale (Story 2.2)", async () => {
     headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
     registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
     listKeysMock.mockResolvedValue([makeKey("active")]);
     registerCatalogStore({
       replaceProviderCatalog: vi.fn(),
@@ -198,6 +228,109 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     expect(html).toContain("Catalogue en cours de synchronisation…");
     expect(html).not.toContain("Z-Image Fixture");
     expect(html).not.toContain("Connect / Clés");
+  });
+
+  it("renders the generation grid from server state with rows (Story 2.5, UX-DR19)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
+    registerEmptyGenerationPorts();
+    // One queued row — the grid restore MUST render it from server state.
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return null;
+      },
+      async listForUser() {
+        return [
+          {
+            id: "gen-1",
+            userId: OPERATOR.id,
+            provider: "openrouter",
+            providerModelId: "openrouter/z-image-fixture",
+            modelLabel: "Z-Image Fixture",
+            kind: "image" as const,
+            prompt: "un chat astronaute",
+            params: {},
+            references: [],
+            keyId: "key-1",
+            providerTaskId: null,
+            status: "queued" as const,
+            billed: false,
+            stale: false,
+            costSource: null,
+            estimatedCost: microUsd(19_000),
+            pricedAt: new Date().toISOString(),
+            realCost: null,
+            rawCostUsd: null,
+            isByok: null,
+            outputs: null,
+            errorCode: null,
+            errorMessage: null,
+            createdAt: new Date().toISOString(),
+            startedAt: null,
+            completedAt: null,
+            updatedAt: new Date().toISOString(),
+          },
+        ];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+    });
+    registerCatalogStore({
+      replaceProviderCatalog: vi.fn(),
+      listActiveModels: vi.fn(async () => [
+        {
+          provider: "openrouter",
+          providerModelId: "openrouter/z-image-fixture",
+          label: "Z-Image Fixture",
+          modality: "image" as const,
+          priceMicroUsd: microUsd(10_000),
+        },
+      ]),
+      isCatalogStale: vi.fn(async () => false),
+    });
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task",
+        poll: async () => ({ status: "completed" as const, outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => {
+        throw new Error("web never fetches the catalog");
+      },
+      getParameterSchema: () => ({
+        fields: [
+          { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
+        ],
+      }),
+    });
+
+    const html = await renderCreer();
+    // The card renders from the row: state label + excerpt + model + Cancel.
+    expect(html).toContain("File d&#x27;attente");
+    expect(html).toContain("un chat astronaute");
+    expect(html).toContain("Z-Image Fixture");
+    expect(html).toContain("Annuler");
+    // Static restore: the GRID section carries no announcement (the composer's
+    // reference counter keeps its own aria-live — pre-existing, Story 2.4).
+    const gridSection = html.slice(html.indexOf("Vos générations"));
+    expect(gridSection).not.toContain("aria-live");
   });
 });
 

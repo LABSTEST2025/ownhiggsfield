@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 
 import { requireSession } from "@/core/auth/session";
+import { listGenerationViews } from "@/core/jobs/generation";
 import { listKeys } from "@/core/keys";
 import { isProviderId } from "@/core/providers/catalog";
 import { listActiveImageModels, isCatalogStale } from "@/core/providers/models";
 import { getProviderModule } from "@/core/providers/registry";
 import { EmptyState } from "@/components/empty-state";
+import { GenerationGrid } from "@/components/generation-grid";
 import { ParameterChips } from "@/components/parameter-chips";
 import type { ParameterSchema } from "@/ports/catalog.port";
 
@@ -67,5 +69,13 @@ export default async function CreerPage() {
     if (schema) schemas[model.providerModelId] = schema;
   }
 
-  return <ParameterChips models={registeredModels} schemas={schemas} />;
+  return (
+    <>
+      <ParameterChips models={registeredModels} schemas={schemas} />
+      {/* Story 2.5 (UX-DR19): the minimal server-state restore — exact grid
+          rendered from the generations rows at page load; running jobs are
+          static (no announcement, no live polling UI — Story 2.6). */}
+      <GenerationGrid views={await listGenerationViews(operator.id)} />
+    </>
+  );
 }

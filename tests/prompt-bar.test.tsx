@@ -1,11 +1,12 @@
 /**
- * Story 2.4 — PromptBar SSR pins (house idiom: extracted logic is
+ * Story 2.4 (+2.5) — PromptBar SSR pins (house idiom: extracted logic is
  * unit-tested in tests/reference-slots.test.ts, markup is SSR-pinned here
  * per the spec's I/O matrix): the bar as a surface band with a 1 px top
  * border, four slots in Départ → Fin → Personnage → Style order, the empty
  * visuals, the « 0 / 4 références » counter, the 13 px 2-line accent-caret
  * textarea, and the Generate button rendered AFTER the textarea (children —
- * the UX-DR18 DOM order).
+ * the UX-DR18 DOM order). Since Story 2.5 the bar is CONTROLLED — the SSR
+ * pins render it through the parent's lifted state (empty initial state).
  */
 import { describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -15,7 +16,13 @@ const { MAX_REFERENCES, REFERENCE_SLOTS } = await import("../src/core/references
 
 function renderBar(): string {
   return renderToString(
-    <PromptBar>
+    <PromptBar
+      prompt=""
+      onPromptChange={() => {}}
+      references={{ depart: null, fin: null, personnage: null, style: null }}
+      onAssign={() => {}}
+      onAccept={() => ({ assigned: true })}
+    >
       <button type="button">Générer</button>
     </PromptBar>,
   );

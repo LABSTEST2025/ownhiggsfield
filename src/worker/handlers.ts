@@ -28,7 +28,28 @@
  * job by completing it and marks the row `failed` itself. Handlers re-check
  * row existence first: a row deleted mid-flight aborts the job silently.
  */
-import { ProviderError } from "../core/errors";
+import { ProviderError, PLAIN_LANGUAGE_ERRORS } from "../core/errors";
+import {
+  GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE,
+  GENERATION_TIMEOUT_MESSAGE,
+  GENERATION_TIME_BOUND_MS,
+  extensionFor,
+  POLL_INTERVAL_IMAGE_MS,
+  POLL_INTERVAL_VIDEO_MS,
+  type GenerationOutputRecord,
+  type GenerationRow,
+} from "../core/jobs/generation";
+import { getGenerations } from "../core/jobs/registry";
+import { getStorage } from "../core/storage/registry";
+import type { GenerationsPort } from "../ports/generations.port";
+import type { StoragePort } from "../ports/storage.port";
+import type {
+  GenerationCancelJobHandler,
+  GenerationCancelJobMessage,
+  GenerationJobHandler,
+  GenerationJobMessage,
+} from "../ports/jobs.port";
+import type { ProviderOutput, ProviderPollResult } from "../ports/provider.port";
 import { getJobs } from "../core/jobs/registry";
 import { createLogger } from "../core/observability/logger";
 import { getCatalogStore } from "../core/providers/catalog-registry";
@@ -318,4 +339,381 @@ export async function bootstrapCatalogSync(
   } catch (error) {
     catalogLog.warn("Catalog bootstrap check failed — the daily cron will sync anyway", { error });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Generation handlers (Story 2.5, AD-4) — the worker owns EVERY provider call
+// and every plaintext key. The generation handler: decrypt (vault idiom) →
+// submit → row `running` → bounded poll loop (touch each poll) → outputs
+// uploaded to the bucket BEFORE `succeeded` → money mapped from the response
+// usage. Never throws (retryLimit 0); a row deleted or already terminal
+// aborts the job silently.
+// ---------------------------------------------------------------------------
+
+const generationLog = createLogger({ service: "nova-worker", bindings: { domain: "generations" } });
+
+/** French copy for an internal crash — code null (never provider_error). */
+export const GENERATION_INTERNAL_FAILURE_MESSAGE =
+  "Une erreur interne est survenue pendant la génération. Réessayez.";
+
+export interface GenerationHandlerDeps {
+  masterKey: Uint8Array;
+  /** Overridable for tests; defaults to the registered ports. */
+  store?: KeyStore;
+  port?: GenerationsPort;
+  storage?: StoragePort;
+  /** Test overrides of the core timing constants. */
+  pollIntervalImageMs?: number;
+  pollIntervalVideoMs?: number;
+  timeBoundMs?: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Download one provider output: base64 data: URL or remote URL fetch. */
+async function downloadOutput(
+  output: ProviderOutput,
+): Promise<{ body: Uint8Array; contentType: string }> {
+  if (output.url.startsWith("data:")) {
+    // The adapter contract (OpenRouter `b64_json`) produces base64 data URLs.
+    const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(output.url);
+    if (!match || match[1] === undefined || match[2] === undefined) {
+      throw new Error("unsupported data URL — cannot persist the output");
+    }
+    return {
+      body: Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0)),
+      contentType: match[1],
+    };
+  }
+  const response = await fetch(output.url, { signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) {
+    throw new Error(`output download failed with status ${response.status}`);
+  }
+  const buffer = new Uint8Array(await response.arrayBuffer());
+  const headerType = response.headers.get("content-type")?.split(";")[0]?.trim();
+  const contentType =
+    headerType && headerType !== "" ? headerType : extensionForUrl(output.url);
+  return { body: buffer, contentType };
+}
+
+/** Content-type fallback by URL extension (the header is missing). */
+function extensionForUrl(url: string): string {
+  const EXTENSION_TYPES: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    gif: "image/gif",
+    mp4: "video/mp4",
+    webm: "video/webm",
+  };
+  const extension = url.split("?")[0]?.split(".").pop()?.toLowerCase() ?? "";
+  return EXTENSION_TYPES[extension] ?? "application/octet-stream";
+}
+
+/**
+ * Downloads every output and uploads it to the bucket BEFORE the `succeeded`
+ * transition (outputs exist durably before the row reads completed — AD-4).
+ * Object key convention: generations/{userId}/{generationId}/{index}.{ext}.
+ */
+async function downloadAndUploadOutputs(
+  row: GenerationRow,
+  outputs: readonly ProviderOutput[],
+  storage: StoragePort,
+): Promise<GenerationOutputRecord[]> {
+  const records: GenerationOutputRecord[] = [];
+  for (const [index, output] of outputs.entries()) {
+    const { body, contentType } = await downloadOutput(output);
+    const key = `generations/${row.userId}/${row.id}/${index}.${extensionFor(contentType)}`;
+    const { bytes } = await storage.put(key, body, contentType);
+    records.push({ key, contentType, bytes });
+  }
+  return records;
+}
+
+/** Terminal-write helper that survives a second failure (never throws). */
+async function safeTransition(
+  port: GenerationsPort,
+  generationId: string,
+  event: Parameters<GenerationsPort["transition"]>[1],
+  jobLog: typeof generationLog,
+): Promise<void> {
+  try {
+    await port.transition(generationId, event);
+  } catch (error) {
+    jobLog.error("Terminal transition failed — row may need the stale sweep", {
+      generationId,
+      error,
+    });
+  }
+}
+
+/**
+ * The bounded poll loop. Aborts silently when the row is no longer `running`
+ * (operator cancelled mid-poll — the cancel handler owns the provider stop).
+ */
+async function pollUntilTerminal(
+  context: {
+    row: GenerationRow;
+    taskId: string;
+    key: string;
+    port: GenerationsPort;
+    storage: StoragePort;
+    deps: GenerationHandlerDeps;
+    jobLog: typeof generationLog;
+  },
+): Promise<void> {
+  const { row, taskId, key, port, storage, deps, jobLog } = context;
+  const providerPort = getProviderPort(row.provider);
+  const interval =
+    row.kind === "video"
+      ? (deps.pollIntervalVideoMs ?? POLL_INTERVAL_VIDEO_MS)
+      : (deps.pollIntervalImageMs ?? POLL_INTERVAL_IMAGE_MS);
+  const timeBoundMs = deps.timeBoundMs ?? GENERATION_TIME_BOUND_MS;
+  const deadline = Date.now() + timeBoundMs;
+
+  while (Date.now() < deadline) {
+    await sleep(interval);
+    let result: ProviderPollResult;
+    try {
+      result = await providerPort.poll(taskId, key);
+    } catch (error) {
+      if (error instanceof ProviderError) {
+        jobLog.warn("Generation poll failed — classified provider error", { code: error.code });
+        await port.transition(row.id, {
+          kind: "failed",
+          code: error.code,
+          plainMessage: error.plainMessage,
+          usage: null,
+        });
+        return;
+      }
+      throw error; // internal — the outer catch classifies with code null
+    }
+
+    if (result.status === "completed") {
+      // Upload outputs FIRST — the row only reads completed once they are
+      // durable in the bucket. A save failure keeps the money rules applied.
+      let outputs: GenerationOutputRecord[];
+      try {
+        outputs = await downloadAndUploadOutputs(row, result.outputs.outputs, storage);
+      } catch (error) {
+        jobLog.error("Output download/upload failed — row failed, money rules applied", {
+          generationId: row.id,
+          error,
+        });
+        await port.transition(row.id, {
+          kind: "failed",
+          code: null,
+          plainMessage: GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE,
+          usage: result.usageCost,
+        });
+        return;
+      }
+      await port.transition(row.id, { kind: "succeeded", outputs, usage: result.usageCost });
+      return;
+    }
+    if (result.status === "failed") {
+      // A provider-declared failure (not an exception) — classified as
+      // provider_error; the response usage still records the money.
+      await port.transition(row.id, {
+        kind: "failed",
+        code: "provider_error",
+        plainMessage: PLAIN_LANGUAGE_ERRORS.provider_error,
+        usage: result.usageCost,
+      });
+      return;
+    }
+    if (result.status === "cancelled") {
+      await port.transition(row.id, { kind: "cancelled" });
+      return;
+    }
+    // queued/running — touch the row each poll; the fresh row doubles as the
+    // abort signal (operator cancelled → the cancel handler owns the stop).
+    const touched = await port.touch(row.id);
+    if (!touched || touched.status !== "running") {
+      jobLog.info("Generation poll aborted — row no longer running", {
+        generationId: row.id,
+        status: touched?.status ?? "deleted",
+      });
+      return;
+    }
+  }
+  // In-handler bound exhausted: failed (not hung), money possibly spent
+  // stays on the row for reconciliation.
+  await port.transition(row.id, {
+    kind: "failed",
+    code: null,
+    plainMessage: GENERATION_TIMEOUT_MESSAGE,
+    usage: null,
+  });
+}
+
+export function createGenerationHandler(deps: GenerationHandlerDeps): GenerationJobHandler {
+  const store = deps.store ?? getKeyStore();
+  const port = deps.port ?? getGenerations();
+  const storage = deps.storage ?? getStorage();
+  return async (batch: GenerationJobMessage[]): Promise<void> => {
+    for (const message of batch) {
+      const { jobId, payload } = message;
+      const jobLog = generationLog.child({ jobId, generationId: payload.generationId });
+      try {
+        const row = await port.get(payload.generationId);
+        if (!row) {
+          jobLog.info("Generation job aborted — row no longer exists");
+          continue;
+        }
+        if (row.status !== "queued") {
+          jobLog.info(`Generation job aborted — row already ${row.status}`);
+          continue;
+        }
+        const record = await store.getEncryptedRecord(payload.keyId);
+        if (!record || !record.ciphertext || !record.wrappedDataKey) {
+          // Key deleted or never ingested mid-flight — a launch without its
+          // key can never submit.
+          jobLog.warn("Generation job aborted — key record missing");
+          await port.transition(row.id, {
+            kind: "failed",
+            code: "key_invalid",
+            plainMessage: PLAIN_LANGUAGE_ERRORS.key_invalid,
+            usage: null,
+          });
+          continue;
+        }
+        const dataKey = unwrapKey(deps.masterKey, record.wrappedDataKey);
+        try {
+          const key = decryptSecret(dataKey, record.ciphertext);
+          jobLog.info(
+            "Key decrypted for the generation submit",
+            vaultAccessMeta({ kind: "unwrap", keyId: payload.keyId, userId: row.userId, jobId }),
+          );
+          let taskId: string;
+          try {
+            taskId = await getProviderPort(row.provider).submit(
+              { kind: row.kind, providerModelId: row.providerModelId, params: row.params },
+              key,
+            );
+          } catch (error) {
+            if (error instanceof ProviderError) {
+              jobLog.warn("Generation submit failed — classified provider error", {
+                code: error.code,
+              });
+              await port.transition(row.id, {
+                kind: "failed",
+                code: error.code,
+                plainMessage: error.plainMessage,
+                usage: null,
+              });
+              continue;
+            }
+            throw error; // internal — outer catch
+          }
+          await port.transition(row.id, { kind: "running", providerTaskId: taskId, at: new Date() });
+          // Cancel-during-submit race: the guarded transition no-ops when the
+          // operator cancelled while the submit was in flight — stop the
+          // provider task best-effort so a submitted task never runs unrecorded.
+          const runningRow = await port.get(row.id);
+          if (!runningRow || runningRow.status !== "running") {
+            jobLog.info("Row no longer running after submit — best-effort provider stop", {
+              generationId: row.id,
+              status: runningRow?.status ?? "deleted",
+            });
+            try {
+              await getProviderPort(row.provider).cancel(taskId, key);
+            } catch (cancelError) {
+              jobLog.warn("Provider cancel failed after the cancel race", {
+                generationId: row.id,
+                cancelError,
+              });
+            }
+            continue;
+          }
+          await pollUntilTerminal({
+            row: runningRow,
+            taskId,
+            key,
+            port,
+            storage,
+            deps,
+            jobLog,
+          });
+        } finally {
+          zeroize(dataKey);
+        }
+      } catch (error) {
+        // Never throws: the internal crash is classified with code null (the
+        // port's contract — null = internal failure, never provider_error).
+        jobLog.error("Generation job crashed — internal failure", { error });
+        await safeTransition(
+          port,
+          payload.generationId,
+          {
+            kind: "failed",
+            code: null,
+            plainMessage: GENERATION_INTERNAL_FAILURE_MESSAGE,
+            usage: null,
+          },
+          jobLog,
+        );
+      }
+    }
+  };
+}
+
+/**
+ * Generation-cancel handler (Story 2.5): the row was committed `cancelled`
+ * BEFORE the job was sent — the handler decrypts the key (vault idiom) and
+ * stops the provider task best-effort. A provider cancel failure never blocks
+ * anything: the row is already terminal. Never throws.
+ */
+export function createGenerationCancelHandler(deps: {
+  masterKey: Uint8Array;
+  store?: KeyStore;
+  port?: GenerationsPort;
+}): GenerationCancelJobHandler {
+  const store = deps.store ?? getKeyStore();
+  const port = deps.port ?? getGenerations();
+  return async (batch: GenerationCancelJobMessage[]): Promise<void> => {
+    for (const message of batch) {
+      const { jobId, payload } = message;
+      const jobLog = generationLog.child({ jobId, generationId: payload.generationId });
+      try {
+        const row = await port.get(payload.generationId);
+        if (!row || row.status !== "cancelled") {
+          jobLog.info(
+            "Generation-cancel job aborted — row not cancelled (already terminal or gone)",
+            { status: row?.status ?? "deleted" },
+          );
+          continue;
+        }
+        const record = await store.getEncryptedRecord(payload.keyId);
+        if (!record || !record.ciphertext || !record.wrappedDataKey) {
+          jobLog.warn("Generation-cancel job aborted — key record missing");
+          continue;
+        }
+        const dataKey = unwrapKey(deps.masterKey, record.wrappedDataKey);
+        try {
+          const key = decryptSecret(dataKey, record.ciphertext);
+          jobLog.info(
+            "Key decrypted for the generation cancel",
+            vaultAccessMeta({ kind: "unwrap", keyId: payload.keyId, userId: row.userId, jobId }),
+          );
+          try {
+            await getProviderPort(row.provider).cancel(payload.providerTaskId, key);
+          } catch (cancelError) {
+            jobLog.warn("Provider cancel failed — the row stays cancelled", {
+              generationId: payload.generationId,
+              cancelError,
+            });
+          }
+        } finally {
+          zeroize(dataKey);
+        }
+      } catch (error) {
+        jobLog.error("Generation-cancel job crashed", { error });
+      }
+    }
+  };
 }

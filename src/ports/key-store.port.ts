@@ -80,4 +80,12 @@ export interface KeyStore {
    * surface. Only ONE key is needed for a provider-scoped catalog read.
    */
   findAnyActiveKeyByProvider(provider: string): Promise<EncryptedKeyRecord | null>;
+
+  /**
+   * Launch path (Story 2.5): the id of the most recently created `active`
+   * key row for a provider, or null when none exists. ID ONLY — the launch
+   * surface never reads vault material; the worker re-reads the full record
+   * by id at job time.
+   */
+  findActiveKeyIdByProvider(provider: string): Promise<string | null>;
 }

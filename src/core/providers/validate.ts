@@ -77,3 +77,21 @@ export function errorsByParameter(errors: readonly ParameterError[]): Record<str
   }
   return byParameter;
 }
+
+/**
+ * Effective params: kept values win, schema defaults fill the rest. Extracted
+ * from the chips component (Story 2.5): the SERVER recomputes the same
+ * effective record before the estimate/persist (AD-5 — the client value is
+ * never trusted), so one spelling lives in core and the component re-exports
+ * it.
+ */
+export function effectiveParams(
+  schema: ParameterSchema,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  for (const field of schema.fields) {
+    params[field.id] = values[field.id] ?? field.default;
+  }
+  return params;
+}

@@ -67,6 +67,7 @@ function makeKeyStore(record: EncryptedKeyRecord | null): KeyStore & {
     rename: vi.fn(async () => null),
     delete: vi.fn(async () => true),
     findAnyActiveKeyByProvider: vi.fn(async () => record),
+    findActiveKeyIdByProvider: vi.fn(async () => null),
   };
 }
 
@@ -92,6 +93,9 @@ function makeJobs(): JobsPort & {
     getBalanceJobResult: vi.fn(async () => ({ state: "pending" }) as const),
     cancelKeyJobs: vi.fn(async () => {}),
     enqueueCatalogSync: vi.fn(async () => {}),
+    enqueueGenerationCancel: vi.fn(async () => {}),
+    cancelGenerationJobs: vi.fn(async () => {}),
+    getGenerationJobState: vi.fn(async () => "absent" as const),
   };
 }
 

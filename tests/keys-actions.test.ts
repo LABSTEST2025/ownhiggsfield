@@ -47,6 +47,7 @@ function makeStore(): KeyStore {
     rename: vi.fn(async () => ({ ...RECORD, label: "Nouveau nom" })),
     delete: vi.fn(async () => true),
     findAnyActiveKeyByProvider: vi.fn(async () => null),
+    findActiveKeyIdByProvider: vi.fn(async () => null),
   };
 }
 
@@ -57,6 +58,9 @@ const jobs: JobsPort = {
   getBalanceJobResult: vi.fn(async () => ({ state: "pending" }) as const),
   cancelKeyJobs: vi.fn(async () => {}),
   enqueueCatalogSync: vi.fn(async () => {}),
+  enqueueGenerationCancel: vi.fn(async () => {}),
+  cancelGenerationJobs: vi.fn(async () => {}),
+  getGenerationJobState: vi.fn(async () => "absent" as const),
 };
 
 afterEach(() => {

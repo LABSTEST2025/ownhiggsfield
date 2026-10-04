@@ -32,9 +32,12 @@ import { startBalanceRefreshLoop } from "@/components/balance-pill";
  * non-breaking space before $): never « ≈ », never a credits unit,
  * currency always $.
  *
- * `type="button"` with NO onClick — the launch transaction arrives with
- * Story 2.5; the button is intentionally enabled-but-inert mid-epic
- * (recorded in the spec's Design Notes). No toast, no fake progress.
+ * Story 2.5: the button OWNS the launch — `onLaunch` (the chips row's wired
+ * launch) runs on click; `submitting` disables while the server action is in
+ * flight; a failed launch is surfaced with its French message (role=alert).
+ * Balance gating (2.3) is untouched: it stays the only pre-launch check, and
+ * a provider-side insufficient balance later surfaces as a failed row.
+ * No toast, no fake progress.
  */
 
 /** Display model extracted for unit pins: the I/O matrix in pure form. */
@@ -80,19 +83,36 @@ export function generateButtonModel(
 export interface GenerateButtonDisplayProps {
   estimate: EstimateResult;
   view: BalanceView | null;
+  /** Story 2.5: the wired launch (null keeps the button inert in tests). */
+  onLaunch?: () => void;
+  /** True while the server action is in flight — disabled (never a fake progress). */
+  submitting?: boolean;
+  /** Failed-launch French message surfaced as a role=alert line. */
+  error?: string | null;
 }
 
 /**
  * The presentational half, view-injected: the client button renders it from
  * the refresh loop; tests SSR-pin the full I/O matrix through it.
  */
-export function GenerateButtonDisplay({ estimate, view }: GenerateButtonDisplayProps) {
+export function GenerateButtonDisplay({
+  estimate,
+  view,
+  onLaunch,
+  submitting = false,
+  error = null,
+}: GenerateButtonDisplayProps) {
   const model = generateButtonModel(estimate, view);
   const BUTTON_CLASS =
     "flex items-center gap-2 rounded-control bg-accent px-[14px] py-[8px] text-[13px] font-semibold text-accent-text transition-opacity duration-150 disabled:opacity-60";
   return (
     <>
-      <button type="button" disabled={model.disabled} className={BUTTON_CLASS}>
+      <button
+        type="button"
+        disabled={model.disabled || submitting}
+        onClick={onLaunch}
+        className={BUTTON_CLASS}
+      >
         <span>{model.label}</span>
         {model.mono !== null && (
           <span className="font-mono opacity-75">· {model.mono}</span>
@@ -104,6 +124,12 @@ export function GenerateButtonDisplay({ estimate, view }: GenerateButtonDisplayP
           <span>Solde bas</span>
         </p>
       )}
+      {error !== null && (
+        <p role="alert" className="flex items-center gap-1.5 text-xs text-status-warning">
+          <span aria-hidden="true">⚠</span>
+          <span>{error}</span>
+        </p>
+      )}
     </>
   );
 }
@@ -111,9 +137,15 @@ export function GenerateButtonDisplay({ estimate, view }: GenerateButtonDisplayP
 export interface GenerateButtonProps {
   /** The estimate computed by the caller (pure core `estimateGeneration`). */
   estimate: EstimateResult;
+  /** Story 2.5: the wired launch (optional — absent keeps the button inert). */
+  onLaunch?: () => void;
+  /** True while the server action is in flight — disabled. */
+  submitting?: boolean;
+  /** Failed-launch French message surfaced as a role=alert line. */
+  error?: string | null;
 }
 
-export function GenerateButton({ estimate }: GenerateButtonProps) {
+export function GenerateButton({ estimate, onLaunch, submitting = false, error = null }: GenerateButtonProps) {
   // Null before the first fetch — the not-comparable branch (enabled with
   // the estimate only); the loop adopts the first view on mount.
   const [view, setView] = useState<BalanceView | null>(null);
@@ -126,5 +158,13 @@ export function GenerateButton({ estimate }: GenerateButtonProps) {
     return () => loop.stop();
   }, []);
 
-  return <GenerateButtonDisplay estimate={estimate} view={view} />;
+  return (
+    <GenerateButtonDisplay
+      estimate={estimate}
+      view={view}
+      onLaunch={onLaunch}
+      submitting={submitting}
+      error={error}
+    />
+  );
 }

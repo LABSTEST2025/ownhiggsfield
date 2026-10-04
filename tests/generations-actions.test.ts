@@ -1,0 +1,252 @@
+/**
+ * Story 2.5 — generation server actions: unauthenticated denial
+ * (SESSION_EXPIRED), LaunchValidationError/LaunchParametersError surfacing
+ * their French copy (never the generic line), unexpected failures kept
+ * generic, success returning data (+ revalidatePath), and cancel mapping
+ * GenerationAccessError (keys-actions idiom).
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const SESSION_USER = { id: "user-1", email: "operator@example.fr", name: "Opérateur", emailVerified: true, image: null };
+
+const headersMock = vi.fn();
+const revalidateMock = vi.fn();
+
+vi.mock("next/headers", () => ({
+  headers: () => headersMock(),
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: revalidateMock,
+}));
+
+vi.mock("@/adapters/auth/register", () => ({}));
+vi.mock("@/adapters/persistence/register", () => ({}));
+vi.mock("@/adapters/providers/register", () => ({}));
+
+const { registerAuthGateway } = await import("../src/core/auth/registry");
+const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
+const { registerProvider } = await import("../src/core/providers/registry");
+const { registerKeyStore } = await import("../src/core/keys/registry");
+const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerStorage } = await import("../src/core/storage/registry");
+const { microUsd } = await import("../src/core/shared/micro-usd");
+
+const MODEL = {
+  provider: "openrouter",
+  providerModelId: "openrouter/test-image",
+  label: "Test Image",
+  modality: "image" as const,
+  priceMicroUsd: microUsd(5_000_000),
+};
+
+const SCHEMA: import("../src/ports/catalog.port").ParameterSchema = {
+  fields: [
+    { id: "ratio", label: "Ratio", kind: "select" as const, options: ["1:1"], default: "1:1" },
+  ],
+};
+
+function registerHappyPorts() {
+  registerCatalogStore({
+    async replaceProviderCatalog() {},
+    async listActiveModels(modality) {
+      return modality === "image" ? [MODEL] : [];
+    },
+    async isCatalogStale() {
+      return false;
+    },
+  });
+  registerProvider("openrouter", {
+    port: {
+      id: "openrouter",
+      getBalance: async () => ({ balanceMicroUsd: null }),
+      submit: async () => "task-1",
+      poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+      cancel: async () => {},
+      getBillingRecords: async () => [],
+    },
+    fetchCatalog: async () => ({ provider: "openrouter", models: [], fetchedAt: new Date() }),
+    getParameterSchema: () => SCHEMA,
+  });
+  registerKeyStore({
+    async findActiveKeyIdByProvider() {
+      return "key-1";
+    },
+  } as never);
+  registerStorage({
+    async put(key) {
+      return { bytes: key.length };
+    },
+    async signedGetUrl(key) {
+      return `https://signed/${key}`;
+    },
+  });
+}
+
+function registerGenerationsPort() {
+  const launched: string[] = [];
+  registerGenerations({
+    async launch(command) {
+      launched.push(command.id);
+      return { id: command.id };
+    },
+    async transition() {},
+    async get() {
+      return null;
+    },
+    async getForUser() {
+      return null;
+    },
+    async listForUser() {
+      return [];
+    },
+    async touch() {
+      return null;
+    },
+    async listStaleRunning() {
+      return [];
+    },
+    async listStaleQueued() {
+      return [];
+    },
+  });
+  return launched;
+}
+
+afterEach(() => {
+  headersMock.mockReset();
+  revalidateMock.mockReset();
+});
+
+async function importActions() {
+  return import("../src/app/actions/generations");
+}
+
+describe("generation server actions (Story 2.5)", () => {
+  it("denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { launchGenerationAction, cancelGenerationAction } = await importActions();
+
+    await expect(
+      launchGenerationAction({ prompt: "x", modelId: "m", params: {}, references: [] }),
+    ).resolves.toMatchObject({ ok: false, error: "Session expirée. Reconnectez-vous." });
+    await expect(cancelGenerationAction("gen-1")).resolves.toMatchObject({ ok: false });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the core French validation copy, not the generic failure", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerationsPort();
+    const { launchGenerationAction } = await importActions();
+
+    const emptyPrompt = await launchGenerationAction({ prompt: "  ", modelId: MODEL.providerModelId, params: {}, references: [] });
+    expect(emptyPrompt.ok).toBe(false);
+    expect(emptyPrompt.error).toBe("Décrivez votre génération avant de lancer : le prompt est vide.");
+
+    const badParam = await launchGenerationAction({
+      prompt: "x",
+      modelId: MODEL.providerModelId,
+      params: { surprise: 1 },
+      references: [],
+    });
+    expect(badParam.ok).toBe(false);
+    expect(badParam.error).toContain("surprise");
+    expect(badParam.error).not.toBe("L'opération a échoué. Réessayez dans un instant.");
+  });
+
+  it("returns the id and revalidates /creer on success", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    const launched = registerGenerationsPort();
+    const { launchGenerationAction } = await importActions();
+
+    const result = await launchGenerationAction({
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        {
+          slot: "depart",
+          fileName: "ref.png",
+          contentType: "image/png",
+          base64: Buffer.from("png").toString("base64"),
+        },
+      ],
+    });
+
+    expect(result).toMatchObject({ ok: true, data: { id: expect.any(String) } });
+    expect(launched).toHaveLength(1);
+    expect(revalidateMock).toHaveBeenCalledWith("/creer");
+  });
+
+  it("keeps unexpected failures generic (no internals)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerHappyPorts();
+    registerGenerationsPort();
+    // A storage outage on the reference upload → generic retryable copy.
+    registerStorage({
+      async put() {
+        throw new Error("bucket down");
+      },
+      async signedGetUrl() {
+        return "";
+      },
+    });
+    const { launchGenerationAction } = await importActions();
+
+    const result = await launchGenerationAction({
+      prompt: "x",
+      modelId: MODEL.providerModelId,
+      params: {},
+      references: [
+        {
+          slot: "depart",
+          fileName: "ref.png",
+          contentType: "image/png",
+          base64: Buffer.from("png").toString("base64"),
+        },
+      ],
+    });
+    expect(result).toEqual({ ok: false, error: "L'opération a échoué. Réessayez dans un instant." });
+  });
+
+  it("cancel maps GenerationAccessError to its French message", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerGenerations({
+      async launch() {
+        throw new Error("not used");
+      },
+      async transition() {},
+      async get() {
+        return null;
+      },
+      async getForUser() {
+        return null;
+      },
+      async listForUser() {
+        return [];
+      },
+      async touch() {
+        return null;
+      },
+      async listStaleRunning() {
+        return [];
+      },
+      async listStaleQueued() {
+        return [];
+      },
+    });
+    const { cancelGenerationAction } = await importActions();
+
+    await expect(cancelGenerationAction("gone")).resolves.toEqual({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+  });
+});

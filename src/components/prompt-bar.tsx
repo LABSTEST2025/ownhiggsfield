@@ -16,6 +16,7 @@ import {
   REFERENCE_SLOTS,
   type ReferenceSlotId,
 } from "@/core/references/slots";
+import { PROMPT_MAX_LENGTH } from "@/core/jobs/generation";
 
 /**
  * Prompt bar (Story 2.4, UX-DR8 / DESIGN.md §Prompt bar): Créer's last
@@ -24,25 +25,25 @@ import {
  * multi-line prompt textarea and the Generate button (passed as `children`
  * so DOM/tab order becomes chips → slots → textarea → Generate, UX-DR18).
  *
- * Slots accept an image through ALL three paths: drag-drop, paste and the
- * « + Ajouter » file picker (the keyboard path). Acceptance is the pure core
- * decision (`acceptReference`) — wrong type rejects with the French
- * explanation at the slot (icon + text, aria-describedby from the focusable
- * slot), untargeted paste with no free slot rejects with the count
- * explanation near the slots. An explicitly targeted occupied slot is
- * replaced (targeting wins; the old object URL is revoked).
+ * Story 2.5: the bar is CONTROLLED — prompt + references are lifted to the
+ * chips row (the launch needs to collect them); the bar receives the state
+ * plus change callbacks and renders the {file, url} records the parent owns.
+ * Rejections stay LOCAL (type at the slot, count near the slots — the pure
+ * core decision `acceptReference`); the byte cap and duplicate-slot rules are
+ * enforced server-side at launch (core, French errors).
  *
- * References stay client-side (`File` + object-URL thumbnails): no upload,
- * no launch path — Story 2.5 owns attaching them to the enqueue and lifting
- * this state. Object URLs are revoked on replace and on unmount.
+ * Slots accept an image through ALL three paths: drag-drop, paste and the
+ * « + Ajouter » file picker (the keyboard path). An explicitly targeted
+ * occupied slot is replaced (targeting wins).
  */
 
-interface SlotReference {
+/** One lifted reference: the parent owns the File and its object URL. */
+export interface PromptBarReference {
   readonly file: File;
   readonly url: string;
 }
 
-type SlotReferences = Record<ReferenceSlotId, SlotReference | null>;
+export type PromptBarReferences = Record<ReferenceSlotId, PromptBarReference | null>;
 
 /** Rejection state: `type` renders at the slot, `count` near the slots. */
 interface Rejection {
@@ -50,7 +51,7 @@ interface Rejection {
   readonly reason: "type" | "count";
 }
 
-const EMPTY_REFERENCES: SlotReferences = {
+const EMPTY_REFERENCES: PromptBarReferences = {
   depart: null,
   fin: null,
   personnage: null,
@@ -89,9 +90,37 @@ export function filesFromTransfer(transfer: DataTransfer | null): File[] {
   return transfer === null ? [] : Array.from(transfer.files);
 }
 
-export function PromptBar({ children }: PromptBarProps) {
-  const [references, setReferences] = useState<SlotReferences>(EMPTY_REFERENCES);
-  const [prompt, setPrompt] = useState("");
+export interface PromptBarProps {
+  /** Lifted prompt (chips-row state). */
+  prompt: string;
+  onPromptChange: (prompt: string) => void;
+  /** Lifted references (chips-row state, object URLs owned by the parent). */
+  references: PromptBarReferences;
+  /** Targeted assign/replace (drop/paste/pick on a slot — targeting wins). */
+  onAssign: (slotId: ReferenceSlotId, file: File) => void;
+  /**
+   * Untargeted accept (paste/drop with no slot focus): the PARENT routes to
+   * its first empty slot — its synchronous mirror sees the just-assigned
+   * slots within one multi-file event (the props would be stale). The typed
+   * outcome drives the bar's local rejection (type at the first empty slot,
+   * count near the slots).
+   */
+  onAccept: (
+    file: File,
+  ) =>
+    | { assigned: true }
+    | { assigned: false; target: ReferenceSlotId | "bar"; reason: "type" | "count" };
+  children?: ReactNode;
+}
+
+export function PromptBar({
+  children,
+  prompt,
+  onPromptChange,
+  references,
+  onAssign,
+  onAccept,
+}: PromptBarProps) {
   const [rejection, setRejection] = useState<Rejection | null>(null);
   const [dropTarget, setDropTarget] = useState<ReferenceSlotId | null>(null);
 
@@ -109,39 +138,15 @@ export function PromptBar({ children }: PromptBarProps) {
     };
   }, []);
 
-  // Object-URL lifecycle: created on accept, revoked on replace and on
-  // unmount (never leaked) — kept in a ref so the cleanup sees the last set.
-  const urlsRef = useRef<Partial<Record<ReferenceSlotId, string>>>({});
   const inputsRef = useRef<Partial<Record<ReferenceSlotId, HTMLInputElement | null>>>({});
-  // Synchronous mirror of `references`: several files can be handled within
-  // ONE event (multi-file drop) — the React state is stale between them, the
-  // mirror is not (empty-slot lookup must see the just-assigned slots).
-  const referencesRef = useRef<SlotReferences>(EMPTY_REFERENCES);
-
-  useEffect(() => {
-    const urls = urlsRef.current;
-    return () => {
-      for (const url of Object.values(urls)) {
-        if (url) URL.revokeObjectURL(url);
-      }
-    };
-  }, []);
-
-  const assign = (slotId: ReferenceSlotId, file: File) => {
-    const previous = urlsRef.current[slotId];
-    if (previous) URL.revokeObjectURL(previous);
-    const url = URL.createObjectURL(file);
-    urlsRef.current[slotId] = url;
-    referencesRef.current = { ...referencesRef.current, [slotId]: { file, url } };
-    setReferences((current) => ({ ...current, [slotId]: { file, url } }));
-    setRejection(null);
-  };
 
   /**
    * One incoming file through any path. Explicit target (drop/paste/pick on
    * a slot): type check only — an occupied slot is replaced (targeting
-   * wins). Untargeted (paste on the textarea/bar): first empty slot, else
-   * the count rejection near the slots — no slot changes.
+   * wins). Untargeted (paste on the textarea/bar): the PARENT routes to the
+   * first empty slot and returns the typed outcome (accept, type rejection
+   * at the first empty slot, count rejection near the slots — no slot
+   * changes from the bar).
    */
   const handleFile = (file: File, slotId: ReferenceSlotId | null) => {
     if (slotId !== null) {
@@ -150,23 +155,12 @@ export function PromptBar({ children }: PromptBarProps) {
         setRejection({ target: slotId, reason: decision.reason });
         return;
       }
-      assign(slotId, file);
+      onAssign(slotId, file);
+      setRejection(null);
       return;
     }
-    const empty = REFERENCE_SLOTS.find((slot) => referencesRef.current[slot.id] === null);
-    // The core contract decides: occupied (no free slot) → count rejection
-    // near the slots; wrong type → type rejection at the first empty slot.
-    const decision = acceptReference({ contentType: file.type }, empty === undefined);
-    if (decision.kind === "reject") {
-      setRejection(
-        decision.reason === "count"
-          ? { target: "bar", reason: "count" }
-          : { target: empty?.id ?? "bar", reason: "type" },
-      );
-      return;
-    }
-    // An accept implies occupied was false, so a free slot exists.
-    if (empty !== null && empty !== undefined) assign(empty.id, file);
+    const outcome = onAccept(file);
+    setRejection(outcome.assigned ? null : { target: outcome.target, reason: outcome.reason });
   };
 
   const filledCount = REFERENCE_SLOTS.filter((slot) => references[slot.id] !== null).length;
@@ -328,7 +322,10 @@ export function PromptBar({ children }: PromptBarProps) {
           aria-describedby={rejection !== null && rejection.target === "bar" ? BAR_REJECTION_ID : undefined}
           className={PROMPT_CLASS}
           value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
+          // The client mirror of the core cap — the server stays the authority;
+          // this only avoids a doomed round trip.
+          maxLength={PROMPT_MAX_LENGTH}
+          onChange={(event) => onPromptChange(event.target.value)}
           onPaste={(event: ClipboardEvent<HTMLTextAreaElement>) => {
             const [first, ...rest] = filesFromTransfer(event.clipboardData);
             if (first) {
@@ -347,12 +344,4 @@ export function PromptBar({ children }: PromptBarProps) {
       </div>
     </div>
   );
-}
-
-export interface PromptBarProps {
-  /**
-   * The bar's trailing content — Créer passes the existing GenerateButton
-   * so the DOM/tab order becomes chips → slots → textarea → Generate.
-   */
-  children?: ReactNode;
 }

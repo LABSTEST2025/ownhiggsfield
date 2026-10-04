@@ -1,0 +1,562 @@
+/**
+ * Story 2.5 — generation core policy (closed machine, money rules, launch
+ * validation, display mappings) and the core launch path over fake ports:
+ * server-side estimate recompute (AD-5), reference recording with bucket keys,
+ * key resolution, and the French rejections of the I/O matrix.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { microUsd } from "../src/core/shared/micro-usd";
+import type { CatalogModelRow, ParameterSchema } from "../src/ports/catalog.port";
+import type { StoragePort } from "../src/ports/storage.port";
+import type {
+  GenerationLaunchCommand,
+  GenerationTransitionEvent,
+  GenerationsPort,
+} from "../src/ports/generations.port";
+import type { GenerationRow } from "../src/core/jobs/generation";
+
+const MODEL: CatalogModelRow = {
+  provider: "openrouter",
+  providerModelId: "openrouter/test-image",
+  label: "Test Image",
+  modality: "image",
+  priceMicroUsd: microUsd(5_000_000),
+};
+
+const SCHEMA: ParameterSchema = {
+  fields: [
+    { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
+    { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+  ],
+};
+
+function pngReference(slot: "depart" | "fin" = "depart") {
+  return {
+    slot,
+    fileName: "ref.png",
+    contentType: "image/png",
+    bytes: new Uint8Array([1, 2, 3]),
+  };
+}
+
+const {
+  canTransition,
+  statusesThatCanTransitionTo,
+  isTerminalStatus,
+  moneyFromUsage,
+  validateLaunchInput,
+  LaunchValidationError,
+  LaunchParametersError,
+  promptExcerpt,
+  generationStateLabel,
+  generationStateIcon,
+  generationMoneyLabel,
+  extensionFor,
+  launchGeneration,
+  cancelGeneration,
+  sweepStaleGenerations,
+  STALE_RUNNING_MESSAGE,
+  STALE_QUEUED_MESSAGE,
+  LAUNCH_REFERENCE_DUPLICATE_MESSAGE,
+  LAUNCH_REFERENCE_COUNT_MESSAGE,
+} = await import("../src/core/jobs/generation");
+
+const { registerProvider } = await import("../src/core/providers/registry");
+const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
+const { registerKeyStore } = await import("../src/core/keys/registry");
+const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerStorage } = await import("../src/core/storage/registry");
+const { registerJobs } = await import("../src/core/jobs/registry");
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the closed status machine (ONE encoding)", () => {
+  it("allows the happy path and the cancel/failed branches — including queued → failed", () => {
+    expect(canTransition("queued", "running")).toBe(true);
+    expect(canTransition("queued", "cancelled")).toBe(true);
+    // A submit that never reached `running` (ProviderError, key_invalid,
+    // internal crash) and the stuck-queued sweep land the row failed — the
+    // I/O matrix pins "row queued → submit ProviderError → row failed".
+    expect(canTransition("queued", "failed")).toBe(true);
+    expect(canTransition("running", "completed")).toBe(true);
+    expect(canTransition("running", "failed")).toBe(true);
+    expect(canTransition("running", "cancelled")).toBe(true);
+  });
+
+  it("forbids queued → completed and every terminal escape", () => {
+    expect(canTransition("queued", "completed")).toBe(false);
+    expect(canTransition("completed", "failed")).toBe(false);
+    expect(canTransition("failed", "running")).toBe(false);
+    expect(canTransition("cancelled", "running")).toBe(false);
+    for (const terminal of ["completed", "failed", "cancelled"] as const) {
+      expect(isTerminalStatus(terminal)).toBe(true);
+    }
+    expect(isTerminalStatus("running")).toBe(false);
+  });
+
+  it("derives the adapter guard sources from the table (never a hand-copied list)", () => {
+    expect(statusesThatCanTransitionTo("running")).toEqual(["queued"]);
+    expect(statusesThatCanTransitionTo("completed")).toEqual(["running"]);
+    expect(statusesThatCanTransitionTo("failed")).toEqual(["queued", "running"]);
+    expect(statusesThatCanTransitionTo("cancelled")).toEqual(["queued", "running"]);
+  });
+});
+
+describe("the money mapping (AD-5/AD-6 — the single billed/costSource writer)", () => {
+  it("usage present → provider-confirmed real cost, billed true", () => {
+    expect(
+      moneyFromUsage({ costMicroUsd: microUsd(12_400_000), rawCostUsd: 12.4, isByok: true }),
+    ).toEqual({
+      realCost: microUsd(12_400_000),
+      rawCostUsd: 12.4,
+      isByok: true,
+      costSource: "provider",
+      billed: true,
+    });
+  });
+
+  it("usage absent → estimate stays the displayed truth, billed false", () => {
+    expect(moneyFromUsage(null)).toEqual({
+      realCost: null,
+      rawCostUsd: null,
+      isByok: null,
+      costSource: "estimated",
+      billed: false,
+    });
+  });
+});
+
+describe("launch validation (French, pre-write)", () => {
+  it("rejects an unknown/inactive model", () => {
+    expect(() => validateLaunchInput({ prompt: "x", params: {}, references: [] }, null, null)).toThrow(
+      new LaunchValidationError("Modèle inconnu ou inactif. Choisissez un modèle dans la liste."),
+    );
+  });
+
+  it("rejects an empty prompt and an over-long prompt", () => {
+    expect(() =>
+      validateLaunchInput({ prompt: "   ", params: {}, references: [] }, MODEL, SCHEMA),
+    ).toThrow(LaunchValidationError);
+    expect(() =>
+      validateLaunchInput({ prompt: "   ", params: {}, references: [] }, MODEL, SCHEMA),
+    ).toThrow("le prompt est vide");
+    const long = "a".repeat(8001);
+    expect(() => validateLaunchInput({ prompt: long, params: {}, references: [] }, MODEL, SCHEMA)).toThrow(
+      "8000 caractères maximum",
+    );
+  });
+
+  it("rejects an unknown field and an out-of-range value with per-parameter French messages", () => {
+    const unknown = () =>
+      validateLaunchInput({ prompt: "x", params: { surprise: 1 }, references: [] }, MODEL, SCHEMA);
+    expect(unknown).toThrow(LaunchParametersError);
+    expect(unknown).toThrow("« surprise » n'est pas un paramètre de ce modèle");
+
+    const outOfRange = () =>
+      validateLaunchInput({ prompt: "x", params: { output_count: 9 }, references: [] }, MODEL, SCHEMA);
+    expect(outOfRange).toThrow(LaunchParametersError);
+    expect(outOfRange).toThrow("entre 1 et 4");
+  });
+
+  it.each([
+    { label: "wrong type", reference: { slot: "depart", fileName: "x.txt", contentType: "text/plain", bytes: new Uint8Array([1]) }, message: "Seules les images sont acceptées" },
+    { label: "too many", references: [pngReference("depart"), pngReference("fin"), { ...pngReference(), slot: "personnage" as const }, { ...pngReference(), slot: "style" as const }, pngReference()], message: LAUNCH_REFERENCE_COUNT_MESSAGE },
+  ])("rejects $label references in French", ({ reference, references, message }) => {
+    const input = {
+      prompt: "x",
+      params: {},
+      references: (references ?? [reference]) as never,
+    };
+    expect(() => validateLaunchInput(input, MODEL, SCHEMA)).toThrow(message);
+  });
+
+  it("rejects a duplicate slot with the DEDICATED copy (distinct from the count copy)", () => {
+    const run = () =>
+      validateLaunchInput(
+        { prompt: "x", params: {}, references: [pngReference("depart"), pngReference("depart")] },
+        MODEL,
+        SCHEMA,
+      );
+    expect(run).toThrow(LAUNCH_REFERENCE_DUPLICATE_MESSAGE);
+    expect(LAUNCH_REFERENCE_DUPLICATE_MESSAGE).not.toBe(LAUNCH_REFERENCE_COUNT_MESSAGE);
+  });
+
+  it("rejects a reference over the named byte cap", () => {
+    const heavy = { slot: "depart" as const, fileName: "big.png", contentType: "image/png", bytes: new Uint8Array(10 * 1024 * 1024 + 1) };
+    expect(() => validateLaunchInput({ prompt: "x", params: {}, references: [heavy] }, MODEL, SCHEMA)).toThrow(
+      "10 Mo maximum",
+    );
+  });
+});
+
+describe("display mappings", () => {
+  it("promptExcerpt caps at ~80 chars with an ellipsis", () => {
+    expect(promptExcerpt("  court ")).toBe("court");
+    const long = "b".repeat(200);
+    const excerpt = promptExcerpt(long);
+    expect(excerpt.length).toBe(80);
+    expect(excerpt.endsWith("…")).toBe(true);
+  });
+
+  it("state labels and icons are French, per closed status", () => {
+    expect(generationStateLabel("queued")).toBe("File d'attente");
+    expect(generationStateLabel("running")).toBe("En cours");
+    expect(generationStateLabel("completed")).toBe("Terminé");
+    expect(generationStateLabel("failed")).toBe("Échoué");
+    expect(generationStateLabel("cancelled")).toBe("Annulé");
+    for (const status of ["queued", "running", "completed", "failed", "cancelled"] as const) {
+      expect(generationStateIcon(status).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("generationMoneyLabel: real cost, estimate + estimé chip, Remboursé iff unbilled cancel", () => {
+    const row = {
+      status: "completed" as const,
+      billed: true,
+      realCost: microUsd(4_000_000),
+      estimatedCost: microUsd(5_000_000),
+    };
+    expect(generationMoneyLabel(row).label).toMatch(/^4\s\$$/);
+    expect(generationMoneyLabel(row).estimated).toBe(false);
+    expect(
+      generationMoneyLabel({ ...row, realCost: null, billed: false }),
+    ).toEqual({ label: expect.stringMatching(/^5\s\$$/), estimated: true });
+    expect(
+      generationMoneyLabel({ ...row, status: "cancelled" as const, billed: false }),
+    ).toEqual({ label: "Remboursé", estimated: false });
+    // A billed cancel is NOT « Remboursé » — the cost stays the displayed truth.
+    expect(
+      generationMoneyLabel({ ...row, status: "cancelled" as const, billed: true, realCost: microUsd(4_000_000) }),
+    ).toEqual({ label: expect.stringMatching(/^4\s\$$/), estimated: false });
+  });
+
+  it("extensionFor maps content types with a bin fallback", () => {
+    expect(extensionFor("image/png")).toBe("png");
+    expect(extensionFor("video/mp4")).toBe("mp4");
+    expect(extensionFor("image/unknown")).toBe("bin");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// launchGeneration / cancelGeneration / sweepStaleGenerations over fake ports
+// ---------------------------------------------------------------------------
+
+function makeGenerationsPort(): GenerationsPort & {
+  commands: GenerationLaunchCommand[];
+  events: { id: string; event: GenerationTransitionEvent }[];
+  rows: Map<string, GenerationRow>;
+} {
+  const rows = new Map<string, GenerationRow>();
+  return {
+    commands: [],
+    events: [],
+    rows,
+    async launch(command) {
+      this.commands.push(command);
+      return { id: command.id };
+    },
+    async transition(id, event) {
+      // Records only — the real adapter writes a DB row; tests drive `get`
+      // state explicitly.
+      this.events.push({ id, event });
+    },
+    async get(id) {
+      return rows.get(id) ?? null;
+    },
+    async getForUser(id, userId) {
+      const row = rows.get(id);
+      return row && row.userId === userId ? row : null;
+    },
+    async listForUser() {
+      return [...rows.values()];
+    },
+    async touch() {
+      return null;
+    },
+    async listStaleRunning() {
+      return [];
+    },
+    async listStaleQueued() {
+      return [];
+    },
+  };
+}
+
+function makeStorage() {
+  const puts: { key: string; body: Uint8Array; contentType: string }[] = [];
+  const storage: StoragePort = {
+    async put(key, body, contentType) {
+      puts.push({ key, body, contentType });
+      return { bytes: body.byteLength };
+    },
+    async signedGetUrl(key) {
+      return `https://signed/${key}`;
+    },
+  };
+  return { storage, puts };
+}
+
+function registerCatalog() {
+  registerCatalogStore({
+    async replaceProviderCatalog() {},
+    async listActiveModels(modality) {
+      return modality === "image" ? [MODEL] : [];
+    },
+    async isCatalogStale() {
+      return false;
+    },
+  });
+}
+
+function registerProviderModule() {
+  registerProvider("openrouter", {
+    port: {
+      id: "openrouter",
+      getBalance: async () => ({ balanceMicroUsd: null }),
+      submit: async () => "task-1",
+      poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+      cancel: async () => {},
+      getBillingRecords: async () => [],
+    },
+    fetchCatalog: async () => ({ provider: "openrouter", models: [], fetchedAt: new Date() }),
+    getParameterSchema: () => SCHEMA,
+  });
+}
+
+function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
+  return {
+    id: "gen-1",
+    userId: "user-1",
+    provider: "openrouter",
+    providerModelId: MODEL.providerModelId,
+    modelLabel: MODEL.label,
+    kind: "image",
+    prompt: "un chat",
+    params: {},
+    references: [],
+    keyId: "key-1",
+    providerTaskId: "task-1",
+    status: "queued",
+    billed: false,
+    stale: false,
+    costSource: null,
+    estimatedCost: microUsd(5_000_000),
+    pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
+    realCost: null,
+    rawCostUsd: null,
+    isByok: null,
+    outputs: null,
+    errorCode: null,
+    errorMessage: null,
+    createdAt: new Date("2026-10-04T10:00:00Z").toISOString(),
+    startedAt: null,
+    completedAt: null,
+    updatedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
+    ...overrides,
+  };
+}
+
+describe("launchGeneration (core launch path)", () => {
+  it("rejects with the no-active-key French copy before any write", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({
+      async findActiveKeyIdByProvider() {
+        return null;
+      },
+    } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    await expect(
+      launchGeneration("user-1", { prompt: "un chat", modelId: MODEL.providerModelId, params: {}, references: [] }),
+    ).rejects.toThrow("Ajoutez une clé OpenRouter pour générer.");
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("freezes the RECOMPUTED estimate and records the uploaded references (happy path)", async () => {
+    registerCatalog();
+    registerProviderModule();
+    registerKeyStore({
+      async findActiveKeyIdByProvider() {
+        return "key-1";
+      },
+    } as never);
+    const { storage, puts } = makeStorage();
+    registerStorage(storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    const { id } = await launchGeneration("user-1", {
+      prompt: "  un chat  ",
+      modelId: MODEL.providerModelId,
+      // The client's (never-persisted) values: defaults fill the rest server-side.
+      params: { output_count: 2 },
+      references: [pngReference()],
+    });
+
+    expect(port.commands).toHaveLength(1);
+    const command = port.commands[0]!;
+    expect(command.id).toBe(id);
+    expect(command.estimatedCost).toBe(microUsd(10_000_000)); // 2 × 5,00 $ — server recompute
+    expect(command.pricedAt).toBeInstanceOf(Date);
+    expect(command.prompt).toBe("un chat");
+    expect(command.params).toEqual({ ratio: "1:1", output_count: 2 });
+    expect(command.keyId).toBe("key-1");
+    expect(command.kind).toBe("image");
+    expect(command.references).toEqual([
+      { slot: "depart", key: `references/user-1/${id}/depart.png`, contentType: "image/png", bytes: 3 },
+    ]);
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.key).toBe(`references/user-1/${id}/depart.png`);
+  });
+
+  it("rejects an unpriced model (estimate tolerance, never a free generation)", async () => {
+    registerCatalog();
+    registerProviderModule();
+    const unpricedModel = { ...MODEL, priceMicroUsd: null };
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? [unpricedModel] : [];
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    await expect(
+      launchGeneration("user-1", { prompt: "x", modelId: MODEL.providerModelId, params: {}, references: [] }),
+    ).rejects.toThrow("prix connu");
+    expect(port.commands).toHaveLength(0);
+  });
+});
+
+describe("cancelGeneration", () => {
+  it("maps a foreign/vanished row to GenerationAccessError", async () => {
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    await expect(cancelGeneration("user-1", "gone")).rejects.toThrow("Génération introuvable.");
+  });
+
+  it("a terminal row is an idempotent no-op (no cancel job, no transition)", async () => {
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "completed" }));
+    registerGenerations(port);
+    const jobs = {
+      enqueueGenerationCancel: vi.fn(async () => {}),
+      cancelGenerationJobs: vi.fn(async () => {}),
+      getGenerationJobState: vi.fn(async () => "absent" as const),
+    };
+    registerJobs(jobs as never);
+
+    await cancelGeneration("user-1", "gen-1");
+    expect(port.events).toHaveLength(0);
+    expect(jobs.enqueueGenerationCancel).not.toHaveBeenCalled();
+    expect(jobs.cancelGenerationJobs).not.toHaveBeenCalled();
+  });
+
+  it("a queued row transitions cancelled then cancels the matching pg-boss job", async () => {
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "queued" }));
+    registerGenerations(port);
+    const jobs = {
+      enqueueGenerationCancel: vi.fn(async () => {}),
+      cancelGenerationJobs: vi.fn(async () => {}),
+      getGenerationJobState: vi.fn(async () => "absent" as const),
+    };
+    registerJobs(jobs as never);
+
+    await cancelGeneration("user-1", "gen-1");
+    expect(port.events).toEqual([{ id: "gen-1", event: { kind: "cancelled" } }]);
+    expect(jobs.cancelGenerationJobs).toHaveBeenCalledWith("gen-1");
+    expect(jobs.enqueueGenerationCancel).not.toHaveBeenCalled();
+  });
+
+  it("a running row transitions cancelled FIRST, then enqueues the keyId-only stop", async () => {
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "running", providerTaskId: "task-1" }));
+    registerGenerations(port);
+    const jobs = {
+      enqueueGenerationCancel: vi.fn(async () => {}),
+      cancelGenerationJobs: vi.fn(async () => {}),
+      getGenerationJobState: vi.fn(async () => "absent" as const),
+    };
+    registerJobs(jobs as never);
+
+    await cancelGeneration("user-1", "gen-1");
+    expect(port.events[0]).toEqual({ id: "gen-1", event: { kind: "cancelled" } });
+    expect(jobs.enqueueGenerationCancel).toHaveBeenCalledTimes(1);
+    expect(jobs.enqueueGenerationCancel).toHaveBeenCalledWith({
+      generationId: "gen-1",
+      keyId: "key-1",
+      providerTaskId: "task-1",
+    });
+  });
+});
+
+describe("sweepStaleGenerations (crash recovery)", () => {
+  it("moves a stuck running row to failed + stale + estimated", async () => {
+    const port = makeGenerationsPort();
+    port.listStaleRunning = async () => [row({ status: "running" })];
+    registerGenerations(port);
+
+    await sweepStaleGenerations(new Date("2026-10-04T12:00:00Z"));
+
+    expect(port.events).toHaveLength(1);
+    const event = port.events[0]!.event as Extract<GenerationTransitionEvent, { kind: "failed" }>;
+    expect(event.kind).toBe("failed");
+    expect(event.stale).toBe(true);
+    expect(event.usage).toBeNull();
+    expect(event.plainMessage).toBe(STALE_RUNNING_MESSAGE);
+    expect(event.code).toBeNull();
+  });
+
+  it.each([
+    { jobState: "terminal" as const, spared: false },
+    { jobState: "absent" as const, spared: false },
+    { jobState: "live" as const, spared: true },
+  ])("stuck queued with a $jobState pg-boss job → $spared ? spared : swept", async ({ jobState, spared }) => {
+    const port = makeGenerationsPort();
+    port.listStaleQueued = async () => [row({ status: "queued" })];
+    registerGenerations(port);
+    const jobs = {
+      enqueueGenerationCancel: vi.fn(async () => {}),
+      cancelGenerationJobs: vi.fn(async () => {}),
+      getGenerationJobState: vi.fn(async () => jobState),
+    };
+    registerJobs(jobs as never);
+
+    await sweepStaleGenerations(new Date("2026-10-04T12:00:00Z"));
+
+    if (spared) {
+      expect(port.events).toHaveLength(0);
+    } else {
+      expect(port.events).toHaveLength(1);
+      const event = port.events[0]!.event as Extract<GenerationTransitionEvent, { kind: "failed" }>;
+      expect(event.stale).toBe(true);
+      expect(event.plainMessage).toBe(STALE_QUEUED_MESSAGE);
+      expect(event.usage).toBeNull();
+    }
+  });
+
+  it("never throws when the sweep itself fails (degrades to the next tick)", async () => {
+    const port = makeGenerationsPort();
+    port.listStaleRunning = async () => {
+      throw new Error("db down");
+    };
+    port.listStaleQueued = async () => {
+      throw new Error("db down");
+    };
+    registerGenerations(port);
+    await expect(sweepStaleGenerations()).resolves.toBeUndefined();
+  });
+});

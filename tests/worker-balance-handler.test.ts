@@ -48,6 +48,7 @@ function makeStore(record: EncryptedKeyRecord | null): KeyStore {
     rename: vi.fn(async () => null),
     delete: vi.fn(async () => true),
     findAnyActiveKeyByProvider: vi.fn(async () => null),
+    findActiveKeyIdByProvider: vi.fn(async () => null),
   };
 }
 

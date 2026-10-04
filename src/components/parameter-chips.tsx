@@ -1,13 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { estimateGeneration } from "@/core/cost/estimate";
 import { isProviderId, PROVIDER_CATALOG } from "@/core/providers/catalog";
-import { errorsByParameter, validateAgainstSchema } from "@/core/providers/validate";
+import {
+  errorsByParameter,
+  effectiveParams,
+  validateAgainstSchema,
+} from "@/core/providers/validate";
+import { acceptReference, REFERENCE_SLOTS, type ReferenceSlotId } from "@/core/references/slots";
 
+import { launchGenerationAction } from "@/app/actions/generations";
 import { GenerateButton } from "@/components/generate-button";
-import { PromptBar } from "@/components/prompt-bar";
+import {
+  PromptBar,
+  type PromptBarReferences,
+} from "@/components/prompt-bar";
 import type {
   CatalogModelRow,
   ParameterField,
@@ -34,8 +44,14 @@ import type {
  * slots (drag-drop AND paste AND « + Ajouter » picker, UX-DR8), the
  * multi-line prompt textarea, and the button INSIDE the bar (passed as the
  * bar's `children`) so DOM/tab order becomes chips → slots → textarea →
- * Generate (UX-DR18). References stay client-side; the launch path arrives
- * with Story 2.5.
+ * Generate (UX-DR18).
+ *
+ * Story 2.5: the chips row OWNS the launch — prompt + references are lifted
+ * from the PromptBar (now controlled), the object URLs are created/revoked
+ * here, and the wired launch collects prompt, File[] references, modelId and
+ * the effective params into `launchGenerationAction`; a success clears the
+ * bar and calls `router.refresh()` so the server grid re-renders. Submitting
+ * disables the button; a failed launch is surfaced with its French message.
  */
 
 export interface ParameterChipsProps {
@@ -83,17 +99,10 @@ function rangeOptions(min: number, max: number): string[] {
   return options;
 }
 
-/** Effective params validated: kept values win, schema defaults fill the rest. */
-export function effectiveParams(
-  schema: ParameterSchema,
-  values: Record<string, unknown>,
-): Record<string, unknown> {
-  const params: Record<string, unknown> = {};
-  for (const field of schema.fields) {
-    params[field.id] = values[field.id] ?? field.default;
-  }
-  return params;
-}
+/** Effective params validated: kept values win, schema defaults fill the rest.
+    Implementation lives in core (src/core/providers/validate.ts) since Story
+    2.5 — the server recomputes the same record before the estimate/persist. */
+export { effectiveParams };
 
 /**
  * Model-change handling, extracted for the unit pin: every previously
@@ -121,10 +130,38 @@ export function onFieldChange(
   };
 }
 
+const EMPTY_REFERENCES: PromptBarReferences = {
+  depart: null,
+  fin: null,
+  personnage: null,
+  style: null,
+};
+
+/** Generic launch-failure copy (the action's unexpected-error line). */
+const LAUNCH_GENERIC_FAILURE = "L'opération a échoué. Réessayez dans un instant.";
+
+/** File → base64 over the server-action wire (chunked — no stack overflow). */
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + CHUNK));
+  }
+  return btoa(binary);
+}
+
 export function ParameterChips({ models, schemas, initialValues }: ParameterChipsProps) {
+  const router = useRouter();
   const [modelId, setModelId] = useState<string | null>(models[0]?.providerModelId ?? null);
   // Selections survive model changes — values are kept, never reset.
   const [values, setValues] = useState<Record<string, unknown>>(initialValues ?? {});
+  // Story 2.5: the lifted launch state (prompt + references — the bar is
+  // controlled); the object URLs are created/revoked here.
+  const [prompt, setPrompt] = useState("");
+  const [references, setReferences] = useState<PromptBarReferences>(EMPTY_REFERENCES);
+  const [submitting, setSubmitting] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const schema = modelId !== null ? (schemas[modelId] ?? null) : null;
   const fields = schema?.fields ?? [];
@@ -148,6 +185,103 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
     if (group) group.models.push(model);
     else groups.push({ provider: model.provider, label: providerLabel(model.provider), models: [model] });
   }
+
+  // Reference lifecycle: the object URL is created on accept, revoked on
+  // replace and on unmount (never leaked) — the mirror ref lets a multi-file
+  // event see the just-assigned slots.
+  const urlsRef = useRef<Partial<Record<ReferenceSlotId, string>>>({});
+  const referencesRef = useRef<PromptBarReferences>(EMPTY_REFERENCES);
+
+  useEffect(() => {
+    const urls = urlsRef.current;
+    return () => {
+      for (const url of Object.values(urls)) {
+        if (url) URL.revokeObjectURL(url);
+      }
+    };
+  }, []);
+
+  const assignReference = (slotId: ReferenceSlotId, file: File) => {
+    const previous = urlsRef.current[slotId];
+    if (previous) URL.revokeObjectURL(previous);
+    const url = URL.createObjectURL(file);
+    urlsRef.current[slotId] = url;
+    referencesRef.current = { ...referencesRef.current, [slotId]: { file, url } };
+    setReferences((current) => ({ ...current, [slotId]: { file, url } }));
+  };
+
+  /**
+   * Untargeted routing (the bar delegates): the mirror sees the just-assigned
+   * slots within one multi-file event. The pure core decision decides: wrong
+   * type → type rejection at the first empty slot; no free slot → count
+   * rejection near the slots; otherwise assign.
+   */
+  const acceptUntargeted = (
+    file: File,
+  ):
+    | { assigned: true }
+    | { assigned: false; target: ReferenceSlotId | "bar"; reason: "type" | "count" } => {
+    const empty = REFERENCE_SLOTS.find((slot) => referencesRef.current[slot.id] === null);
+    const decision = acceptReference({ contentType: file.type }, empty === undefined);
+    if (decision.kind === "reject") {
+      return {
+        assigned: false,
+        reason: decision.reason,
+        target: decision.reason === "count" ? "bar" : (empty?.id ?? "bar"),
+      };
+    }
+    // An accept implies occupied was false, so a free slot exists.
+    if (empty !== undefined) assignReference(empty.id, file);
+    return { assigned: true };
+  };
+
+  const clearReferences = () => {
+    for (const url of Object.values(urlsRef.current)) {
+      if (url) URL.revokeObjectURL(url);
+    }
+    urlsRef.current = {};
+    referencesRef.current = EMPTY_REFERENCES;
+    setReferences(EMPTY_REFERENCES);
+  };
+
+  /**
+   * The launch (Story 2.5): collect prompt, references (base64 over the
+   * server-action wire), modelId and the effective params into the action;
+   * a success clears the bar and refreshes so the server grid re-renders;
+   * a failure surfaces the action's French message (role=alert at the
+   * button). Submitting disables the button — no double fire.
+   */
+  const launch = async (): Promise<void> => {
+    if (submitting || modelId === null) return;
+    setSubmitting(true);
+    setLaunchError(null);
+    try {
+      const files = [];
+      for (const slot of REFERENCE_SLOTS) {
+        const reference = referencesRef.current[slot.id];
+        if (reference) {
+          files.push({
+            slot: slot.id,
+            fileName: reference.file.name,
+            contentType: reference.file.type,
+            base64: await fileToBase64(reference.file),
+          });
+        }
+      }
+      const result = await launchGenerationAction({ prompt, modelId, params, references: files });
+      if (!result.ok) {
+        setLaunchError(result.error ?? LAUNCH_GENERIC_FAILURE);
+        return;
+      }
+      setPrompt("");
+      clearReferences();
+      router.refresh();
+    } catch {
+      setLaunchError(LAUNCH_GENERIC_FAILURE);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-2">
@@ -223,12 +357,23 @@ export function ParameterChips({ models, schemas, initialValues }: ParameterChip
           ))}
         </ul>
       )}
-      {/* Story 2.4: the Prompt bar as Créer's last element — the four typed
-          reference slots + prompt textarea, with the Generate button (live
-          estimate inside; inert until Story 2.5) as its trailing child so
-          the tab order ends prompt → Generate (UX-DR18). */}
-      <PromptBar>
-        <GenerateButton estimate={estimate} />
+      {/* Story 2.4 + 2.5: the controlled Prompt bar as Créer's last element —
+          the four typed reference slots + prompt textarea, with the wired
+          Generate button as its trailing child so the tab order ends
+          prompt → Generate (UX-DR18). */}
+      <PromptBar
+        prompt={prompt}
+        onPromptChange={setPrompt}
+        references={references}
+        onAssign={assignReference}
+        onAccept={acceptUntargeted}
+      >
+        <GenerateButton
+          estimate={estimate}
+          onLaunch={launch}
+          submitting={submitting}
+          error={launchError}
+        />
       </PromptBar>
     </div>
   );

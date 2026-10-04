@@ -1,0 +1,88 @@
+/**
+ * GenerationsPort (Story 2.5, AD-4): the persistence contract for the
+ * `generations` rows — implemented by the Drizzle adapter
+ * (src/adapters/persistence/generations.ts) and registered by the persistence
+ * register module for BOTH processes (web + worker).
+ *
+ * The closed event vocabulary feeds `transition`; the persistence adapter maps
+ * each event onto a guarded conditional UPDATE whose WHERE clause derives from
+ * the core transition table (statusesThatCanTransitionTo) — queued → completed
+ * is structurally impossible.
+ */
+import type { GenerationKind } from "./provider.port";
+import type { MicroUsdInt } from "../core/shared/micro-usd";
+import type {
+  GenerationOutputRecord,
+  GenerationReferenceRecord,
+  GenerationRow,
+  GenerationStatus,
+  GenerationUsage,
+} from "../core/jobs/generation";
+
+/**
+ * The closed transition vocabulary. `code: null` on a `failed` event means an
+ * INTERNAL failure (worker crash, sweep, upload save) — never provider_error.
+ */
+export type GenerationTransitionEvent =
+  | { kind: "running"; providerTaskId: string; at?: Date }
+  | { kind: "succeeded"; outputs: GenerationOutputRecord[]; usage: GenerationUsage | null; at?: Date }
+  | {
+      kind: "failed";
+      code: string | null;
+      plainMessage: string;
+      usage: GenerationUsage | null;
+      stale?: boolean;
+      at?: Date;
+    }
+  | { kind: "cancelled"; at?: Date };
+
+/** Status an event drives the row to (1:1 with the event kind — not the machine). */
+export function transitionTarget(event: GenerationTransitionEvent): GenerationStatus {
+  return event.kind === "succeeded" ? "completed" : event.kind;
+}
+
+/**
+ * The launch command consumed inside the ONE transaction: core mints the id
+ * (UUIDv7), uploads the references, freezes the estimate (AD-5) — the adapter
+ * inserts the `queued` row and enqueues the pg-boss job atomically.
+ */
+export interface GenerationLaunchCommand {
+  readonly id: string;
+  readonly userId: string;
+  readonly provider: string;
+  readonly providerModelId: string;
+  readonly modelLabel: string;
+  readonly kind: GenerationKind;
+  readonly prompt: string;
+  readonly params: Record<string, unknown>;
+  readonly references: readonly GenerationReferenceRecord[];
+  readonly keyId: string;
+  readonly estimatedCost: MicroUsdInt;
+  readonly pricedAt: Date;
+}
+
+export interface GenerationsPort {
+  /** Inserts the `queued` row + sends the pg-boss generation job in ONE transaction. */
+  launch(command: GenerationLaunchCommand): Promise<{ id: string }>;
+
+  /** Guarded transition — a no-op when the current status may not reach the target. */
+  transition(id: string, event: GenerationTransitionEvent): Promise<void>;
+
+  /** Full row by id (worker paths), or null when gone. */
+  get(id: string): Promise<GenerationRow | null>;
+
+  /** Full row the session owns — null otherwise (ownership check). */
+  getForUser(id: string, userId: string): Promise<GenerationRow | null>;
+
+  /** Bounded listing (core pins GENERATIONS_LIST_LIMIT), newest first. */
+  listForUser(userId: string): Promise<GenerationRow[]>;
+
+  /** Bumps updatedAt (the poll-loop touch) and returns the fresh row — poll-loop abort signal. */
+  touch(id: string): Promise<GenerationRow | null>;
+
+  /** Rows stuck in `running` untouched since `before` (crash-recovery sweep). */
+  listStaleRunning(before: Date): Promise<GenerationRow[]>;
+
+  /** Rows stuck in `queued` untouched since `before` (crash-recovery sweep). */
+  listStaleQueued(before: Date): Promise<GenerationRow[]>;
+}
