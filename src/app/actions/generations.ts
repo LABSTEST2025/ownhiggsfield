@@ -26,12 +26,21 @@ import {
   relaunchGeneration,
   varyGeneration,
   setGenerationFavorite,
+  setGenerationProject,
   GenerationAccessError,
   GENERATION_UNKNOWN_MESSAGE,
   LaunchParametersError,
   LaunchValidationError,
   type LaunchReferenceInput,
 } from "@/core/jobs/generation";
+import {
+  createProject,
+  deleteProject,
+  renameProject,
+  ProjectAccessError,
+  ProjectValidationError,
+  PROJECT_UNKNOWN_MESSAGE,
+} from "@/core/projects";
 import type { ReferenceSlotId } from "@/core/references/slots";
 
 const logger = createLogger({ service: "nova-web", bindings: { domain: "generations" } });
@@ -193,6 +202,88 @@ export async function toggleGenerationFavoriteAction(
   } catch (error) {
     if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
     logger.error("toggleGenerationFavoriteAction failed", { id, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/**
+ * Story 3.6 project mutations — the story's only new server-action surface,
+ * FOUR thin actions in THIS already-scoped file (zero new boundary
+ * exceptions): same idiom as the favorite toggle — session guard → core call
+ * → error mapping (ProjectValidationError/ProjectAccessError verbatim, else
+ * the generic failure line) → success revalidates /bibliotheque. No toast on
+ * success anywhere (the refreshed manager row/select IS the confirmation —
+ * Story 3.5 idiom); failures surface the French copy verbatim.
+ */
+export async function createProjectAction(name: string): Promise<ActionResult<{ id: string }>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const project = await createProject(session.id, name);
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: { id: project.id } };
+  } catch (error) {
+    if (error instanceof ProjectValidationError) return { ok: false, error: error.message };
+    logger.error("createProjectAction failed", { error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+export async function renameProjectAction(
+  projectId: string,
+  name: string,
+): Promise<ActionResult<{ id: string }>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const project = await renameProject(session.id, projectId, name);
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: { id: project.id } };
+  } catch (error) {
+    // Validation errors carry their own French copy — surfaced verbatim.
+    if (error instanceof ProjectValidationError) return { ok: false, error: error.message };
+    if (error instanceof ProjectAccessError) return { ok: false, error: error.message };
+    logger.error("renameProjectAction failed", { projectId, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+export async function deleteProjectAction(projectId: string): Promise<ActionResult<true>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    await deleteProject(session.id, projectId);
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: true };
+  } catch (error) {
+    if (error instanceof ProjectAccessError) return { ok: false, error: error.message };
+    logger.error("deleteProjectAction failed", { projectId, error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/**
+ * Assignment (Story 3.6): a null projectId DETACHES the generation. The two
+ * core guards map to their distinct French copies (the result-union arms);
+ * success is toast-free at the call sites (the refreshed select IS the
+ * confirmation).
+ */
+export async function assignGenerationProjectAction(
+  generationId: string,
+  projectId: string | null,
+): Promise<ActionResult<true>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const result = await setGenerationProject(session.id, generationId, projectId);
+    if (result === "generation_unknown") return { ok: false, error: GENERATION_UNKNOWN_MESSAGE };
+    if (result === "project_unknown") return { ok: false, error: PROJECT_UNKNOWN_MESSAGE };
+    revalidatePath("/bibliotheque");
+    return { ok: true, data: true };
+  } catch (error) {
+    if (error instanceof GenerationAccessError) return { ok: false, error: error.message };
+    if (error instanceof ProjectAccessError) return { ok: false, error: error.message };
+    logger.error("assignGenerationProjectAction failed", { generationId, projectId, error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

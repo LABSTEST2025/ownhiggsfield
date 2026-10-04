@@ -3,7 +3,9 @@ import type { Metadata } from "next";
 import { EmptyState } from "@/components/empty-state";
 import { GalleryFilters, GalleryNoResults, type GalleryFilterValues } from "@/components/gallery-filters";
 import { GenerationGallery } from "@/components/generation-viewer";
+import { ProjectsManager } from "@/components/projects-manager";
 import { requireSession } from "@/core/auth/session";
+import { listProjects } from "@/core/projects";
 import {
   listGenerationModelOptions,
   listGenerationViews,
@@ -36,7 +38,11 @@ import {
  * options from those same rows. Zero generations at all keeps the pinned
  * « Bibliothèque vide » empty state WITHOUT the filter form; a filtered
  * combination matching nothing renders « Aucun résultat » (never a bare
- * empty grid).
+ * empty grid). Story 3.6: the project filter rides the SAME seam (validated
+ * against the owned projects — bogus/foreign dropped, never an error) and
+ * the project manager renders above the filter form ONLY where the library
+ * has rows — the pinned « Bibliothèque vide » empty state stays untouched
+ * and form-free.
  */
 export const metadata: Metadata = {
   title: "Bibliothèque — Nova Studio",
@@ -73,12 +79,27 @@ export default async function BibliothequePage({
   const queryRaw = first(params.q);
   const query = queryRaw !== null && queryRaw.trim() !== "" ? queryRaw.trim() : null;
 
-  const values: GalleryFilterValues = { kind, modelId, favoritesOnly, query };
-  const hasActiveFilters = kind !== null || modelId !== null || favoritesOnly || query !== null;
+  // Story 3.6: the project filter rides the SAME searchParams seam. The id is
+  // validated against the operator's OWNED projects — a bogus or
+  // project-foreign id is DROPPED at the edge (no filter, never an error);
+  // the empty value (« Sans projet ») is no filter either.
+  const projects = await listProjects(operator.id);
+  const projectIdRaw = first(params.project);
+  const projectId =
+    projectIdRaw !== null &&
+    projectIdRaw !== "" &&
+    projects.some((project) => project.id === projectIdRaw)
+      ? projectIdRaw
+      : null;
+
+  const values: GalleryFilterValues = { kind, modelId, favoritesOnly, projectId, query };
+  const hasActiveFilters =
+    kind !== null || modelId !== null || favoritesOnly || projectId !== null || query !== null;
   const filters: GenerationListFilters = {};
   if (kind !== null) filters.kind = kind;
   if (modelId !== null) filters.modelId = modelId;
   if (favoritesOnly) filters.favoritesOnly = true;
+  if (projectId !== null) filters.projectId = projectId;
   if (query !== null) filters.query = query;
 
   const views = await listGenerationViews(operator.id, hasActiveFilters ? filters : undefined);
@@ -98,19 +119,23 @@ export default async function BibliothequePage({
     }
     // Rows exist but the filter/search combination matched nothing (filters
     // are necessarily active here — without filters the bounded listing
-    // IS the result): « Aucun résultat », never a bare empty grid.
+    // IS the result): « Aucun résultat », never a bare empty grid. Story 3.6:
+    // the manager rides along (the library still HAS rows — only this
+    // filtered view is empty) so the operator can fix their projects.
     return (
       <div className="flex flex-col gap-3">
-        <GalleryFilters values={values} models={models} />
-        <GalleryNoResults values={values} models={models} />
+        <ProjectsManager projects={projects} />
+        <GalleryFilters values={values} models={models} projects={projects} />
+        <GalleryNoResults values={values} models={models} projects={projects} />
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
-      <GalleryFilters values={values} models={models} />
-      <GenerationGallery views={views} />
+      <ProjectsManager projects={projects} />
+      <GalleryFilters values={values} models={models} projects={projects} />
+      <GenerationGallery views={views} projects={projects} />
     </div>
   );
 }

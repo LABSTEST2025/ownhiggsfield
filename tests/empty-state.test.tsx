@@ -48,12 +48,32 @@ function makeKey(status: SafeKeyRecord["status"]): SafeKeyRecord {
 
 const { registerAuthGateway } = await import("../src/core/auth/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerProjects } = await import("../src/core/projects/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
 
 // Story 2.5: Créer renders the server-state grid below the composer — the
 // ports must be registered with empty fakes for every render (no generations
 // → the grid renders nothing).
 function registerEmptyGenerationPorts() {
+  // Story 3.6: the Bibliothèque reads the operator's projects too (the
+  // manager + filter options) — empty here.
+  registerProjects({
+    async create() {
+      throw new Error("not used");
+    },
+    async list() {
+      return [];
+    },
+    async get() {
+      return null;
+    },
+    async rename() {
+      return null;
+    },
+    async remove() {
+      return false;
+    },
+  });
   registerGenerations({
     async launch() { throw new Error("not used"); },
     async transition() {},
@@ -64,6 +84,7 @@ function registerEmptyGenerationPorts() {
     async listStaleRunning() { return []; },
     async listStaleQueued() { return []; },
     async listPendingReconciliation() { return []; },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
   });
@@ -269,6 +290,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
             billed: false,
             stale: false,
             favorite: false,
+            projectId: null,
             costSource: null,
             estimatedCost: microUsd(19_000),
             pricedAt: new Date().toISOString(),
@@ -297,6 +319,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;

@@ -61,6 +61,13 @@
  * (the per-card pending state lives in the gallery host — the grid owns no
  * state). Without the handler (Créer strip) the span stays byte-identical
  * (Story 2.6 pins) — the strip never receives the handler.
+ *
+ * Story 3.6 adds the gallery-only project assignment (the deferred-control
+ * pattern again): when the host provides `onAssignProject` AND `projects`,
+ * the meta row renders a compact native `<select aria-label="Projet">`
+ * (option « Sans projet » = detach + one option per project, `disabled`
+ * while that card's assignment is pending). Without them NOTHING renders —
+ * the strip stays byte-identical (Story 2.6 pins).
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -73,6 +80,12 @@ import {
 
 import { GenerationCancelButton } from "@/components/generation-cancel-button";
 import { GenerationRelaunchButton } from "@/components/generation-relaunch-button";
+
+/** One project option of the operator's one-level projects (core listProjects). */
+export interface GenerationProjectOption {
+  id: string;
+  name: string;
+}
 
 const CARD_CLASS =
   "group relative flex flex-col gap-1.5 rounded-panel border border-border bg-surface px-4 py-3";
@@ -246,6 +259,9 @@ export function GenerationCard({
   onUseAsReference,
   onToggleFavorite,
   favoritePendingIds,
+  projects,
+  onAssignProject,
+  assignmentPendingIds,
 }: {
   view: GenerationView;
   /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
@@ -267,6 +283,17 @@ export function GenerationCard({
    *  in-flight (the per-card pending state lives in the gallery host) —
    *  those cards' toggle buttons render `disabled`. */
   favoritePendingIds?: ReadonlySet<string>;
+  /** Story 3.6 (gallery host only): the operator's projects — the select's
+   *  options. Undefined on the strip: NOTHING assignment-related renders
+   *  there (byte-identical, Story 2.6 pins). */
+  projects?: readonly GenerationProjectOption[];
+  /** Story 3.6 (gallery host only): the assignment trigger — the meta row's
+   *  compact select becomes real. Undefined on the strip. */
+  onAssignProject?: (view: GenerationView, projectId: string | null) => void;
+  /** Story 3.6 (gallery host only): the ids whose assignment is in-flight
+   *  (the per-card pending state lives in the gallery host) — those cards'
+   *  select renders `disabled`. */
+  assignmentPendingIds?: ReadonlySet<string>;
 }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
@@ -334,6 +361,34 @@ export function GenerationCard({
             ★
           </span>
         )}
+        {/* Story 3.6: the gallery-only project assignment select — rendered
+            ONLY when the host provides the handler AND the projects (the
+            deferred-control pattern; the strip never receives them, so the
+            Créer rendering stays byte-identical). A generation belongs to at
+            most one project: the select's value IS the row's projectId, and
+            choosing another project MOVES the row (null detaches). The key
+            re-mounts the select when the row's project changes — the refresh
+            keeps the displayed value in sync (no client-owned state). */}
+        {onAssignProject !== undefined && projects !== undefined && projects.length > 0 && (
+          <select
+            key={view.projectId ?? ""}
+            aria-label="Projet"
+            defaultValue={view.projectId ?? ""}
+            disabled={assignmentPendingIds?.has(view.id) ?? false}
+            className="min-w-0 max-w-36 shrink-0 rounded-control border border-border bg-raised px-1 py-0.5 text-xs text-text"
+            onChange={(event) => {
+              const value = event.target.value;
+              onAssignProject(view, value === "" ? null : value);
+            }}
+          >
+            <option value="">Sans projet</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       {view.status === "failed" && view.errorMessage !== null && (
         <p className={keyInvalid ? KEY_ERROR_CLASS : ERROR_CLASS}>
@@ -376,6 +431,9 @@ export function GenerationGrid({
   onUseAsReference,
   onToggleFavorite,
   favoritePendingIds,
+  projects,
+  onAssignProject,
+  assignmentPendingIds,
 }: {
   views: readonly GenerationView[];
   /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
@@ -398,6 +456,11 @@ export function GenerationGrid({
   onToggleFavorite?: (view: GenerationView) => void;
   /** Story 3.5: forwarded to the cards in the GALLERY branch only. */
   favoritePendingIds?: ReadonlySet<string>;
+  /** Story 3.6: forwarded to the cards in the GALLERY branch only — the
+   *  strip (Créer) never receives them, keeping Story 2.6's pins intact. */
+  projects?: readonly GenerationProjectOption[];
+  onAssignProject?: (view: GenerationView, projectId: string | null) => void;
+  assignmentPendingIds?: ReadonlySet<string>;
 }) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
@@ -419,6 +482,9 @@ export function GenerationGrid({
                 onUseAsReference={onUseAsReference}
                 onToggleFavorite={onToggleFavorite}
                 favoritePendingIds={favoritePendingIds}
+                projects={projects}
+                onAssignProject={onAssignProject}
+                assignmentPendingIds={assignmentPendingIds}
               />
             </li>
           ))}

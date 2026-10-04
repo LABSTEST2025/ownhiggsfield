@@ -38,6 +38,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     status: "queued",
     stale: false,
     favorite: false,
+    projectId: null,
     kind: "image",
     promptExcerpt: "un chat en pixel art",
     modelLabel: "Test Image",
@@ -804,5 +805,155 @@ describe("GenerationCard favorite toggle mounted (Story 3.5)", () => {
 
     expect(onToggleFavorite).toHaveBeenCalledTimes(1);
     expect(onToggleFavorite).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.6 — the gallery-only project assignment select (deferred-control)
+// ---------------------------------------------------------------------------
+
+const PROJECTS = [
+  { id: "proj-1", name: "Série TikTok printemps" },
+  { id: "proj-2", name: "Alpha clips" },
+];
+
+describe("GenerationGrid Story 3.6 pins (project assignment select)", () => {
+  it("renders NOTHING assignment-related without the handler/projects — the strip stays byte-identical", () => {
+    const html = renderToString(<GenerationCard view={view()} />);
+    expect(html).not.toContain("Projet");
+    expect(html).not.toContain("Sans projet");
+    expect(html).not.toContain("<select");
+
+    const withProjectsOnly = renderToString(
+      <GenerationCard view={view()} projects={PROJECTS} />,
+    );
+    expect(withProjectsOnly).not.toContain("Sans projet");
+
+    const withHandlerOnly = renderToString(
+      <GenerationCard
+        view={view()}
+        projects={PROJECTS}
+        onAssignProject={undefined}
+      />,
+    );
+    expect(withHandlerOnly).not.toContain("Sans projet");
+  });
+
+  it("with the handler AND projects the meta row renders the compact « Projet » select", () => {
+    const unassigned = renderToString(
+      <GenerationCard
+        view={view({ projectId: null })}
+        projects={PROJECTS}
+        onAssignProject={vi.fn()}
+      />,
+    );
+    expect(unassigned).toContain('aria-label="Projet"');
+    expect(unassigned).toMatch(/<option value=""[^>]*>Sans projet<\/option>/);
+    expect(unassigned).toContain("Série TikTok printemps");
+    expect(unassigned).toContain("Alpha clips");
+    // The select's value IS the row's projectId — « Sans projet » selected.
+    expect(unassigned).toMatch(/<option value=""[^>]*selected/);
+
+    const assigned = renderToString(
+      <GenerationCard
+        view={view({ projectId: "proj-2" })}
+        projects={PROJECTS}
+        onAssignProject={vi.fn()}
+      />,
+    );
+    expect(assigned).toMatch(/<option value="proj-2"[^>]*selected/);
+    expect(assigned).not.toMatch(/<option value=""[^>]*selected/);
+  });
+
+  it("that card's select renders disabled while ITS assignment is pending (host-owned ids)", () => {
+    const pending = renderToString(
+      <GenerationCard
+        view={view()}
+        projects={PROJECTS}
+        onAssignProject={vi.fn()}
+        assignmentPendingIds={new Set(["gen-1"])}
+      />,
+    );
+    expect(pending).toMatch(/<select[^>]*aria-label="Projet"[^>]*disabled/);
+
+    const other = renderToString(
+      <GenerationCard
+        view={view({ id: "gen-2" })}
+        projects={PROJECTS}
+        onAssignProject={vi.fn()}
+        assignmentPendingIds={new Set(["gen-1"])}
+      />,
+    );
+    expect(other).not.toMatch(/<select[^>]*aria-label="Projet"[^>]*disabled/);
+  });
+
+  it("the strip branch ignores the props — the Créer cards never render a select", () => {
+    const html = renderToString(
+      <GenerationGrid
+        views={[view()]}
+        projects={PROJECTS}
+        onAssignProject={vi.fn()}
+        assignmentPendingIds={new Set()}
+      />,
+    );
+    expect(html).not.toContain("Sans projet");
+    expect(html).not.toContain('aria-label="Projet"');
+  });
+});
+
+describe("GenerationCard assignment select mounted (Story 3.6)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const onAssignProject = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    onAssignProject.mockClear();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  async function mount(overrides: Partial<GenerationView> = {}) {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(
+        <GenerationCard view={view(overrides)} projects={PROJECTS} onAssignProject={onAssignProject} />,
+      );
+    });
+  }
+
+  function selectProject(value: string) {
+    const select = host.querySelector('select[aria-label="Projet"]') as HTMLSelectElement;
+    if (!(select instanceof HTMLSelectElement)) throw new Error("select not found");
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(select, value);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("choosing a project calls the handler EXACTLY ONCE with (view, projectId)", async () => {
+    await mount({ projectId: null });
+
+    selectProject("proj-2");
+
+    expect(onAssignProject).toHaveBeenCalledTimes(1);
+    expect(onAssignProject).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }), "proj-2");
+  });
+
+  it("choosing « Sans projet » DETACHES — the handler receives null", async () => {
+    await mount({ projectId: "proj-2" });
+
+    selectProject("");
+
+    expect(onAssignProject).toHaveBeenCalledTimes(1);
+    expect(onAssignProject).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-1" }), null);
   });
 });

@@ -27,6 +27,7 @@ const OPERATOR = { id: "user-1", email: "operator@example.fr", name: "Opérateur
 
 const headersMock = vi.fn();
 const listForUserMock = vi.fn();
+const listProjectsMock = vi.fn();
 vi.mock("next/headers", () => ({ headers: () => headersMock() }));
 vi.mock("next/navigation", () => ({
   redirect: () => {},
@@ -37,6 +38,7 @@ vi.mock("@/adapters/persistence/register", () => ({}));
 
 const { registerAuthGateway } = await import("../src/core/auth/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerProjects } = await import("../src/core/projects/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
 
 /** One full row as the port returns it (the tests only vary terminal state). */
@@ -57,6 +59,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     billed: true,
     stale: false,
     favorite: false,
+    projectId: null,
     costSource: "provider",
     estimatedCost: microUsd(19_000),
     pricedAt: new Date().toISOString(),
@@ -75,6 +78,15 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
 }
 
 function registerPorts() {
+  // Story 3.6: the page reads the operator's projects (manager + filter
+  // options) — the list rides the mock so tests vary the owned rows.
+  registerProjects({
+    async create() { throw new Error("not used"); },
+    async list(...args: unknown[]) { return listProjectsMock(...args); },
+    async get() { return null; },
+    async rename() { return null; },
+    async remove() { return false; },
+  });
   registerGenerations({
     async launch() { throw new Error("not used"); },
     async transition() {},
@@ -85,6 +97,7 @@ function registerPorts() {
     async listStaleRunning() { return []; },
     async listStaleQueued() { return []; },
     async listPendingReconciliation() { return []; },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() { return false; },
   });
@@ -101,7 +114,19 @@ beforeEach(() => {
   headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
   registerAuthGateway({ getSessionUser: vi.fn(async () => OPERATOR), revokeSession: vi.fn() });
   registerPorts();
+  listProjectsMock.mockResolvedValue([]);
 });
+
+/** One owned project as the port returns it (Story 3.6). */
+function project(overrides: Partial<import("../src/ports/projects.port").ProjectRecord> = {}) {
+  return {
+    id: "proj-1",
+    userId: OPERATOR.id,
+    name: "Série TikTok printemps",
+    createdAt: new Date("2026-10-04T09:00:00Z").toISOString(),
+    ...overrides,
+  };
+}
 
 async function renderBibliotheque(
   searchParams: Record<string, string | string[] | undefined> = {},
@@ -363,5 +388,110 @@ describe("Bibliothèque filters & favorites (Story 3.5)", () => {
     expect(html).not.toContain('action="/bibliotheque"');
     expect(html).not.toContain("Filtrer");
     expect(html).not.toContain("Aucun résultat");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.6 — one-level projects: manager, « Projet » filter select
+// ---------------------------------------------------------------------------
+
+describe("Bibliothèque projects (Story 3.6)", () => {
+  it("renders the manager + the « Projet » select with the owned options where the library has rows", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-a" })]);
+    listProjectsMock.mockResolvedValue([
+      project(),
+      project({ id: "proj-2", name: "Alpha clips" }),
+    ]);
+
+    const html = await renderBibliotheque();
+
+    // The manager rides ABOVE the filter form (create + rename + delete).
+    expect(html).toContain('aria-label="Projets"');
+    expect(html).toContain("Projets");
+    expect(html).toContain("Série TikTok printemps");
+    expect(html).toContain("Alpha clips");
+    expect(html).toContain("Nouveau projet");
+    expect(html).toContain("Renommer");
+    expect(html).toContain("Supprimer");
+    // The native GET form gains the project select: « Sans projet » default +
+    // one option per owned project (name-ascending — listProjects order).
+    expect(html).toContain('name="project"');
+    expect(html).toMatch(/<option value=""[^>]*>Sans projet<\/option>/);
+    expect(html.indexOf('<option value="proj-1"')).toBeLessThan(
+      html.indexOf('<option value="proj-2"'),
+    );
+    expect(html).toMatch(/<option value="proj-1"[^>]*>Série TikTok printemps<\/option>/);
+    // The page's pass-through of `projects` into the gallery is what makes
+    // the card meta-row assignment select reachable (review pin): the card
+    // select carries the distinct `aria-label="Projet"` (the filter select is
+    // label-wrapped, the manager is « Projets ») — dropping the prop must fail.
+    expect(html).toContain('aria-label="Projet"');
+  });
+
+  it("resolves a repeated ?project=a&project=b to the FIRST value (array-safe id)", async () => {
+    listForUserMock.mockResolvedValue([
+      row({ id: "gen-a", projectId: "proj-1" }),
+      row({ id: "gen-b", projectId: "proj-2" }),
+    ]);
+    listProjectsMock.mockResolvedValue([project(), project({ id: "proj-2", name: "Alpha clips" })]);
+
+    const html = await renderBibliotheque({ project: ["proj-1", "proj-2"] });
+
+    expect(html).toContain('id="generation-gen-a"');
+    expect(html).not.toContain('id="generation-gen-b"');
+    expect(html).toMatch(/<option value="proj-1"[^>]*selected/);
+    expect(html).not.toMatch(/<option value="proj-2"[^>]*selected/);
+  });
+
+  it("narrows the grid on ?project=<owned id> over the SAME bounded rows", async () => {
+    listForUserMock.mockResolvedValue([
+      row({ id: "gen-a", projectId: "proj-1" }),
+      row({ id: "gen-b" }),
+    ]);
+    listProjectsMock.mockResolvedValue([project()]);
+
+    const html = await renderBibliotheque({ project: "proj-1" });
+
+    expect(html).toContain('id="generation-gen-a"');
+    expect(html).not.toContain('id="generation-gen-b"');
+    // The select keeps the applied value.
+    expect(html).toMatch(/<option value="proj-1"[^>]*selected/);
+  });
+
+  it("drops a bogus or project-foreign id at the edge — the unfiltered gallery, never an error", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-a" }), row({ id: "gen-b" })]);
+    listProjectsMock.mockResolvedValue([project()]);
+
+    const html = await renderBibliotheque({ project: "ghost" });
+
+    expect(html).toContain('id="generation-gen-a"');
+    expect(html).toContain('id="generation-gen-b"');
+    expect(html).not.toContain("Aucun résultat");
+    // No option is selected (the filter was dropped — « Sans projet » stays).
+    expect(html).not.toMatch(/<option value="proj-1"[^>]*selected/);
+  });
+
+  it("« Aucun résultat » restates the applied project in French", async () => {
+    listForUserMock.mockResolvedValue([row({ id: "gen-a", projectId: "proj-1" })]);
+    listProjectsMock.mockResolvedValue([project()]);
+
+    const html = await renderBibliotheque({ project: "proj-1", q: "dragon" });
+
+    expect(html).toContain("Aucun résultat");
+    expect(html).toContain("projet : Série TikTok printemps");
+    expect(html).toContain("Réinitialiser");
+    expect(html).not.toContain("Bibliothèque vide");
+  });
+
+  it("the manager is ABSENT on the pinned empty-library branch (form-free byte-identical)", async () => {
+    listForUserMock.mockResolvedValue([]);
+    listProjectsMock.mockResolvedValue([project()]);
+
+    const html = await renderBibliotheque();
+
+    expect(html).toContain("Bibliothèque vide");
+    expect(html).not.toContain('aria-label="Projets"');
+    expect(html).not.toContain("Nouveau projet");
+    expect(html).not.toContain('name="project"');
   });
 });

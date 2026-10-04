@@ -47,6 +47,16 @@
  * failure surfaces the action's French message via the role="alert" toast;
  * success is toast-free (the refreshed ★/☆ IS the confirmation). The viewer
  * overlay is untouched — favorites render on the gallery cards only.
+ *
+ * Story 3.6 wires the project assignment from BOTH surfaces: the host owns
+ * `assignProjectView` (ONE assignGenerationProjectAction call, per-view
+ * pending ids forwarded to the grid and the overlay, `router.refresh()` —
+ * the toggleFavoriteView idiom: no optimistic write, no client-owned
+ * membership state, NO toast on success, the refreshed select IS the
+ * confirmation) and the gallery cards' meta row gains the compact select
+ * (the grid's deferred-control pattern). The overlay's record panel gains
+ * the same labeled select fed by `detail.projectId`. A failure surfaces the
+ * action's French message via the role="alert" toast.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -54,7 +64,12 @@ import { useRouter } from "next/navigation";
 import type { GenerationDetailView, GenerationView } from "@/core/jobs/generation";
 import { generationCardAnchorId } from "@/core/jobs/generation";
 
-import { toggleGenerationFavoriteAction, varyGenerationAction } from "@/app/actions/generations";
+import {
+  assignGenerationProjectAction,
+  toggleGenerationFavoriteAction,
+  varyGenerationAction,
+} from "@/app/actions/generations";
+import type { GenerationProjectOption } from "@/components/generation-grid";
 import { GenerationGrid } from "@/components/generation-grid";
 import { ToastViewport, useToasts } from "@/components/toast";
 
@@ -77,6 +92,12 @@ const VARIATION_TOAST_TITLE = "Variation lancée";
 const VARIATION_FAILURE_FALLBACK = "La variation a échoué. Réessayez dans un instant.";
 /** Story 3.5: the favorite failure toast (the action's French copy, or this). */
 const FAVORITE_FAILURE_FALLBACK = "Le favori n'a pas pu être enregistré. Réessayez dans un instant.";
+/** Story 3.6: the assignment failure toast (the action's French copy, or this). */
+const ASSIGNMENT_FAILURE_FALLBACK =
+  "L'affectation au projet a échoué. Réessayez dans un instant.";
+/** Story 3.6: the record panel's project select (the card's labeled select twin). */
+const PROJECT_SELECT_CLASS =
+  "rounded-control border border-border bg-raised px-2 py-1 text-xs text-text";
 /** Reaping delay of a download iframe: long enough for the signed-URL
  *  download to have started, short enough not to leak frames. */
 const DOWNLOAD_IFRAME_TTL_MS = 60_000;
@@ -114,6 +135,10 @@ function ViewerOverlay({
   onVary,
   onReuse,
   onUseAsReference,
+  projects,
+  onAssignProject,
+  assignmentPending,
+  detailRefreshNonce,
 }: {
   view: GenerationView;
   onClose: () => void;
@@ -130,6 +155,20 @@ function ViewerOverlay({
    *  when the card's FIRST output is an image (a video-only card keeps the
    *  chip aria-disabled; UX-DR8 slots accept images only). */
   onUseAsReference: (view: GenerationView) => void;
+  /** Story 3.6 (gallery host only): the operator's projects — the record
+   *  panel's labeled select options; the value is fed by detail.projectId. */
+  projects?: readonly GenerationProjectOption[];
+  /** Story 3.6 (gallery host only): the assignment trigger — the select is
+   *  real when the host provides it. */
+  onAssignProject?: (view: GenerationView, projectId: string | null) => void;
+  /** Story 3.6 (gallery host only): whether THIS view's assignment is
+   *  in-flight — the select renders `disabled` meanwhile. */
+  assignmentPending?: boolean;
+  /** Story 3.6 (review patch): bumped by the host after EVERY successful
+   *  assignment — included in the detail fetch effect's deps so the record
+   *  panel re-reads the dossier (and its `detail.projectId`) instead of
+   *  showing the stale pre-assignment membership. */
+  detailRefreshNonce?: number;
 }) {
   const [detail, setDetail] = useState<GenerationDetailView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -157,7 +196,7 @@ function ViewerOverlay({
     return () => {
       cancelled = true;
     };
-  }, [view.id]);
+  }, [view.id, detailRefreshNonce]);
 
   // UX-DR11: opening moves focus into the overlay (the media/actions container).
   useEffect(() => {
@@ -305,6 +344,33 @@ function ViewerOverlay({
             );
           })}
         </div>
+        {/* Story 3.6: the record panel's project select — the card's meta-row
+            select twin, rendered once the dossier is loaded (its value is
+            fed by detail.projectId). Choosing another project MOVES the row;
+            « Sans projet » detaches it. */}
+        {detail !== null && onAssignProject !== undefined && projects !== undefined && projects.length > 0 && (
+          <section className="flex flex-col gap-1">
+            <h2 className={SECTION_LABEL_CLASS}>Projet</h2>
+            <select
+              key={detail.projectId ?? ""}
+              aria-label="Projet"
+              defaultValue={detail.projectId ?? ""}
+              disabled={assignmentPending ?? false}
+              className={PROJECT_SELECT_CLASS}
+              onChange={(event) => {
+                const value = event.target.value;
+                onAssignProject(view, value === "" ? null : value);
+              }}
+            >
+              <option value="">Sans projet</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </section>
+        )}
         {failed ? (
           <p role="alert" className="flex items-center gap-1.5 text-xs text-status-warning">
             <span aria-hidden="true">⚠</span>
@@ -417,7 +483,16 @@ function ViewerOverlay({
  * « Téléchargement lancé » toast per click (UX-DR12, role="status" via the
  * aria-live viewport — the ToastViewport idiom of generation-live).
  */
-export function GenerationGallery({ views }: { views: readonly GenerationView[] }) {
+export function GenerationGallery({
+  views,
+  projects,
+}: {
+  views: readonly GenerationView[];
+  /** Story 3.6: the operator's one-level projects — forwarded to the grid
+   *  (the cards' meta-row select) and the overlay (the record panel's
+   *  select); undefined on surfaces without assignment (none today). */
+  projects?: readonly GenerationProjectOption[];
+}) {
   const { toasts, push, dismiss } = useToasts();
   const router = useRouter();
   const [openView, setOpenView] = useState<GenerationView | null>(null);
@@ -495,6 +570,45 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
         });
       });
   };
+  // Story 3.6: ONE server-action call persists the assignment (a non-null id
+  // MOVES the row, null detaches it), then `router.refresh()` re-derives the
+  // grid from a fresh server read. No optimistic write, no client-owned
+  // membership state; only the per-view pending ids that disable THAT view's
+  // select while its assignment is in flight. Success is toast-free (the
+  // refreshed select IS the confirmation); a failure surfaces the action's
+  // French message (role="alert").
+  // Review patch: the SUCCESS branch also bumps `detailRefreshNonce` — the
+  // overlay's dossier read (deps `[view.id]` alone) would otherwise keep the
+  // record panel's select on the stale pre-assignment membership. The
+  // FAILURE branch refreshes too: the uncontrolled selects (`defaultValue`)
+  // re-mount from the persisted row instead of displaying a value that was
+  // never written.
+  const [assignmentPendingIds, setAssignmentPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [detailRefreshNonce, setDetailRefreshNonce] = useState(0);
+  const assignProjectView = (view: GenerationView, projectId: string | null) => {
+    setAssignmentPendingIds((previous) => new Set(previous).add(view.id));
+    assignGenerationProjectAction(view.id, projectId)
+      .then((result) => {
+        if (result.ok) {
+          setDetailRefreshNonce((nonce) => nonce + 1);
+          router.refresh();
+        } else {
+          router.refresh();
+          push("job-error", result.error ?? ASSIGNMENT_FAILURE_FALLBACK);
+        }
+      })
+      .catch(() => {
+        router.refresh();
+        push("job-error", ASSIGNMENT_FAILURE_FALLBACK);
+      })
+      .finally(() => {
+        setAssignmentPendingIds((previous) => {
+          const next = new Set(previous);
+          next.delete(view.id);
+          return next;
+        });
+      });
+  };
   return (
     <>
       <ToastViewport toasts={toasts} onDismiss={dismiss} />
@@ -507,6 +621,9 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
         onUseAsReference={useAsReferenceView}
         onToggleFavorite={toggleFavoriteView}
         favoritePendingIds={favoritePendingIds}
+        projects={projects}
+        onAssignProject={assignProjectView}
+        assignmentPendingIds={assignmentPendingIds}
       />
       {openView !== null && (
         <ViewerOverlay
@@ -516,6 +633,10 @@ export function GenerationGallery({ views }: { views: readonly GenerationView[] 
           onVary={varyView}
           onReuse={reuseView}
           onUseAsReference={useAsReferenceView}
+          projects={projects}
+          onAssignProject={assignProjectView}
+          assignmentPending={assignmentPendingIds.has(openView.id)}
+          detailRefreshNonce={detailRefreshNonce}
         />
       )}
     </>

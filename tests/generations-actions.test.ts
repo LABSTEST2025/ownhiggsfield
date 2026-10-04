@@ -28,6 +28,7 @@ const { registerAuthGateway } = await import("../src/core/auth/registry");
 const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
 const { registerProvider } = await import("../src/core/providers/registry");
 const { registerKeyStore } = await import("../src/core/keys/registry");
+const { registerProjects } = await import("../src/core/projects/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
 const { microUsd } = await import("../src/core/shared/micro-usd");
@@ -112,6 +113,7 @@ function registerGenerationsPort() {
     async listPendingReconciliation() {
       return [];
     },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -253,6 +255,7 @@ describe("generation server actions (Story 2.5)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -317,6 +320,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
           billed: null,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -347,6 +351,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -383,6 +388,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -425,6 +431,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
           billed: null,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -455,6 +462,7 @@ describe("relaunchGenerationAction (Story 2.7)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -516,6 +524,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
           billed: null,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: null,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -546,6 +555,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -591,6 +601,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
           billed: true,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: "provider",
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -621,6 +632,7 @@ describe("varyGenerationAction (Story 3.4)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -671,6 +683,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
           billed: true,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: "provider",
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -701,6 +714,7 @@ describe("the reuse reference payload (Story 3.4 — decode passthrough)", () =>
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;
@@ -811,6 +825,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
       billed: true,
       stale: false,
       favorite: false,
+      projectId: null,
       costSource: "provider" as const,
       estimatedCost: microUsd(5_000_000),
       pricedAt: new Date().toISOString(),
@@ -843,6 +858,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
       async touch() {
         return null;
       },
+      async setProject() { return null; },
       async setFavorite(id, userId, favorite) {
         writes.push({ id, userId, favorite });
         return { ...ownedRow, favorite };
@@ -899,6 +915,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
           billed: true,
           stale: false,
           favorite: false,
+          projectId: null,
           costSource: "provider" as const,
           estimatedCost: microUsd(5_000_000),
           pricedAt: new Date().toISOString(),
@@ -920,6 +937,7 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
       async touch() {
         return null;
       },
+      async setProject() { return null; },
       async setFavorite() {
         throw new Error("db down");
       },
@@ -939,6 +957,350 @@ describe("toggleGenerationFavoriteAction (Story 3.5)", () => {
     const { toggleGenerationFavoriteAction } = await importActions();
 
     await expect(toggleGenerationFavoriteAction("gen-1", true)).resolves.toEqual({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.6 — the four project actions (create/rename/delete/assign)
+// ---------------------------------------------------------------------------
+
+describe("Story 3.6 project actions", () => {
+  it("createProjectAction: denies unauthenticated calls with SESSION_EXPIRED", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { createProjectAction } = await importActions();
+
+    await expect(createProjectAction("Série")).resolves.toEqual({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("createProjectAction: surfaces the French validation copy verbatim — nothing revalidated", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("must not be reached"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const { createProjectAction } = await importActions();
+    const { PROJECT_EMPTY_NAME_MESSAGE } = await import("../src/core/projects");
+
+    await expect(createProjectAction("   ")).resolves.toEqual({
+      ok: false,
+      error: PROJECT_EMPTY_NAME_MESSAGE,
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("createProjectAction: creates through core and revalidates /bibliotheque on success", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const created: { userId: string; name: string }[] = [];
+    registerProjects({
+      async create(userId, name) {
+        created.push({ userId, name });
+        return { id: "proj-1", userId, name, createdAt: new Date().toISOString() };
+      },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const { createProjectAction } = await importActions();
+
+    await expect(createProjectAction("  Série TikTok printemps  ")).resolves.toEqual({
+      ok: true,
+      data: { id: "proj-1" },
+    });
+    // The core service trims BEFORE the write.
+    expect(created).toEqual([{ userId: SESSION_USER.id, name: "Série TikTok printemps" }]);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+  });
+
+  it("renameProjectAction: maps ProjectAccessError to « Projet introuvable. » and the validation copy verbatim", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const { renameProjectAction } = await importActions();
+
+    await expect(renameProjectAction("gone", "Nouveau")).resolves.toEqual({
+      ok: false,
+      error: "Projet introuvable.",
+    });
+    await expect(renameProjectAction("gone", "   ")).resolves.toMatchObject({ ok: false });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("renameProjectAction: renames through core and revalidates /bibliotheque on success", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const renames: { id: string; userId: string; name: string }[] = [];
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename(id, userId, name) {
+        renames.push({ id, userId, name });
+        return { id, userId, name, createdAt: new Date().toISOString() };
+      },
+      async remove() { return false; },
+    });
+    const { renameProjectAction } = await importActions();
+
+    await expect(renameProjectAction("proj-1", "  Nouveau  ")).resolves.toMatchObject({
+      ok: true,
+      data: { id: "proj-1" },
+    });
+    expect(renames).toEqual([{ id: "proj-1", userId: SESSION_USER.id, name: "Nouveau" }]);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+  });
+
+  it("deleteProjectAction: maps an absent/foreign id to « Projet introuvable. » and deletes on success", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const removed: { id: string; userId: string }[] = [];
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove(id, userId) {
+        if (id !== "proj-1") return false;
+        removed.push({ id, userId });
+        return true;
+      },
+    });
+    const { deleteProjectAction } = await importActions();
+
+    await expect(deleteProjectAction("gone")).resolves.toEqual({
+      ok: false,
+      error: "Projet introuvable.",
+    });
+    await expect(deleteProjectAction("proj-1")).resolves.toEqual({ ok: true, data: true });
+    expect(removed).toEqual([{ id: "proj-1", userId: SESSION_USER.id }]);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+  });
+
+  it("assignGenerationProjectAction: maps the two guard arms to their distinct French copies", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    registerGenerationsPort(); // getForUser → null
+    const { assignGenerationProjectAction } = await importActions();
+
+    await expect(assignGenerationProjectAction("gone", "proj-1")).resolves.toEqual({
+      ok: false,
+      error: "Génération introuvable.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("assignGenerationProjectAction: an unknown/foreign project maps to « Projet introuvable. »", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const ownedRow = {
+      id: "gen-1",
+      userId: SESSION_USER.id,
+      provider: "openrouter",
+      providerModelId: "openrouter/test-image",
+      modelLabel: "Test Image",
+      kind: "image" as const,
+      prompt: "un chat",
+      params: {},
+      references: [],
+      keyId: "key-1",
+      providerTaskId: "task-1",
+      status: "completed" as const,
+      billed: true,
+      stale: false,
+      favorite: false,
+      projectId: null,
+      costSource: "provider" as const,
+      estimatedCost: microUsd(5_000_000),
+      pricedAt: new Date().toISOString(),
+      realCost: null,
+      rawCostUsd: null,
+      isByok: null,
+      outputs: null,
+      errorCode: null,
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      completedAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+    registerGenerations({
+      async launch() { throw new Error("not used"); },
+      async transition() {},
+      async get() { return null; },
+      async getForUser(id, userId) {
+        return id === "gen-1" && userId === SESSION_USER.id ? ownedRow : null;
+      },
+      async listForUser() { return []; },
+      async touch() { return null; },
+      async setFavorite() { return null; },
+      async setProject() { throw new Error("the project guard must run first"); },
+      async listStaleRunning() { return []; },
+      async listStaleQueued() { return []; },
+      async listPendingReconciliation() { return []; },
+      async reconcileGenerationCost() { return false; },
+    });
+    const { assignGenerationProjectAction } = await importActions();
+
+    await expect(assignGenerationProjectAction("gen-1", "ghost")).resolves.toEqual({
+      ok: false,
+      error: "Projet introuvable.",
+    });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("assignGenerationProjectAction: persists the assignment through the guarded write and revalidates — null detaches", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get(id, userId) {
+        return id === "proj-1" && userId === SESSION_USER.id
+          ? { id, userId, name: "Projet", createdAt: new Date().toISOString() }
+          : null;
+      },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const ownedRow = {
+      id: "gen-1",
+      userId: SESSION_USER.id,
+      provider: "openrouter",
+      providerModelId: "openrouter/test-image",
+      modelLabel: "Test Image",
+      kind: "image" as const,
+      prompt: "un chat",
+      params: {},
+      references: [],
+      keyId: "key-1",
+      providerTaskId: "task-1",
+      status: "completed" as const,
+      billed: true,
+      stale: false,
+      favorite: false,
+      projectId: "proj-old",
+      costSource: "provider" as const,
+      estimatedCost: microUsd(5_000_000),
+      pricedAt: new Date().toISOString(),
+      realCost: null,
+      rawCostUsd: null,
+      isByok: null,
+      outputs: null,
+      errorCode: null,
+      errorMessage: null,
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      completedAt: null,
+      updatedAt: new Date().toISOString(),
+    };
+    const writes: { id: string; userId: string; projectId: string | null }[] = [];
+    registerGenerations({
+      async launch() { throw new Error("not used"); },
+      async transition() {},
+      async get() { return null; },
+      async getForUser(id, userId) {
+        return id === "gen-1" && userId === SESSION_USER.id ? ownedRow : null;
+      },
+      async listForUser() { return []; },
+      async touch() { return null; },
+      async setFavorite() { return null; },
+      async setProject(id, userId, projectId) {
+        writes.push({ id, userId, projectId });
+        return { ...ownedRow, projectId };
+      },
+      async listStaleRunning() { return []; },
+      async listStaleQueued() { return []; },
+      async listPendingReconciliation() { return []; },
+      async reconcileGenerationCost() { return false; },
+    });
+    const { assignGenerationProjectAction } = await importActions();
+
+    await expect(assignGenerationProjectAction("gen-1", "proj-1")).resolves.toEqual({
+      ok: true,
+      data: true,
+    });
+    expect(writes).toEqual([{ id: "gen-1", userId: SESSION_USER.id, projectId: "proj-1" }]);
+    expect(revalidateMock).toHaveBeenCalledWith("/bibliotheque");
+
+    writes.length = 0;
+    await expect(assignGenerationProjectAction("gen-1", null)).resolves.toEqual({
+      ok: true,
+      data: true,
+    });
+    expect(writes).toEqual([{ id: "gen-1", userId: SESSION_USER.id, projectId: null }]);
+  });
+
+  it("Story 3.6 actions deny unauthenticated calls with SESSION_EXPIRED (rename/delete/assign)", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    const { renameProjectAction, deleteProjectAction, assignGenerationProjectAction } =
+      await importActions();
+
+    await expect(renameProjectAction("proj-1", "Nouveau")).resolves.toMatchObject({ ok: false });
+    await expect(deleteProjectAction("proj-1")).resolves.toMatchObject({ ok: false });
+    await expect(assignGenerationProjectAction("gen-1", null)).resolves.toMatchObject({ ok: false });
+    expect(revalidateMock).not.toHaveBeenCalled();
+  });
+
+  it("Story 3.6 actions keep unexpected failures generic", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    registerProjects({
+      async create() { throw new Error("db down"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const { createProjectAction, deleteProjectAction } = await importActions();
+
+    await expect(createProjectAction("Série")).resolves.toEqual({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
+    // deleteProjectAction with a THROWING port → generic (not the access copy).
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { return null; },
+      async rename() { return null; },
+      async remove() { throw new Error("db down"); },
+    });
+    await expect(deleteProjectAction("proj-1")).resolves.toEqual({
       ok: false,
       error: "L'opération a échoué. Réessayez dans un instant.",
     });

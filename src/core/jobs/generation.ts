@@ -40,6 +40,7 @@ import { isProviderId, PROVIDER_CATALOG } from "../providers/catalog";
 import { getCatalogStore } from "../providers/catalog-registry";
 import { getProviderModule } from "../providers/registry";
 import { getKeyStore } from "../keys/registry";
+import { getProjects } from "../projects/registry";
 import { getJobs, getGenerations } from "./registry";
 import { getStorage } from "../storage/registry";
 import type { StoragePort } from "../../ports/storage.port";
@@ -184,6 +185,8 @@ export interface GenerationRow {
   stale: boolean;
   /** Operator favorite (Story 3.5) — persisted per generation. */
   favorite: boolean;
+  /** Owner project (Story 3.6) — at most one; null while unassigned. */
+  projectId: string | null;
   costSource: "provider" | "estimated" | null;
   estimatedCost: MicroUsdInt;
   pricedAt: string;
@@ -213,6 +216,8 @@ export interface GenerationView {
   stale: boolean;
   /** Operator favorite (Story 3.5) — the meta row's ★/☆ toggle state. */
   favorite: boolean;
+  /** Owner project (Story 3.6) — the card's assignment select state. */
+  projectId: string | null;
   kind: GenerationKind;
   promptExcerpt: string;
   modelLabel: string;
@@ -260,6 +265,8 @@ export interface GenerationDetailReferenceView {
 export interface GenerationDetailView {
   id: string;
   status: GenerationStatus;
+  /** Owner project (Story 3.6) — the viewer record panel's select state. */
+  projectId: string | null;
   kind: GenerationKind;
   /** The row's FULL prompt — never the excerpt. */
   prompt: string;
@@ -1025,6 +1032,48 @@ export async function setGenerationFavorite(
 }
 
 /**
+ * The closed result of the project assignment (Story 3.6): the two guards
+ * produce two distinct French messages — no new error class needed at the
+ * actions layer (the boolean-guard idiom, refined).
+ */
+export type GenerationProjectAssignmentResult =
+  | "assigned"
+  | "generation_unknown"
+  | "project_unknown";
+
+/**
+ * Operator project assignment (Story 3.6): ONE guarded core mutation — the
+ * GENERATION ownership guard first (`getForUser`: an absent or foreign id
+ * resolves generation_unknown, existence never leaked), then the PROJECT
+ * ownership guard (`getProjects().get`) when assigning a non-null id. A
+ * non-null id REPLACES any previous project (a generation belongs to at most
+ * one); null DETACHES the row. Free and reversible — no billing, no
+ * transition, no enqueue. The persistence write stays adapter-owned
+ * (`setProject`, the `setFavorite` twin).
+ */
+export async function setGenerationProject(
+  userId: string,
+  generationId: string,
+  projectId: string | null,
+): Promise<GenerationProjectAssignmentResult> {
+  const port = getGenerations();
+  const row = await port.getForUser(generationId, userId);
+  if (!row) {
+    return "generation_unknown";
+  }
+  if (projectId !== null) {
+    const project = await getProjects().get(projectId, userId);
+    if (!project) {
+      return "project_unknown";
+    }
+  }
+  const updated = await port.setProject(generationId, userId, projectId);
+  // A lost race between the guards and the write (row deleted underneath) —
+  // the same existence-never-leaked stance as the first guard.
+  return updated === null ? "generation_unknown" : "assigned";
+}
+
+/**
  * Bounded read (LIMIT 50 newest) with parallel per-request URL minting. The
  * listing policy is THE bounded read below: every ACTIVE row survives the
  * newest-50 terminal-history bound (the adapter feeds the merge with the
@@ -1063,6 +1112,10 @@ export interface GenerationListFilters {
   modelId?: string;
   /** favorites-only: matches `favorite = true` rows. */
   favoritesOnly?: boolean;
+  /** Owner project id (Story 3.6) — matches rows assigned to that project.
+   *  The page's searchParams parsing owns the validation edge (an empty or
+   *  project-foreign id never reaches core); core owns the matching. */
+  projectId?: string;
   /** Case-insensitive substring match over the STORED prompt (trimmed). */
   query?: string;
 }
@@ -1081,6 +1134,7 @@ export function applyGenerationListFilters(
     if (filters.kind !== undefined && row.kind !== filters.kind) return false;
     if (filters.modelId !== undefined && row.providerModelId !== filters.modelId) return false;
     if (filters.favoritesOnly === true && !row.favorite) return false;
+    if (filters.projectId !== undefined && row.projectId !== filters.projectId) return false;
     if (needle !== null && !row.prompt.trim().toLowerCase().includes(needle)) return false;
     return true;
   });
@@ -1181,6 +1235,7 @@ async function toGenerationView(row: GenerationRow, storage: StoragePort): Promi
     status: row.status,
     stale: row.stale,
     favorite: row.favorite,
+    projectId: row.projectId,
     kind: row.kind,
     promptExcerpt: promptExcerpt(row.prompt),
     modelLabel: row.modelLabel,
@@ -1245,6 +1300,7 @@ export async function getGenerationDetailView(
   return {
     id: row.id,
     status: row.status,
+    projectId: row.projectId,
     kind: row.kind,
     prompt: row.prompt,
     modelLabel: row.modelLabel,

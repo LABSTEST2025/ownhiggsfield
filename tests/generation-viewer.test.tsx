@@ -23,6 +23,7 @@ vi.mock("@/app/actions/generations", () => ({
   relaunchGenerationAction: vi.fn(),
   varyGenerationAction: vi.fn(),
   toggleGenerationFavoriteAction: vi.fn(),
+  assignGenerationProjectAction: vi.fn(),
 }));
 // Story 3.4: the navigations/assertions need the router's push/refresh spies —
 // the factory stashes them on globalThis (hoisting-safe, one instance).
@@ -42,6 +43,7 @@ const { GenerationGallery, DOWNLOAD_STAGGER_MS } = await import(
 );
 const { varyGenerationAction } = await import("@/app/actions/generations");
 const { toggleGenerationFavoriteAction } = await import("@/app/actions/generations");
+const { assignGenerationProjectAction } = await import("@/app/actions/generations");
 import type { GenerationDetailView, GenerationView } from "../src/core/jobs/generation";
 import { microUsd } from "../src/core/shared/micro-usd";
 
@@ -62,6 +64,7 @@ function view(overrides: Partial<GenerationView> = {}): GenerationView {
     status: "completed",
     stale: false,
     favorite: false,
+    projectId: null,
     kind: "image",
     promptExcerpt: "un chat astronaute…",
     modelLabel: "Test Image",
@@ -83,6 +86,7 @@ function detail(overrides: Partial<GenerationDetailView> = {}): GenerationDetail
   return {
     id: "gen-1",
     status: "completed",
+    projectId: null,
     kind: "image",
     prompt: "un chat astronaute en pixel art, casque reflétant la terre, très détaillé",
     modelLabel: "Test Image",
@@ -711,5 +715,181 @@ describe("GenerationGallery favorite toggle (Story 3.5)", () => {
       (button) => button.getAttribute("aria-pressed") === "false" && !button.hasAttribute("disabled"),
     );
     expect(other).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.6 — the project assignment from the card select AND the viewer
+// record panel (toast-free success, French failure toast, per-view pending)
+// ---------------------------------------------------------------------------
+
+const STORY_36_PROJECTS = [
+  { id: "proj-1", name: "Série TikTok printemps" },
+  { id: "proj-2", name: "Alpha clips" },
+];
+
+describe("GenerationGallery project assignment (Story 3.6)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => detail() });
+    vi.stubGlobal("fetch", fetchMock);
+    document.querySelectorAll("iframe").forEach((frame) => frame.remove());
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    vi.unstubAllGlobals();
+    vi.mocked(assignGenerationProjectAction).mockReset();
+    routerMocks().refresh.mockReset();
+    routerMocks().push.mockReset();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  async function mountGalleryWithProjects(views: GenerationView[]) {
+    await act(async () => {
+      root = createRoot(host);
+      root.render(<GenerationGallery views={views} projects={STORY_36_PROJECTS} />);
+    });
+  }
+
+  function cardSelect(index = 0) {
+    const select = host.querySelectorAll('select[aria-label="Projet"]')[index];
+    if (!(select instanceof HTMLSelectElement)) throw new Error("card select not found");
+    return select;
+  }
+
+  function choose(select: HTMLSelectElement, value: string) {
+    // Controlled React select: write through the prototype setter so the
+    // value tracker registers the change, then dispatch the change event.
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(select, value);
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("the cards render the compact select fed by the view's projectId; a change calls the action ONCE and refreshes — success is toast-free", async () => {
+    vi.mocked(assignGenerationProjectAction).mockResolvedValue({ ok: true, data: true });
+    await mountGalleryWithProjects([view({ projectId: null }), view({ id: "gen-2", projectId: "proj-2" })]);
+
+    const unassigned = cardSelect(0);
+    expect(unassigned.value).toBe("");
+    expect([...unassigned.options].map((option) => option.textContent)).toEqual([
+      "Sans projet",
+      "Série TikTok printemps",
+      "Alpha clips",
+    ]);
+    const assigned = cardSelect(1);
+    expect(assigned.value).toBe("proj-2");
+
+    await act(async () => {
+      choose(unassigned, "proj-1");
+      await vi.waitFor(() =>
+        expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledWith("gen-1", "proj-1");
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("« Sans projet » detaches — the action receives null", async () => {
+    vi.mocked(assignGenerationProjectAction).mockResolvedValue({ ok: true, data: true });
+    await mountGalleryWithProjects([view({ projectId: "proj-1" })]);
+
+    await act(async () => {
+      choose(cardSelect(), "");
+      await vi.waitFor(() =>
+        expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledWith("gen-1", null);
+  });
+
+  it("a failed assignment surfaces the action's French message via role=alert AND refreshes (review patch: the uncontrolled selects re-mount from the persisted row)", async () => {
+    vi.mocked(assignGenerationProjectAction).mockResolvedValue({
+      ok: false,
+      error: "Projet introuvable.",
+    });
+    await mountGalleryWithProjects([view({ projectId: null })]);
+
+    await act(async () => {
+      choose(cardSelect(), "proj-1");
+      await vi.waitFor(() =>
+        expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Projet introuvable.");
+  });
+
+  it("while the action is in flight THAT card's select is disabled (per-view pending)", async () => {
+    vi.mocked(assignGenerationProjectAction).mockReturnValue(new Promise(() => {}));
+    await mountGalleryWithProjects([view({ projectId: null }), view({ id: "gen-2", projectId: null })]);
+
+    await act(async () => {
+      choose(cardSelect(0), "proj-1");
+      await vi.waitFor(() =>
+        expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(cardSelect(0).hasAttribute("disabled")).toBe(true);
+    // gen-2's select stays enabled (no global in-flight lock).
+    expect(cardSelect(1).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("the viewer record panel gains the same labeled select fed by detail.projectId and wired to the same action", async () => {
+    vi.mocked(assignGenerationProjectAction).mockResolvedValue({ ok: true, data: true });
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => detail({ projectId: "proj-1" }),
+    });
+    await mountGalleryWithProjects([view()]);
+
+    await act(async () => {
+      const voir = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "Voir",
+      );
+      voir!.click();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    });
+
+    // The record panel's select: « Projet » label + the detail's value —
+    // scoped to the overlay (the dimmed card's select stays in the DOM).
+    const overlay = host.querySelector('[role="dialog"]')!;
+    const panelSelects = overlay.querySelectorAll('select[aria-label="Projet"]');
+    expect(panelSelects).toHaveLength(1);
+    const panelSelect = panelSelects[0] as HTMLSelectElement;
+    expect(panelSelect.value).toBe("proj-1");
+    expect(host.textContent).toContain("Projet");
+    expect([...panelSelect.options].map((option) => option.textContent)).toEqual([
+      "Sans projet",
+      "Série TikTok printemps",
+      "Alpha clips",
+    ]);
+
+    await act(async () => {
+      choose(panelSelect, "proj-2");
+      await vi.waitFor(() =>
+        expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledTimes(1),
+      );
+    });
+
+    expect(vi.mocked(assignGenerationProjectAction)).toHaveBeenCalledWith("gen-1", "proj-2");
+    expect(routerMocks().refresh).toHaveBeenCalledTimes(1);
   });
 });

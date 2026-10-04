@@ -39,6 +39,7 @@ const VIEW_ROW = {
   billed: true,
   stale: false,
   favorite: false,
+  projectId: null,
   costSource: "provider" as const,
   estimatedCost: microUsd(5_000_000),
   pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
@@ -105,6 +106,7 @@ describe("GET /api/generations (Story 2.5)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;

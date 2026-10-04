@@ -43,6 +43,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     billed: true,
     stale: false,
     favorite: false,
+    projectId: null,
     costSource: "provider",
     estimatedCost: microUsd(5_000_000),
     pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
@@ -106,6 +107,7 @@ function registerPorts() {
     async listPendingReconciliation() {
       return [];
     },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -187,6 +189,18 @@ describe("getGenerationDetailView (Story 3.2 core dossier read)", () => {
       "Départ",
       "Fin",
     ]);
+  });
+
+  it("maps the row's projectId — the record panel select's value (Story 3.6)", async () => {
+    registerPorts();
+    const { getGenerationDetailView } = await import("../src/core/jobs/generation");
+
+    const unassigned = await getGenerationDetailView("user-1", "gen-1");
+    expect(unassigned!.projectId).toBeNull();
+
+    getForUserMock.mockImplementation(async () => row({ projectId: "proj-1" }));
+    const assigned = await getGenerationDetailView("user-1", "gen-1");
+    expect(assigned!.projectId).toBe("proj-1");
   });
 
   it("renders the seed ONLY when the row's params carry one — never fabricated", async () => {

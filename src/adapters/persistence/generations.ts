@@ -59,6 +59,7 @@ function toRow(row: GenerationDbRow): GenerationRow {
     billed: row.billed,
     stale: row.stale,
     favorite: row.favorite,
+    projectId: row.projectId,
     costSource: row.costSource as GenerationRow["costSource"],
     estimatedCost: row.estimatedCost as MicroUsdInt,
     pricedAt: row.pricedAt.toISOString(),
@@ -143,6 +144,7 @@ const LIST_COLUMNS = {
   billed: generations.billed,
   stale: generations.stale,
   favorite: generations.favorite,
+  projectId: generations.projectId,
   costSource: generations.costSource,
   estimatedCost: generations.estimatedCost,
   pricedAt: generations.pricedAt,
@@ -261,6 +263,20 @@ export function createDrizzleGenerations(database: DrizzleDb = db): GenerationsP
       const [row] = await database
         .update(generations)
         .set({ favorite })
+        .where(and(eq(generations.id, id), eq(generations.userId, userId)))
+        .returning(LIST_COLUMNS);
+      return row ? toRow(row) : null;
+    },
+
+    async setProject(id: string, userId: string, projectId: string | null): Promise<GenerationRow | null> {
+      // THE guarded write (Story 3.6, the `setFavorite` twin): the ownership
+      // guard is IN the WHERE — a foreign or absent id matches nothing and
+      // resolves null. A non-null id replaces any previous project (at most
+      // one); null detaches the row. Referential integrity is the FK's
+      // (ON DELETE SET NULL), never application code.
+      const [row] = await database
+        .update(generations)
+        .set({ projectId })
         .where(and(eq(generations.id, id), eq(generations.userId, userId)))
         .returning(LIST_COLUMNS);
       return row ? toRow(row) : null;

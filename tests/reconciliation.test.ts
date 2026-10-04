@@ -59,6 +59,7 @@ function pendingRow(overrides: Partial<GenerationRow> = {}): GenerationRow {
     billed: null,
     stale: false,
     favorite: false,
+    projectId: null,
     costSource: null,
     estimatedCost: microUsd(5_000_000),
     pricedAt: "2026-10-04T10:00:00.000Z",
@@ -105,6 +106,7 @@ function makePort(rows: GenerationRow[]): GenerationsPort & { resolves: { id: st
       expect(limit).toBe(RECONCILIATION_LIST_LIMIT);
       return rows;
     },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost(id: string, usage: Parameters<GenerationsPort["reconcileGenerationCost"]>[1]) {
       resolves.push({ id, usage });

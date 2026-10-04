@@ -15,6 +15,7 @@
  */
 import { registerJobs, registerGenerations } from "../../core/jobs/registry";
 import { registerKeyStore } from "../../core/keys/registry";
+import { registerProjects } from "../../core/projects/registry";
 import { registerCatalogStore } from "../../core/providers/catalog-registry";
 import { registerStorage } from "../../core/storage/registry";
 
@@ -23,6 +24,7 @@ import { createScalewayStorage } from "../storage/scaleway";
 import { createDrizzleCatalogStore } from "./catalog-store";
 import { createDrizzleGenerations } from "./generations";
 import { createDrizzleKeyStore } from "./key-store";
+import { createDrizzleProjects } from "./projects";
 
 registerKeyStore(createDrizzleKeyStore());
 registerJobs(createPgBossQueue());
@@ -31,4 +33,7 @@ registerJobs(createPgBossQueue());
 registerCatalogStore(createDrizzleCatalogStore());
 // Story 2.5: generation rows + the private bucket join the same module.
 registerGenerations(createDrizzleGenerations());
+// Story 3.6: the one-level project rows join the same module (still this
+// already-exception module — no new boundary opening).
+registerProjects(createDrizzleProjects());
 registerStorage(createScalewayStorage());

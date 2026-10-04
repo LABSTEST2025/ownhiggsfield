@@ -179,6 +179,27 @@ export const providerModels = pgTable(
   }),
 );
 
+/**
+ * One-level projects (Story 3.6, FR-13): operator-owned named rows — folders
+ * for the Bibliothèque. Deliberately FLAT: no parent column, no sharing, no
+ * permissions (v1 scope) — nesting/sharing would be a schema extension.
+ */
+export const projects = pgTable(
+  "projects",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    projectsUserIdIdx: index("projects_user_id_idx").on(table.userId),
+  }),
+);
+
 export const verifications = pgTable("verifications", {
   id: text("id").primaryKey(),
   identifier: text("identifier").notNull(),
@@ -239,6 +260,10 @@ export const generations = pgTable(
     stale: boolean("stale").notNull().default(false),
     /** Operator favorite (Story 3.5) — persisted per generation, gallery-only. */
     favorite: boolean("favorite").notNull().default(false),
+    /** Owner project (Story 3.6): AT MOST ONE — assigning elsewhere moves the
+     *  row; deleting the project DETACHES its generations structurally
+     *  (ON DELETE SET NULL — the generations are never deleted, AD-5). */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** provider | estimated once resolved, null while the determination is pending. */
     costSource: text("cost_source"),
     /** Frozen at insert (AD-5 sole writer); never rewritten post-launch. */

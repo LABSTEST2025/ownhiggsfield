@@ -58,6 +58,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     billed: true,
     stale: false,
     favorite: false,
+    projectId: null,
     costSource: "provider",
     estimatedCost: microUsd(19_000),
     pricedAt: new Date("2026-10-05T08:30:00Z").toISOString(),
@@ -249,6 +250,7 @@ describe("downloadGenerationOutput (the core download read)", () => {
       async listPendingReconciliation() {
         return [];
       },
+      async setProject() { return null; },
       async setFavorite() { return null; },
       async reconcileGenerationCost() {
         return false;

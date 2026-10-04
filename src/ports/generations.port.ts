@@ -87,6 +87,15 @@ export interface GenerationsPort {
    */
   setFavorite(id: string, userId: string, favorite: boolean): Promise<GenerationRow | null>;
 
+  /**
+   * Guarded project write (Story 3.6): sets `project_id` ONLY on the row owned
+   * by `userId` — a foreign or absent id writes nothing and resolves null
+   * (the `setFavorite` twin). A non-null id REPLACES any previous project (a
+   * generation belongs to at most one); null DETACHES the row. Referential
+   * integrity stays structural: `project_id` is an ON DELETE SET NULL FK.
+   */
+  setProject(id: string, userId: string, projectId: string | null): Promise<GenerationRow | null>;
+
   /** Rows stuck in `running` untouched since `before` (crash-recovery sweep). */
   listStaleRunning(before: Date): Promise<GenerationRow[]>;
 

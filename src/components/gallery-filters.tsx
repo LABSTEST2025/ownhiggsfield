@@ -14,6 +14,7 @@ export interface GalleryFilterValues {
   kind: "image" | "video" | null;
   modelId: string | null;
   favoritesOnly: boolean;
+  projectId: string | null;
   query: string | null;
 }
 
@@ -21,6 +22,12 @@ export interface GalleryFilterValues {
 export interface GalleryModelOption {
   id: string;
   label: string;
+}
+
+/** One project option of the operator's one-level projects (core listProjects). */
+export interface GalleryProjectOption {
+  id: string;
+  name: string;
 }
 
 const FORM_CLASS = "flex flex-wrap items-end gap-3 rounded-panel border border-border bg-surface px-4 py-3";
@@ -40,9 +47,13 @@ const SUBMIT_CLASS =
 export function GalleryFilters({
   values,
   models,
+  projects,
 }: {
   values: GalleryFilterValues;
   models: readonly GalleryModelOption[];
+  /** Story 3.6: the operator's one-level projects (the select's options) —
+   *  the option « Sans projet » is the empty value (no project filter). */
+  projects: readonly GalleryProjectOption[];
 }) {
   return (
     <form action="/bibliotheque" method="get" className={FORM_CLASS} aria-label="Filtres de la bibliothèque">
@@ -61,6 +72,17 @@ export function GalleryFilters({
           {models.map((model) => (
             <option key={model.id} value={model.id}>
               {model.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={FIELD_CLASS}>
+        <span>Projet</span>
+        <select name="project" defaultValue={values.projectId ?? ""} className={CONTROL_CLASS}>
+          <option value="">Sans projet</option>
+          {projects.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.name}
             </option>
           ))}
         </select>
@@ -98,7 +120,15 @@ export function GalleryFilters({
  * « Réinitialiser » link navigates back to the unfiltered gallery. The
  * « Bibliothèque vide » empty state NEVER renders here.
  */
-export function GalleryNoResults({ values, models }: { values: GalleryFilterValues; models: readonly GalleryModelOption[] }) {
+export function GalleryNoResults({
+  values,
+  models,
+  projects,
+}: {
+  values: GalleryFilterValues;
+  models: readonly GalleryModelOption[];
+  projects: readonly GalleryProjectOption[];
+}) {
   // Only the APPLIED filters are restated (the I/O matrix) — each line is
   // the closed French copy of one filter dimension.
   const restated: string[] = [];
@@ -109,6 +139,10 @@ export function GalleryNoResults({ values, models }: { values: GalleryFilterValu
     restated.push(`modèle : ${label}`);
   }
   if (values.favoritesOnly) restated.push("favoris uniquement");
+  if (values.projectId !== null) {
+    const name = projects.find((project) => project.id === values.projectId)?.name ?? values.projectId;
+    restated.push(`projet : ${name}`);
+  }
   if (values.query !== null) restated.push(`recherche : « ${values.query} »`);
 
   return (

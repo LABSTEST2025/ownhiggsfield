@@ -46,6 +46,7 @@ const DOWNLOAD_ROW: GenerationRow = {
   billed: true,
   stale: false,
   favorite: false,
+  projectId: null,
   costSource: "provider",
   estimatedCost: microUsd(19_000),
   pricedAt: new Date("2026-10-05T08:30:00Z").toISOString(),
@@ -95,6 +96,7 @@ function registerPorts(row: GenerationRow | null, mint: typeof signedGetUrl = si
     async listPendingReconciliation() {
       return [];
     },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;

@@ -78,6 +78,8 @@ const {
   listGenerationViews,
   listGenerationModelOptions,
   setGenerationFavorite,
+  setGenerationProject,
+  applyGenerationListFilters,
   mergeActiveGenerationRows,
   GENERATIONS_LIST_LIMIT,
   GENERATION_MONEY_PENDING_LABEL,
@@ -96,6 +98,7 @@ const { registerProvider } = await import("../src/core/providers/registry");
 const { registerCatalogStore } = await import("../src/core/providers/catalog-registry");
 const { registerKeyStore } = await import("../src/core/keys/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
+const { registerProjects } = await import("../src/core/projects/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
 const { registerJobs } = await import("../src/core/jobs/registry");
 
@@ -332,6 +335,7 @@ function makeGenerationsPort(): GenerationsPort & {
     async listPendingReconciliation() {
       return [];
     },
+    async setProject() { return null; },
     async setFavorite() { return null; },
     async reconcileGenerationCost() {
       return false;
@@ -397,6 +401,7 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     billed: false,
     stale: false,
     favorite: false,
+    projectId: null,
     costSource: null,
     estimatedCost: microUsd(5_000_000),
     pricedAt: new Date("2026-10-04T10:00:00Z").toISOString(),
@@ -819,6 +824,7 @@ describe("listGenerationViews filters (Story 3.5)", () => {
       status: "completed",
       kind: "video",
       favorite: true,
+      projectId: null,
       prompt: "le chat dans l'espace",
       outputs: outputsFor("gen-vid-fav"),
       createdAt: "2026-10-04T10:10:00Z",
@@ -888,6 +894,7 @@ describe("listGenerationViews filters (Story 3.5)", () => {
         id: `gen-done-${index}`,
         status: "completed",
         favorite: index === 59,
+        projectId: null,
         createdAt: new Date(Date.parse("2026-10-04T10:00:00Z") + index * 60_000).toISOString(),
       }));
     }
@@ -1576,5 +1583,143 @@ describe("getGenerationReusePrefill / getGenerationReferencePrefill (Story 3.4)"
     }));
 
     expect(await getGenerationReferencePrefill("user-1", "gen-1")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 3.6 — one-level projects: the project filter over the SAME bounded
+// rows + the guarded assignment (generation guard first, then project guard)
+// ---------------------------------------------------------------------------
+
+describe("applyGenerationListFilters — projectId (Story 3.6)", () => {
+  it("narrows the SAME bounded rows to the project's generations; null rows drop out", async () => {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-in", row({ id: "gen-in", status: "completed", projectId: "proj-1" }));
+    port.rows.set("gen-out", row({ id: "gen-out", status: "completed" }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1", { projectId: "proj-1" });
+    expect(views.map((view) => view.id)).toEqual(["gen-in"]);
+    // The view carries the row's project (the card select's value).
+    expect(views[0]!.projectId).toBe("proj-1");
+
+    // The unfiltered read is untouched: BOTH rows stay visible.
+    const all = await listGenerationViews("user-1");
+    expect(all.map((view) => view.id)).toEqual(["gen-in", "gen-out"]);
+  });
+});
+
+describe("setGenerationProject (Story 3.6)", () => {
+  function registerAssignmentPort() {
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.setProject = async (id, userId, projectId) => {
+      const target = port.rows.get(id);
+      if (!target || target.userId !== userId) return null;
+      const updated = { ...target, projectId };
+      port.rows.set(id, updated);
+      return updated;
+    };
+    return port;
+  }
+
+  function registerOwnedProject(id = "proj-1", userId = "user-1") {
+    registerProjects({
+      async create() {
+        throw new Error("not used");
+      },
+      async list() {
+        return [];
+      },
+      async get(projectId, ownerId) {
+        return projectId === id && ownerId === userId
+          ? { id, userId: ownerId, name: "Série TikTok printemps", createdAt: new Date().toISOString() }
+          : null;
+      },
+      async rename() {
+        return null;
+      },
+      async remove() {
+        return false;
+      },
+    });
+  }
+
+  it("an absent or foreign GENERATION resolves generation_unknown — nothing written", async () => {
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get() { throw new Error("project guard must not run"); },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    const port = registerAssignmentPort();
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    registerGenerations(port);
+
+    await expect(setGenerationProject("user-1", "gone", "proj-1")).resolves.toBe("generation_unknown");
+    await expect(setGenerationProject("user-2", "gen-1", "proj-1")).resolves.toBe("generation_unknown");
+    expect(port.rows.get("gen-1")!.projectId).toBeNull();
+  });
+
+  it("an unknown or FOREIGN PROJECT resolves project_unknown — the generation untouched", async () => {
+    registerOwnedProject("proj-1", "user-1");
+    const port = registerAssignmentPort();
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    registerGenerations(port);
+
+    await expect(setGenerationProject("user-1", "gen-1", "ghost")).resolves.toBe("project_unknown");
+    await expect(setGenerationProject("user-1", "gen-1", "proj-1")).resolves.toBe("assigned");
+    expect(port.rows.get("gen-1")!.projectId).toBe("proj-1");
+    // A FOREIGN project id (another operator's project) resolves
+    // project_unknown too — the generation guard already passed (user-1 owns
+    // gen-1), the project guard fails (the project belongs to user-2).
+    const port2 = registerAssignmentPort();
+    port2.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    registerGenerations(port2);
+    registerProjects({
+      async create() { throw new Error("not used"); },
+      async list() { return []; },
+      async get(projectId, ownerId) {
+        return projectId === "proj-foreign" && ownerId === "user-2"
+          ? { id: "proj-foreign", userId: "user-2", name: "étranger", createdAt: new Date().toISOString() }
+          : null;
+      },
+      async rename() { return null; },
+      async remove() { return false; },
+    });
+    await expect(setGenerationProject("user-1", "gen-1", "proj-foreign")).resolves.toBe("project_unknown");
+    expect(port2.rows.get("gen-1")!.projectId).toBeNull();
+  });
+
+  it("assigning MOVES the row (replaces the previous project); null DETACHES it", async () => {
+    registerOwnedProject();
+    const port = registerAssignmentPort();
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed", projectId: "proj-old" }));
+    registerGenerations(port);
+
+    await expect(setGenerationProject("user-1", "gen-1", "proj-1")).resolves.toBe("assigned");
+    // At most ONE project — the move replaced the old membership.
+    expect(port.rows.get("gen-1")!.projectId).toBe("proj-1");
+
+    await expect(setGenerationProject("user-1", "gen-1", null)).resolves.toBe("assigned");
+    expect(port.rows.get("gen-1")!.projectId).toBeNull();
+  });
+
+  it("a lost race between the guards and the write (setProject resolves null) resolves generation_unknown", async () => {
+    // Review pin: the row deleted underneath between the `getForUser` guard
+    // and the guarded write — the same existence-never-leaked stance as the
+    // first guard, documented on the core function.
+    registerOwnedProject();
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.setProject = async () => null;
+    port.rows.set("gen-1", row({ id: "gen-1", status: "completed" }));
+    registerGenerations(port);
+
+    await expect(setGenerationProject("user-1", "gen-1", "proj-1")).resolves.toBe(
+      "generation_unknown",
+    );
   });
 });
