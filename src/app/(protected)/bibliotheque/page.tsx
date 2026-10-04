@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { EmptyState } from "@/components/empty-state";
-import { GenerationGrid } from "@/components/generation-grid";
+import { GenerationGallery } from "@/components/generation-viewer";
 import { requireSession } from "@/core/auth/session";
 import { listGenerationViews } from "@/core/jobs/generation";
 
@@ -14,6 +14,11 @@ import { listGenerationViews } from "@/core/jobs/generation";
  * ALL terminal states together (completed, failed, cancelled) as the same
  * five-state cards, and zero views falls back to the pinned Story 1.5 empty
  * state, unchanged.
+ *
+ * Story 3.2: the grid renders through the `GenerationGallery` client host so
+ * a completed card's « Voir » opens the fullscreen dossier viewer — the page
+ * payload itself never embeds dossiers (the viewer fetches its detail on
+ * open, AD-9).
  */
 export const metadata: Metadata = {
   title: "Bibliothèque — Nova Studio",
@@ -33,5 +38,5 @@ export default async function BibliothequePage() {
     );
   }
 
-  return <GenerationGrid views={views} variant="gallery" />;
+  return <GenerationGallery views={views} />;
 }

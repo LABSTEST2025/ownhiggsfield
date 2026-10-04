@@ -289,9 +289,15 @@ const eslintConfig = [
     // and server actions execute outside the render path — they register the
     // session + key/jobs/catalog/generations/storage ports themselves via the
     // two register modules, plus the provider modules register (schema
-    // authority). Mirrored by the CALLER_EXCEPTIONS in
+    // authority). Story 3.2 adds the [id] dossier route to the same
+    // exceptions (glob brackets escaped — they are character classes in
+    // eslint globs). Mirrored by the CALLER_EXCEPTIONS in
     // tests/architecture.test.ts.
-    files: ["src/app/api/generations/route.ts", "src/app/actions/generations.ts"],
+    files: [
+      "src/app/api/generations/route.ts",
+      "src/app/api/generations/\\[id\\]/route.ts",
+      "src/app/actions/generations.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",

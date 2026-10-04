@@ -198,6 +198,24 @@ describe("Bibliothèque gallery (Story 3.1)", () => {
     expect(html).not.toContain("grid-cols");
   });
 
+  it("renders the gallery through the Story 3.2 client host — « Voir » is a real button on completed cards", async () => {
+    listForUserMock.mockResolvedValue([
+      row({
+        id: "gen-ok",
+        outputs: [{ key: "generations/user-1/gen-ok/0.png", contentType: "image/png", bytes: 1024 }],
+      }),
+    ]);
+
+    const html = await renderBibliotheque();
+
+    // The client host forwards onOpenViewer: the completed card's « Voir » is
+    // a REAL button (the viewer's open trigger), while the three deferred
+    // chips stay aria-disabled. The dossier itself is NEVER in the page
+    // payload (the viewer fetches it on open, AD-9).
+    expect(html).toMatch(/<button[^>]*>Voir<\/button>/);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+  });
+
   it("the loading shell renders static skeleton blocks with NO animation (UX-DR22)", async () => {
     const Loading = (await import("../src/app/(protected)/bibliotheque/loading")).default;
     const html = renderToString(Loading());

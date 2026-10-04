@@ -497,3 +497,62 @@ describe("GenerationGrid gallery variant (Story 3.1, UX-DR3)", () => {
     expect(stripGrid).not.toContain("grid-cols");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Story 3.2 — the gallery-only onOpenViewer wiring: « Voir » becomes a real
+// button on completed cards with outputs WHEN the client host provides the
+// handler; without it (Créer strip) every chip stays aria-disabled.
+// ---------------------------------------------------------------------------
+
+describe("GenerationGrid Story 3.2 pins (onOpenViewer wiring)", () => {
+  const completed = view({ status: "completed", canCancel: false, outputs: [PNG_OUTPUT] });
+  const onOpenViewer = vi.fn();
+
+  it("without a handler the « Voir » chip stays aria-disabled (existing pins untouched)", () => {
+    const html = renderToString(<GenerationCard view={completed} variant="gallery" />);
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(4);
+  });
+
+  it("with the gallery handler a completed card's « Voir » is a REAL button (never aria-disabled)", () => {
+    const html = renderToString(
+      <GenerationCard view={completed} variant="gallery" onOpenViewer={onOpenViewer} />,
+    );
+    // The three deferred chips stay aria-disabled; « Voir » does not.
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+    expect(html).toMatch(/<button[^>]*>Voir<\/button>/);
+    // The other three chips keep the deferred attribute.
+    for (const label of ["Télécharger", "Variation", "Utiliser comme référence"]) {
+      const chip = html.slice(Math.max(0, html.indexOf(label) - 200), html.indexOf(label));
+      expect(chip).toContain('aria-disabled="true"');
+    }
+  });
+
+  it("with the gallery handler a FAILED card renders no « Voir » button at all", () => {
+    const failed = view({
+      id: "gen-fail",
+      status: "failed",
+      canCancel: false,
+      billed: false,
+      errorCode: "provider_error",
+      errorMessage: "Le fournisseur a refusé la génération.",
+    });
+    const html = renderToString(
+      <GenerationCard view={failed} variant="gallery" onOpenViewer={onOpenViewer} />,
+    );
+    expect(html).not.toContain("Voir");
+    expect(html).not.toContain("pointer-events-none");
+  });
+
+  it("the strip branch never forwards the handler — the Créer chips stay byte-identical", () => {
+    const html = renderToString(
+      <GenerationGrid views={[completed]} variant="gallery" onOpenViewer={onOpenViewer} />,
+    );
+    expect(html).toMatch(/<button[^>]*>Voir<\/button>/);
+
+    const strip = renderToString(
+      <GenerationGrid views={[completed]} onOpenViewer={onOpenViewer} />,
+    );
+    // Even with a handler passed, the strip branch ignores it (gallery-only).
+    expect(strip).toMatch(/aria-disabled="true"[^>]*>Voir</);
+  });
+});

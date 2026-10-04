@@ -1,0 +1,313 @@
+"use client";
+
+/**
+ * Story 3.2 — the fullscreen dossier viewer (UX-DR10/UX-DR11) and the
+ * Bibliothèque client host. `GenerationGallery` owns the client boundary
+ * (the « Voir » action lives inside GenerationCard, so the client must own
+ * the grid on Bibliothèque — Créer keeps its server-rendered strip,
+ * byte-identical) and opens the overlay when a completed card's real
+ * « Voir » button fires.
+ *
+ * The overlay fetches the dossier ONCE on open (GET /api/generations/[id] —
+ * the dossier's per-request signed URLs are minted by that request, AD-9:
+ * never embedded in the page payload) and renders: media ~⅔ left (video
+ * keeps native controls, nothing autoplays), a fixed 380 px record panel in
+ * the order media → actions → parameters — full prompt, model, mono seed
+ * (only when the row carries one), schema-labeled parameters, slot-labeled
+ * reference thumbnails, the cost block through the core money mapping and
+ * the core duration label. The four outline actions are Tab-reachable
+ * `aria-disabled` (behaviors owned by Stories 3.3/3.4) and the
+ * « Échap pour fermer » hint is visible. Focus management (UX-DR11): opening
+ * moves focus into the overlay, focus is trapped while open, Escape closes
+ * and returns focus to the originating card anchor. Copy is hardcoded
+ * French; numbers render mono; `prefers-reduced-motion` is honored.
+ */
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import type { GenerationDetailView, GenerationView } from "@/core/jobs/generation";
+import { generationCardAnchorId } from "@/core/jobs/generation";
+
+import { GenerationGrid } from "@/components/generation-grid";
+
+/** The viewer's four deferred outline actions — visible, Tab-reachable,
+ *  inert until Stories 3.3/3.4 wire them (aria-disabled deferred pattern). */
+const VIEWER_ACTION_LABELS = [
+  "Réutiliser les paramètres",
+  "Variation",
+  "Télécharger",
+  "Utiliser comme référence",
+] as const;
+
+const DETAIL_FETCH_ERROR_MESSAGE =
+  "Le dossier de la génération n'a pas pu être chargé. Fermez puis rouvrez la visionneuse.";
+
+const ACTION_CLASS =
+  "rounded-control border border-border-interactive bg-raised px-2 py-1 text-xs text-text";
+const SECTION_LABEL_CLASS = "text-xs text-text-tertiary";
+const MEDIA_CLASS = "max-h-[70vh] w-auto rounded-control";
+
+function ViewerOverlay({ view, onClose }: { view: GenerationView; onClose: () => void }) {
+  const [detail, setDetail] = useState<GenerationDetailView | null>(null);
+  const [failed, setFailed] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Fetch-on-open: exactly ONE request per open (the gallery page payload
+  // never embeds dossiers — the signed URLs of THIS dossier are minted by
+  // this request, AD-9). The overlay mounts fresh per open (the host
+  // unmounts it on close), so the null initial state is the reset. A failure
+  // leaves the media visible (rendered from the card's already-signed URLs)
+  // and the viewer closable.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/generations/${view.id}`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`detail ${response.status}`);
+        return (await response.json()) as GenerationDetailView;
+      })
+      .then((loaded) => {
+        if (!cancelled) setDetail(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view.id]);
+
+  // UX-DR11: opening moves focus into the overlay (the media/actions container).
+  useEffect(() => {
+    containerRef.current?.focus();
+  }, []);
+
+  // UX-DR11: Escape closes from anywhere (focus is trapped inside).
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  // The dimmed grid must not scroll under the fullscreen overlay: body scroll
+  // is locked while mounted, restored to its previous value on unmount.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
+  // Focus trap (UX-DR11): Tab cycles within the overlay only.
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const container = containerRef.current;
+    if (container === null) return;
+    // `video[controls]` is focusable too — it joins the cycle so a Tab from
+    // the media stays inside the overlay in BOTH directions.
+    const elements = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        "a[href], button:not([disabled]), video[controls], [tabindex]:not([tabindex='-1'])",
+      ),
+    );
+    if (elements.length === 0) return;
+    const first = elements[0]!;
+    const last = elements[elements.length - 1]!;
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && container.contains(active);
+    // The initially focused dialog container is inside but NOT in the list
+    // (tabindex=-1): Shift+Tab from it must wrap to the last element, never
+    // escape to the page behind.
+    const listed = elements.includes(active as HTMLElement);
+    if (event.shiftKey) {
+      if (!inside || active === first || !listed) {
+        event.preventDefault();
+        last.focus();
+      }
+      return;
+    }
+    if (!inside || active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  // The card's already-signed URLs render the media instantly while the
+  // panel loads; a loaded dossier serves its FRESHLY minted URLs instead
+  // (the card's short-TTL URLs may have aged during a late open) — unless
+  // the dossier's own mints ALL failed (storage outage between open and
+  // fetch): the card's working URLs stay, the media area never goes blank.
+  const outputs = detail && detail.outputs.length > 0 ? detail.outputs : view.outputs;
+  const isVideo = (contentType: string) =>
+    view.kind === "video" || contentType.startsWith("video/");
+
+  return (
+    <div
+      ref={containerRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Dossier — ${view.modelLabel}`}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      className="fixed inset-0 z-50 flex flex-col gap-3 overflow-y-auto bg-app/90 p-4 motion-reduce:transition-none sm:p-6 lg:flex-row lg:items-start"
+    >
+      {/* Media ~⅔ left (the record panel is fixed 380 px right). */}
+      <div className="flex min-w-0 flex-1 items-center justify-center rounded-panel p-2">
+        {outputs.map((output, index) =>
+          isVideo(output.contentType) ? (
+            <video key={output.url || index} controls src={output.url} className={MEDIA_CLASS} />
+          ) : (
+            /* Local signed URLs: next/image optimization does not apply to
+               presigned GETs (nothing to optimize server-side). */
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={output.url || index}
+              src={output.url}
+              alt={
+                outputs.length > 1
+                  ? `Résultat ${index + 1} — ${view.modelLabel}`
+                  : `Résultat — ${view.modelLabel}`
+              }
+              className={MEDIA_CLASS}
+            />
+          ),
+        )}
+      </div>
+      <aside className="flex w-[380px] shrink-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4">
+        {/* The pointer close affordance (review pass): Escape alone leaves a
+            mouse-only operator trapped in the fullscreen overlay. */}
+        <div className="flex justify-end">
+          <button type="button" onClick={onClose} className={ACTION_CLASS}>
+            Fermer
+          </button>
+        </div>
+        <div className="flex flex-wrap justify-center gap-2">
+          {VIEWER_ACTION_LABELS.map((label) => (
+            <button key={label} type="button" aria-disabled="true" className={ACTION_CLASS}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {failed ? (
+          <p role="alert" className="flex items-center gap-1.5 text-xs text-status-warning">
+            <span aria-hidden="true">⚠</span>
+            <span>{DETAIL_FETCH_ERROR_MESSAGE}</span>
+          </p>
+        ) : detail === null ? (
+          /* Static skeleton while the dossier loads (no shimmer — the pulse
+             is exclusive to running jobs). */
+          <div aria-hidden="true" className="flex flex-col gap-2">
+            <div className="h-4 w-3/4 rounded-control bg-raised" />
+            <div className="h-4 w-1/2 rounded-control bg-raised" />
+            <div className="h-20 w-full rounded-control bg-raised" />
+          </div>
+        ) : (
+          <>
+            <section className="flex flex-col gap-1">
+              <h2 className={SECTION_LABEL_CLASS}>Prompt</h2>
+              <p className="whitespace-pre-wrap text-sm text-text">{detail.prompt}</p>
+            </section>
+            <section className="flex flex-col gap-1">
+              <h2 className={SECTION_LABEL_CLASS}>Modèle</h2>
+              <p className="text-sm text-text">{detail.modelLabel}</p>
+            </section>
+            {detail.seed !== null && (
+              <section className="flex flex-col gap-1">
+                <h2 className={SECTION_LABEL_CLASS}>Seed</h2>
+                <p className="font-mono text-sm text-text">{detail.seed}</p>
+              </section>
+            )}
+            <section className="flex flex-col gap-1">
+              <h2 className={SECTION_LABEL_CLASS}>Paramètres</h2>
+              {detail.parameters.length > 0 ? (
+                <ul className="flex list-none flex-col gap-1 p-0">
+                  {detail.parameters.map((parameter) => (
+                    <li
+                      key={parameter.label}
+                      className="flex items-baseline justify-between gap-2 text-sm"
+                    >
+                      <span className="text-text-secondary">{parameter.label}</span>
+                      <span className="font-mono text-text">{parameter.value}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-text-tertiary">Aucun paramètre.</p>
+              )}
+            </section>
+            <section className="flex flex-col gap-1">
+              <h2 className={SECTION_LABEL_CLASS}>Références</h2>
+              {detail.references.length > 0 ? (
+                <ul className="flex list-none flex-wrap gap-2 p-0">
+                  {detail.references.map((reference) => (
+                    <li key={reference.url} className="flex flex-col items-center gap-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={reference.url}
+                        alt={reference.slotLabel}
+                        className="size-16 rounded-control object-cover"
+                      />
+                      <span className="text-xs text-text-tertiary">{reference.slotLabel}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-text-tertiary">Aucune référence.</p>
+              )}
+            </section>
+            <section className="flex flex-col gap-1">
+              {detail.realCost !== null || detail.moneyEstimated ? (
+                <>
+                  <h2 className={SECTION_LABEL_CLASS}>
+                    {detail.moneyEstimated ? "Coût estimé" : "Coût réel"}
+                  </h2>
+                  <p className="flex items-baseline gap-2">
+                    <span className="font-mono text-sm text-text">{detail.moneyLabel}</span>
+                    {detail.moneyEstimated && (
+                      <span className="rounded-control border border-border px-1.5 py-0.5 text-xs text-text-tertiary">
+                        estimé
+                      </span>
+                    )}
+                  </p>
+                </>
+              ) : (
+                /* No figure to display (determination pending, « Remboursé »)
+                   — the core mapping's copy, verbatim. */
+                <p className="font-mono text-sm text-text">{detail.moneyLabel}</p>
+              )}
+            </section>
+            {detail.durationLabel !== null && (
+              <section className="flex flex-col gap-1">
+                <h2 className={SECTION_LABEL_CLASS}>Durée</h2>
+                <p className="font-mono text-sm text-text">{detail.durationLabel}</p>
+              </section>
+            )}
+          </>
+        )}
+        <p className="mt-auto text-xs text-text-tertiary">Échap pour fermer</p>
+      </aside>
+    </div>
+  );
+}
+
+/**
+ * The Bibliothèque client host: the serializable views render through the
+ * SAME GenerationGrid (gallery variant) and a completed card's « Voir »
+ * button opens the dossier overlay. Escape returns focus to the originating
+ * card via its `generationCardAnchorId` anchor (UX-DR11).
+ */
+export function GenerationGallery({ views }: { views: readonly GenerationView[] }) {
+  const [openView, setOpenView] = useState<GenerationView | null>(null);
+  const closeViewer = () => {
+    const anchorId = openView !== null ? generationCardAnchorId(openView.id) : null;
+    setOpenView(null);
+    if (anchorId !== null) document.getElementById(anchorId)?.focus();
+  };
+  return (
+    <>
+      <GenerationGrid views={views} variant="gallery" onOpenViewer={setOpenView} />
+      {openView !== null && <ViewerOverlay view={openView} onClose={closeViewer} />}
+    </>
+  );
+}

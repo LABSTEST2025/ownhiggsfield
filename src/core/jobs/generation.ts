@@ -231,6 +231,52 @@ export interface GenerationView {
   createdAt: string;
 }
 
+/** One schema-labeled dossier parameter (AD-10: the schema's French label,
+ *  never a raw key). */
+export interface GenerationDetailParameter {
+  label: string;
+  value: string;
+}
+
+/** One recorded reference as the viewer renders it: per-request signed URL +
+ *  the pinned slot label (REFERENCE_SLOTS vocabulary). */
+export interface GenerationDetailReferenceView {
+  url: string;
+  contentType: string;
+  slotLabel: string;
+}
+
+/**
+ * The closed dossier shape (Story 3.2, UX-DR10) — the full row as the
+ * fullscreen viewer renders it, assembled ONLY here (never in the component):
+ * full prompt, schema-labeled parameters (drift → empty), seed only when the
+ * row carries one, core duration label, the single money mapping, and
+ * per-request signed URLs for the outputs AND the references (AD-9).
+ */
+export interface GenerationDetailView {
+  id: string;
+  status: GenerationStatus;
+  kind: GenerationKind;
+  /** The row's FULL prompt — never the excerpt. */
+  prompt: string;
+  modelLabel: string;
+  /** Mono « Seed » only when the row's params carry one — never fabricated. */
+  seed: string | null;
+  /** Full labeled parameter list; schema drift degrades to empty (house tolerance). */
+  parameters: GenerationDetailParameter[];
+  /** Slot-labeled reference thumbnails; a failed mint drops that thumbnail. */
+  references: GenerationDetailReferenceView[];
+  /** Per-request signed outputs; a failed mint drops that output. */
+  outputs: GenerationOutputView[];
+  /** THE money mapping's label — the figure or the pending/Remboursé copy. */
+  moneyLabel: string;
+  moneyEstimated: boolean;
+  /** Real-cost presence — the « Coût réel » vs « Coût estimé » heading. */
+  realCost: MicroUsdInt | null;
+  /** Core-computed run duration; null when the row has no start/end pair. */
+  durationLabel: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Named constants (the four timing constants + caps live HERE, in core).
 // ---------------------------------------------------------------------------
@@ -489,6 +535,60 @@ export function paramsSummary(
     pairs.push(`${field.label} ${String(value)}`);
   }
   return pairs.join(" · ");
+}
+
+/**
+ * The dossier's run duration label (Story 3.2 — core owns labels): « 42 s »
+ * under a minute, « 3 min 12 s » beyond — the same shape as the running
+ * elapsed label. Null when the row never recorded a start/end pair (never
+ * fabricated).
+ */
+export function generationDurationLabel(
+  startedAt: string | null,
+  completedAt: string | null,
+): string | null {
+  if (startedAt === null || completedAt === null) return null;
+  const seconds = Math.floor((Date.parse(completedAt) - Date.parse(startedAt)) / 1000);
+  if (!Number.isFinite(seconds)) return null;
+  const clamped = Math.max(0, seconds);
+  if (clamped < 60) return `${clamped} s`;
+  return `${Math.floor(clamped / 60)} min ${clamped % 60} s`;
+}
+
+/**
+ * The dossier's FULL labeled parameter list (Story 3.2, AD-10): every carried
+ * param under its schema's French label — the schema-drift tolerance mirrors
+ * `paramsSummary` (an unknown key, or no schema at all, degrades the block to
+ * EMPTY — never an unlabeled key). `seed` is excluded: the dossier renders it
+ * as its own mono line (generationSeedValue), so a conserved seed must not
+ * trip the drift tolerance.
+ */
+export function generationDetailParameters(
+  params: Record<string, unknown>,
+  schema: ParameterSchema | null,
+): GenerationDetailParameter[] {
+  if (schema === null) return [];
+  const parameters: GenerationDetailParameter[] = [];
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "seed") continue;
+    const field = schema.fields.find((candidate) => candidate.id === key);
+    if (field === undefined) return []; // drift — never render an unlabeled key
+    parameters.push({ label: field.label, value: String(value) });
+  }
+  return parameters;
+}
+
+/**
+ * The dossier's « Seed » value (Story 3.2 Design Notes — deliberate boundary
+ * against UX-DR10's literal seed field): rendered ONLY when the row's params
+ * carry one (the closed ParameterField vocabulary has no seed field), never
+ * fabricated. Defensive forward-compatibility — Story 3.4 owns seed semantics.
+ */
+export function generationSeedValue(params: Record<string, unknown>): string | null {
+  const seed = params.seed;
+  // An empty string is no seed — it would render an empty mono line.
+  if (seed === "") return null;
+  return typeof seed === "string" || typeof seed === "number" ? String(seed) : null;
 }
 
 export function generationMoneyLabel(
@@ -769,42 +869,55 @@ export function mergeActiveGenerationRows(rows: readonly GenerationRow[]): Gener
   );
 }
 
+/**
+ * The row's schema label source (AD-10) lives on the registered provider
+ * module; an unregistered provider in this process (deployment drift)
+ * degrades to null — the same tolerance as the page's model loop, never a
+ * 500 of the whole read surface.
+ */
+function resolveRowSchema(row: GenerationRow): ParameterSchema | null {
+  try {
+    return getProviderModule(row.provider).getParameterSchema(row.providerModelId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Per-request signed URLs for a completed row's outputs (AD-9: short TTL,
+ * never persisted, never logged). One failed mint degrades ONE output —
+ * never the whole view.
+ */
+async function mintOutputViews(
+  row: GenerationRow,
+  storage: StoragePort,
+): Promise<GenerationOutputView[]> {
+  if (row.status !== "completed" || row.outputs === null) return [];
+  const minted = await Promise.all(
+    row.outputs.map(async (output): Promise<GenerationOutputView | null> => {
+      try {
+        return {
+          url: await storage.signedGetUrl(output.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
+          contentType: output.contentType,
+          kind: row.kind,
+        };
+      } catch (error) {
+        log.warn("Signed URL minting failed for one output — card degraded", {
+          generationId: row.id,
+          key: output.key,
+          error,
+        });
+        return null;
+      }
+    }),
+  );
+  return minted.filter((output): output is GenerationOutputView => output !== null);
+}
+
 async function toGenerationView(row: GenerationRow, storage: StoragePort): Promise<GenerationView> {
   const money = generationMoneyLabel(row);
-  // The schema label source (AD-10) lives on the registered provider module;
-  // an unregistered provider in this process (deployment drift) degrades the
-  // summary to empty — the same tolerance as the page's model loop, never a
-  // 500 of the whole surface.
-  let schema: ParameterSchema | null = null;
-  try {
-    schema = getProviderModule(row.provider).getParameterSchema(row.providerModelId);
-  } catch {
-    schema = null;
-  }
-  const outputs: GenerationOutputView[] = [];
-  if (row.status === "completed" && row.outputs !== null) {
-    const minted = await Promise.all(
-      row.outputs.map(async (output): Promise<GenerationOutputView | null> => {
-        try {
-          return {
-            url: await storage.signedGetUrl(output.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
-            contentType: output.contentType,
-            kind: row.kind,
-          };
-        } catch (error) {
-          log.warn("Signed URL minting failed for one output — card degraded", {
-            generationId: row.id,
-            key: output.key,
-            error,
-          });
-          return null;
-        }
-      }),
-    );
-    for (const output of minted) {
-      if (output !== null) outputs.push(output);
-    }
-  }
+  const schema = resolveRowSchema(row);
+  const outputs = await mintOutputViews(row, storage);
   return {
     id: row.id,
     status: row.status,
@@ -822,6 +935,70 @@ async function toGenerationView(row: GenerationRow, storage: StoragePort): Promi
     paramsSummary: paramsSummary(row.params, schema),
     billed: row.billed,
     createdAt: row.createdAt,
+  };
+}
+
+/** The pinned slot label for a recorded reference (REFERENCE_SLOTS vocabulary). */
+function referenceSlotLabel(slot: ReferenceSlotId): string {
+  return REFERENCE_SLOTS.find((candidate) => candidate.id === slot)?.label ?? slot;
+}
+
+/**
+ * The dossier read (Story 3.2, UX-DR10): ONE core read over the port's
+ * ownership-checked `getForUser` — null when the row is absent or foreign
+ * (existence never leaked). Every label is computed here — the single money
+ * mapping, the duration label, the REFERENCE_SLOTS slot labels, the
+ * schema-labeled full parameter list (drift degrades the block to empty) —
+ * and the signed URLs are minted PER REQUEST for the outputs AND the
+ * references (AD-9: short TTL, never persisted, never logged). One failed
+ * reference mint drops that thumbnail only; the rest of the dossier renders.
+ */
+export async function getGenerationDetailView(
+  userId: string,
+  id: string,
+): Promise<GenerationDetailView | null> {
+  const row = await getGenerations().getForUser(id, userId);
+  if (row === null) return null;
+  const storage = getStorage();
+  const money = generationMoneyLabel(row);
+  const schema = resolveRowSchema(row);
+  const [outputs, references] = await Promise.all([
+    mintOutputViews(row, storage),
+    Promise.all(
+      row.references.map(async (reference): Promise<GenerationDetailReferenceView | null> => {
+        try {
+          return {
+            url: await storage.signedGetUrl(reference.key, { ttlSeconds: SIGNED_URL_TTL_SECONDS }),
+            contentType: reference.contentType,
+            slotLabel: referenceSlotLabel(reference.slot),
+          };
+        } catch (error) {
+          log.warn("Signed URL minting failed for one reference — thumbnail dropped", {
+            generationId: row.id,
+            key: reference.key,
+            error,
+          });
+          return null;
+        }
+      }),
+    ),
+  ]);
+  return {
+    id: row.id,
+    status: row.status,
+    kind: row.kind,
+    prompt: row.prompt,
+    modelLabel: row.modelLabel,
+    seed: generationSeedValue(row.params),
+    parameters: generationDetailParameters(row.params, schema),
+    references: references.filter(
+      (reference): reference is GenerationDetailReferenceView => reference !== null,
+    ),
+    outputs,
+    moneyLabel: money.label,
+    moneyEstimated: money.estimated,
+    realCost: row.realCost,
+    durationLabel: generationDurationLabel(row.startedAt, row.completedAt),
   };
 }
 

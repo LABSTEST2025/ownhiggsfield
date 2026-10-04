@@ -7,9 +7,12 @@
  * meta row = model + `paramsSummary` + mono cost + decorative ★ (favorites
  * are Story 3.5). Done cards WITH outputs expose the scrim action row —
  * Télécharger · Variation · Utiliser comme référence · Voir — as real
- * buttons in permanent tab order, visible on hover AND focus-within
- * (behaviors owned by Stories 3.2/3.3/3.4, hence `aria-disabled` — a
- * `disabled` attribute would drop them from the tab order). The scrim is
+ * buttons in permanent tab order, visible on hover AND focus-within.
+ * Story 3.2 wires « Voir » LIVE on the gallery host (the fullscreen dossier
+ * viewer); Télécharger · Variation · Utiliser comme référence stay
+ * `aria-disabled` (owned by Stories 3.3/3.4 — a `disabled` attribute would
+ * drop them from the tab order), and the strip keeps every chip
+ * `aria-disabled`. The scrim is
  * `pointer-events-none` until revealed (an opacity-0 overlay would still
  * hit-test and block the video controls under it) and renders ONLY on cards
  * that have outputs. `key_invalid` failures carry the key-icon treatment —
@@ -28,6 +31,12 @@
  * five-state anatomy laid out as a 3-column gallery grid (14 px gutters,
  * media capped 360 px with the native ratio preserved) — the default
  * "strip" variant keeps the Créer rendering byte-identical (Story 2.6 pins).
+ *
+ * Story 3.2 adds the optional gallery-only `onOpenViewer` wiring: when the
+ * client host provides it, a completed card's « Voir » chip becomes a REAL
+ * button that opens the fullscreen dossier viewer (UX-DR10) — without the
+ * handler (Créer strip) every chip stays the Story 3.1 `aria-disabled`
+ * deferred control, byte-identical.
  */
 import type { GenerationView } from "@/core/jobs/generation";
 import {
@@ -106,7 +115,18 @@ function ShimmerArea() {
   );
 }
 
-function GenerationMedia({ view, variant }: { view: GenerationView; variant: GenerationGridVariant }) {
+function GenerationMedia({
+  view,
+  variant,
+  onOpenViewer,
+}: {
+  view: GenerationView;
+  variant: GenerationGridVariant;
+  /** Story 3.2 (gallery host only): « Voir » becomes a real button opening
+   *  the fullscreen dossier viewer. Undefined on the strip — the chips stay
+   *  `aria-disabled` there (behaviors owned by Stories 3.3/3.4). */
+  onOpenViewer?: (view: GenerationView) => void;
+}) {
   const mediaClass = mediaClassFor(variant);
   return (
     <div className={MEDIA_AREA_CLASS}>
@@ -129,16 +149,21 @@ function GenerationMedia({ view, variant }: { view: GenerationView; variant: Gen
           (a card whose signed URLs all failed keeps a plain card). Hidden it
           never hit-tests: pointer-events-none until revealed. */}
       <div className={SCRIM_CLASS}>
-        {DONE_ACTION_LABELS.map((label) => (
-          <button
-            key={label}
-            type="button"
-            aria-disabled="true"
-            className={CHIP_CLASS}
-          >
-            {label}
-          </button>
-        ))}
+        {DONE_ACTION_LABELS.map((label) =>
+          /* Story 3.2: with the gallery handler the « Voir » chip is a real
+             button (the card IS completed with outputs here — GenerationMedia
+             renders only in that case); every other chip (and « Voir »
+             without the handler) stays the aria-disabled deferred control. */
+          label === "Voir" && onOpenViewer !== undefined ? (
+            <button key={label} type="button" className={CHIP_CLASS} onClick={() => onOpenViewer(view)}>
+              {label}
+            </button>
+          ) : (
+            <button key={label} type="button" aria-disabled="true" className={CHIP_CLASS}>
+              {label}
+            </button>
+          ),
+        )}
       </div>
     </div>
   );
@@ -147,11 +172,14 @@ function GenerationMedia({ view, variant }: { view: GenerationView; variant: Gen
 export function GenerationCard({
   view,
   variant = "strip",
+  onOpenViewer,
 }: {
   view: GenerationView;
   /** Story 3.1: "gallery" = Bibliothèque 3-column layout; the default
    *  "strip" is the Créer rendering, unchanged (Story 2.6 pins). */
   variant?: GenerationGridVariant;
+  /** Story 3.2: gallery-only viewer opener (see GenerationMedia). */
+  onOpenViewer?: (view: GenerationView) => void;
 }) {
   const keyInvalid = view.status === "failed" && view.errorCode === "key_invalid";
   // THE billed truth (Story 2.7): the row's `billed` flag is the only displayed
@@ -179,7 +207,7 @@ export function GenerationCard({
       </p>
       {(view.status === "queued" || view.status === "running") && <ShimmerArea />}
       {view.status === "completed" && view.outputs.length > 0 && (
-        <GenerationMedia view={view} variant={variant} />
+        <GenerationMedia view={view} variant={variant} onOpenViewer={onOpenViewer} />
       )}
       <div className={META_CLASS}>
         <span className="shrink-0">{view.modelLabel}</span>
@@ -229,11 +257,15 @@ export function GenerationCard({
 export function GenerationGrid({
   views,
   variant = "strip",
+  onOpenViewer,
 }: {
   views: readonly GenerationView[];
   /** Story 3.1: "gallery" = the Bibliothèque 3-column grid (14 px gutters,
    *  UX-DR3); the default "strip" keeps the Créer list, byte-identical. */
   variant?: GenerationGridVariant;
+  /** Story 3.2: forwarded to the cards in the GALLERY branch only — the
+   *  strip (Créer) never receives it, keeping Story 2.6's pins intact. */
+  onOpenViewer?: (view: GenerationView) => void;
 }) {
   // Nothing to restore → nothing rendered (no empty-state noise; the Story
   // 1.5 empty state owns the "no key" case upstream).
@@ -246,7 +278,7 @@ export function GenerationGrid({
         <ul className={GALLERY_GRID_CLASS}>
           {views.map((view) => (
             <li key={view.id} className="min-w-0">
-              <GenerationCard view={view} variant="gallery" />
+              <GenerationCard view={view} variant="gallery" onOpenViewer={onOpenViewer} />
             </li>
           ))}
         </ul>
