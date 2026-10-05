@@ -77,6 +77,7 @@ function registerProviderPort(impl: Partial<ProviderPort>) {
       throw new Error("stub");
     },
     getParameterSchema: () => null,
+    schemaFromSurface: () => null,
   });
   return port;
 }

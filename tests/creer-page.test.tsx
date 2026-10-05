@@ -44,6 +44,7 @@ const MODEL: CatalogModelRow = {
   label: "Z-Image Fixture",
   modality: "image",
   priceMicroUsd: microUsd(10_000),
+  parameterSurface: null,
 };
 
 const SCHEMA: ParameterSchema = {
@@ -114,6 +115,9 @@ beforeEach(() => {
     async listActiveModels(modality) {
       return modality === "image" ? [MODEL] : [];
     },
+    async getActiveModel() {
+      return null;
+    },
     async isCatalogStale() {
       return false;
     },
@@ -129,6 +133,7 @@ beforeEach(() => {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
+    schemaFromSurface: () => null,
   });
   registerGenerations({
     async launch() {
@@ -258,5 +263,125 @@ describe("Créer searchParams prefill (Story 3.4)", () => {
 
     expect(html).not.toContain("réutilisée");
     expect(html).toContain("0 / 4 références");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 5.2 — the Créer chips resolve from the STORED surface
+// (resolveParameterSchema: surface-built schema first, static fallback).
+// ---------------------------------------------------------------------------
+
+describe("Créer parameter chips (Story 5.2 — surface-driven schemas)", () => {
+  const SURFACE = {
+    supported_parameters: {
+      aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16"], default: "16:9" },
+      resolution: { type: "string", enum: ["1K", "2K"], default: "2K" },
+      n: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+    },
+  };
+
+  function registerSurfaceCatalog(
+    surfaceModel: CatalogModelRow,
+    schemaFromSurface: (surface: unknown) => ParameterSchema | null,
+  ) {
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? [surfaceModel] : [];
+      },
+      async getActiveModel() {
+        return surfaceModel;
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      getParameterSchema: () => SCHEMA,
+      schemaFromSurface,
+    });
+  }
+
+  it("renders the chips from the STORED surface — the static schema is no longer the source", async () => {
+    const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
+    registerSurfaceCatalog({ ...MODEL, parameterSurface: SURFACE }, schemaFromOpenRouterSurface);
+
+    const html = await renderCreer();
+
+    // Surface-driven options the static schema cannot produce (five-ratio
+    // static world): the 18-ratio-style enum, the resolution tiers, and the
+    // TRUE n bounds (10 as an option — the static output_count caps at 4).
+    expect(html).toMatch(/<option[^>]*>9:16<\/option>/);
+    expect(html).toMatch(/<option[^>]*>2K<\/option>/);
+    expect(html).toMatch(/<option[^>]*>10<\/option>/);
+    // The surface default is the SELECTED option of its select (2K, not 1K).
+    expect(html).toContain('<option value="2K" selected="">2K</option>');
+    expect(html).toContain('<option value="16:9" selected="">16:9</option>');
+  });
+
+  it("a model WITHOUT a stored surface keeps the static conservative chips (fallback, no regression)", async () => {
+    registerSurfaceCatalog({ ...MODEL, parameterSurface: null }, () => null);
+
+    const html = await renderCreer();
+
+    // The static SCHEMA (ratio 1:1/16:9? no — options ["1:1"], output_count 1..4):
+    // no surface-only option appears, the static one does.
+    expect(html).toMatch(/<option[^>]*>1:1<\/option>/);
+    expect(html).toMatch(/<option[^>]*>4<\/option>/);
+    expect(html).not.toMatch(/<option[^>]*>9:16<\/option>/);
+    expect(html).not.toMatch(/<option[^>]*>2K<\/option>/);
+    expect(html).not.toMatch(/<option[^>]*>10<\/option>/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 5.2 review patch — the resolve seam's drift tolerance at the page:
+// a row whose provider id is valid but whose module is UNREGISTERED is
+// skipped by the page loop (the resolver degrades internally) — the page
+// still renders the remaining models, never a 500.
+// ---------------------------------------------------------------------------
+
+describe("Créer page — deployment-drift tolerance (Story 5.2)", () => {
+  it("a valid provider id with no registered module is skipped — the page renders, never a 500", async () => {
+    // Re-register the store with a DRIFTED row (openrouter rows stay active
+    // while the openrouter module is unregistered in this process).
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image"
+          ? [{ ...MODEL, providerModelId: "openrouter/drifted-row" }]
+          : [];
+      },
+      async getActiveModel() {
+        return null;
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    // NOTE: the openrouter module registered in beforeEach stays in the
+    // globalThis registry — CLEAR the registry so the module is genuinely
+    // unregistered in this process (restored afterwards for later tests).
+    const registryKey = "__nova_providerRegistry__";
+    const savedRegistry = (globalThis as Record<string, unknown>)[registryKey];
+    delete (globalThis as Record<string, unknown>)[registryKey];
+    try {
+      const html = await renderCreer();
+      // The page still renders (never a 500): the drifted row keeps its model
+      // chip (the resolver degraded to null — no param chips render for it).
+      expect(html).toContain('value="openrouter/drifted-row"');
+      expect(html).not.toContain("Paramètre invalide");
+    } finally {
+      (globalThis as Record<string, unknown>)[registryKey] = savedRegistry;
+    }
   });
 });

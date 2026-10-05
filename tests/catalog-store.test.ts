@@ -237,6 +237,66 @@ describe("catalog store adapter (Story 2.2)", () => {
     expect(chains[0]!.methods).toEqual(["select", "from", "where", "orderBy"]);
   });
 
+  it("Story 5.2 — listActiveModels carries the verbatim parameterSurface on every returned row", async () => {
+    const row = {
+      provider: "openrouter",
+      providerModelId: MODEL_A.providerModelId,
+      label: MODEL_A.label,
+      modality: "image",
+      priceMicroUsd: 10_000,
+      parameterSurface: { supported_parameters: { n: { minimum: 1, maximum: 10 } } },
+    };
+    const { db } = makeFakeDb([[row]]);
+    const store = createDrizzleCatalogStore(db);
+
+    const rows = await store.listActiveModels("image");
+    // VERBATIM passthrough (like rawPricing) — never interpreted at this edge.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.parameterSurface).toEqual({
+      supported_parameters: { n: { minimum: 1, maximum: 10 } },
+    });
+  });
+
+  it("Story 5.2 — getActiveModel point-reads the ACTIVE row by (provider, providerModelId) with the surface, null when absent", async () => {
+    const row = {
+      provider: "openrouter",
+      providerModelId: MODEL_A.providerModelId,
+      label: MODEL_A.label,
+      modality: "image",
+      priceMicroUsd: 10_000,
+      parameterSurface: { supported_parameters: { n: { maximum: 1 } } },
+    };
+
+    // Hit: the row rides back verbatim (surface included).
+    const hit = makeFakeDb([[row]]);
+    const store1 = createDrizzleCatalogStore(hit.db);
+    const found = await store1.getActiveModel("openrouter", MODEL_A.providerModelId);
+    expect(found).toEqual(row);
+    // ONE indexed point read: select → from → where → limit 1.
+    expect(hit.chains[0]!.methods).toEqual(["select", "from", "where", "limit"]);
+    // The bound 1 rides the chain (drizzle's builder records it as the last
+    // call argument on this fake).
+    expect(hit.chains[0]!.args[hit.chains[0]!.args.length - 1]).toBe(1);
+    // THE unique-index predicate rides somewhere in the recorded call args:
+    // provider_id + provider_model_id + active only (an inverted or missing
+    // isActive condition would make an inactive row a schema authority).
+    const predicate = hit.chains[0]!.args.find(
+      (arg) => columnNames(arg).includes("provider_model_id"),
+    );
+    expect(predicate).toBeDefined();
+    expect(columnNames(predicate)).toEqual(
+      expect.arrayContaining(["provider_id", "provider_model_id", "is_active"]),
+    );
+    expect(sqlValues(predicate)).toEqual(
+      expect.arrayContaining(["openrouter", MODEL_A.providerModelId, true]),
+    );
+
+    // Miss (absent or soft-deactivated row): null — never a schema authority.
+    const miss = makeFakeDb([[]]);
+    const store2 = createDrizzleCatalogStore(miss.db);
+    await expect(store2.getActiveModel("openrouter", "openrouter/gone")).resolves.toBeNull();
+  });
+
   it("isCatalogStale is true with no provider row or a stale sync, false with a fresh one", async () => {
     const empty = makeFakeDb([[]]);
     const store1 = createDrizzleCatalogStore(empty.db);

@@ -229,5 +229,34 @@ describe("provider modules (Story 2.2)", () => {
     // schema for the synced ids, never derived from catalog rows.
     expect(openRouter.getParameterSchema("openrouter/any-fixture")).not.toBeNull();
     expect(waveSpeed.getParameterSchema("wavespeed-ai/any-fixture")).not.toBeNull();
+    // Story 5.2: every module also exports the surface interpreter —
+    // OpenRouter interprets its own surface SHAPE, WaveSpeed has none.
+    expect(typeof openRouter.schemaFromSurface).toBe("function");
+    expect(typeof waveSpeed.schemaFromSurface).toBe("function");
+  });
+
+  it("Story 5.2 — WaveSpeed's surface mapping is ALWAYS null (its rows carry a null surface)", async () => {
+    const { createWaveSpeedModule } = await import("../src/adapters/wavespeed/module");
+    const waveSpeed = createWaveSpeedModule();
+    expect(waveSpeed.schemaFromSurface(null)).toBeNull();
+    expect(waveSpeed.schemaFromSurface(undefined)).toBeNull();
+    expect(
+      waveSpeed.schemaFromSurface({ supported_parameters: { n: { minimum: 1, maximum: 10 } } }),
+    ).toBeNull();
+  });
+
+  it("Story 5.2 — OpenRouter's module interpreter maps a surface and returns null on an uninterpretable one", async () => {
+    const { createOpenRouterModule } = await import("../src/adapters/openrouter/module");
+    const openRouter = createOpenRouterModule();
+    const schema = openRouter.schemaFromSurface({
+      supported_parameters: {
+        aspect_ratio: { type: "string", enum: ["1:1"], default: "1:1" },
+        n: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+      },
+    });
+    expect(schema).not.toBeNull();
+    expect(schema!.fields.map((field) => field.id)).toEqual(["aspect_ratio", "n"]);
+    expect(openRouter.schemaFromSurface(null)).toBeNull();
+    expect(openRouter.schemaFromSurface({ unrelated: true })).toBeNull();
   });
 });

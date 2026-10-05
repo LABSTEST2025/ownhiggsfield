@@ -7,12 +7,13 @@ import type { ProviderModule } from "../../core/providers/registry";
 
 import { createWaveSpeedAdapter } from "./adapter";
 import { fetchCatalog } from "./catalog";
-import { getWaveSpeedParameterSchema } from "./parameters";
+import { getWaveSpeedParameterSchema, schemaFromWaveSpeedSurface } from "./parameters";
 
 export function createWaveSpeedModule(): ProviderModule {
   return {
     port: createWaveSpeedAdapter(),
     fetchCatalog,
     getParameterSchema: getWaveSpeedParameterSchema,
+    schemaFromSurface: schemaFromWaveSpeedSurface,
   };
 }

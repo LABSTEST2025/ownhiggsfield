@@ -22,6 +22,7 @@ const MODEL: CatalogModelRow = {
   label: "Test Image",
   modality: "image",
   priceMicroUsd: microUsd(5_000_000),
+  parameterSurface: null,
 };
 
 const SCHEMA: ParameterSchema = {
@@ -373,13 +374,20 @@ function registerCatalog() {
     async listActiveModels(modality) {
       return modality === "image" ? [MODEL] : [];
     },
+    // Story 5.2 point read: rows without a stored surface fall back to the
+    // static schema — default is "no row" (static path).
+    async getActiveModel() {
+      return null;
+    },
     async isCatalogStale() {
       return false;
     },
   });
 }
 
-function registerProviderModule() {
+function registerProviderModule(
+  schemaFromSurface: (surface: unknown) => ParameterSchema | null = () => null,
+) {
   registerProvider("openrouter", {
     port: {
       id: "openrouter",
@@ -391,6 +399,7 @@ function registerProviderModule() {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
+    schemaFromSurface,
   });
 }
 
@@ -493,6 +502,9 @@ describe("launchGeneration (core launch path)", () => {
       async replaceProviderCatalog() {},
       async listActiveModels(modality) {
         return modality === "image" ? [unpricedModel] : [];
+      },
+      async getActiveModel() {
+        return null;
       },
       async isCatalogStale() {
         return false;
@@ -1127,6 +1139,9 @@ describe("relaunchGeneration (Story 2.7 — new row, references verbatim, fresh 
       async replaceProviderCatalog() {},
       async listActiveModels(modality) {
         return modality === "image" ? [{ ...MODEL, priceMicroUsd: null }] : [];
+      },
+      async getActiveModel() {
+        return null;
       },
       async isCatalogStale() {
         return false;
@@ -1902,5 +1917,298 @@ describe("deleteGeneration (Story 3.7)", () => {
     // THE never boundary: the uploaded reference source survives — only the
     // recorded OUTPUT keys ride the bucket delete.
     expect(deletes).toEqual(["generations/user-1/gen-1/0.png"]);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// Story 5.2 — the stored parameter surface is THE schema source
+// (launch/relaunch/vary resolve through `resolveParameterSchema`: surface
+// first, static conservative fallback; row views label params from the same
+// surface-driven schema via the store's `getActiveModel` point read).
+// ---------------------------------------------------------------------------
+
+const { LAUNCH_MODEL_UNKNOWN_MESSAGE } = await import("../src/core/jobs/generation");
+const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
+
+const SURFACE = {
+  supported_parameters: {
+    aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16"], default: "1:1" },
+    resolution: { type: "string", enum: ["1K", "2K"], default: "1K" },
+    n: { type: "integer", minimum: 1, maximum: 10, default: 1 },
+  },
+};
+
+const SURFACE_MODEL: CatalogModelRow = { ...MODEL, parameterSurface: SURFACE };
+
+/** The catalog carries a surface row; the module interprets it like the real adapter. */
+function registerSurfaceCatalog() {
+  registerCatalogStore({
+    async replaceProviderCatalog() {},
+    async listActiveModels(modality) {
+      return modality === "image" ? [SURFACE_MODEL] : [];
+    },
+    async getActiveModel() {
+      return SURFACE_MODEL;
+    },
+    async isCatalogStale() {
+      return false;
+    },
+  });
+  registerProviderModule(schemaFromOpenRouterSurface);
+}
+
+describe("Story 5.2 — launch/relaunch/vary consume the surface-driven schema", () => {
+  it("launch accepts n beyond 1 under a surface schema and freezes the estimate over the surface params", async () => {
+    registerSurfaceCatalog();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    const { id } = await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: SURFACE_MODEL.providerModelId,
+      // Beyond the static conservative n=1 — the surface says max 10.
+      params: { n: 4, resolution: "2K" },
+      references: [],
+    });
+
+    expect(port.commands).toHaveLength(1);
+    const command = port.commands[0]!;
+    expect(command.id).toBe(id);
+    // Schema defaults filled server-side from the SURFACE (aspect_ratio "1:1",
+    // resolution kept at the submitted "2K", n kept at 4).
+    expect(command.params).toEqual({ aspect_ratio: "1:1", resolution: "2K", n: 4 });
+    expect(command.estimatedCost).toBe(microUsd(20_000_000)); // 4 × 5,00 $ — estimator reads n
+  });
+
+  it("relaunch accepts the recorded surface params (n beyond 1) and re-freezes the estimate", async () => {
+    registerSurfaceCatalog();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "failed", params: { n: 4, resolution: "2K" } }));
+    registerGenerations(port);
+
+    await relaunchGeneration("user-1", "gen-1");
+
+    expect(port.commands).toHaveLength(1);
+    expect(port.commands[0]!.params).toEqual({ aspect_ratio: "1:1", resolution: "2K", n: 4 });
+    expect(port.commands[0]!.estimatedCost).toBe(microUsd(20_000_000));
+  });
+
+  it("vary keeps the surface params and swaps ONLY the seed", async () => {
+    registerSurfaceCatalog();
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "completed", params: { n: 4, resolution: "2K" } }));
+    registerGenerations(port);
+
+    await varyGeneration("user-1", "gen-1");
+
+    expect(port.commands).toHaveLength(1);
+    const params = port.commands[0]!.params;
+    expect(params).toEqual({
+      aspect_ratio: "1:1",
+      resolution: "2K",
+      n: 4,
+      seed: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    expect(port.commands[0]!.estimatedCost).toBe(microUsd(20_000_000));
+  });
+
+  it("a null surface keeps the STATIC fallback: n stays unknown and a static param still launches", async () => {
+    registerCatalog(); // MODEL carries parameterSurface: null
+    registerProviderModule(); // schemaFromSurface: () => null → static SCHEMA
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    // The surface-only param is NOT silently accepted by the fallback.
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: MODEL.providerModelId,
+        params: { n: 4 },
+        references: [],
+      }),
+    ).rejects.toThrow("« n » n'est pas un paramètre de ce modèle");
+    expect(port.commands).toHaveLength(0);
+
+    // …and the static path still launches exactly as before Story 5.2.
+    const { id } = await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: { output_count: 2 },
+      references: [],
+    });
+    expect(port.commands[0]!.id).toBe(id);
+    expect(port.commands[0]!.params).toEqual({ ratio: "1:1", output_count: 2 });
+  });
+
+  it("row views label resolution/n rows from the SAME surface-driven schema (getActiveModel point read)", async () => {
+    registerSurfaceCatalog();
+    registerProviderModule(schemaFromOpenRouterSurface);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({
+      status: "completed",
+      params: { aspect_ratio: "9:16", resolution: "2K", n: 4 },
+    }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1");
+    expect(views[0]!.paramsSummary).toBe("Format 9:16 · Résolution 2K · Nombre d'images 4");
+  });
+
+  it("a row whose model row is GONE from the catalog falls back to the static schema labels", async () => {
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels() {
+        return [];
+      },
+      async getActiveModel() {
+        return null; // soft-deactivated / drifted out of the catalog
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    registerProviderModule(); // static SCHEMA (ratio/output_count labels)
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set("gen-1", row({ status: "completed", params: { ratio: "9:16", output_count: 2 } }));
+    registerGenerations(port);
+
+    const views = await listGenerationViews("user-1");
+    expect(views[0]!.paramsSummary).toBe("Ratio 9:16 · Nombre d'images 2");
+  });
+
+  it("launch still rejects a model with NO schema authority at all (stance unchanged)", async () => {
+    registerCatalog();
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      getParameterSchema: () => null,
+      schemaFromSurface: () => null,
+    });
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+
+    await expect(
+      launchGeneration("user-1", { prompt: "x", modelId: MODEL.providerModelId, params: {}, references: [] }),
+    ).rejects.toThrow(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+    expect(port.commands).toHaveLength(0);
+  });
+});
+
+describe("Story 5.2 — the resolve seam's drift tolerance (never a raw throw)", () => {
+  /** Port/stub plumbing shared by the three tolerance pins. */
+  function registerLaunchPlumbing() {
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    registerGenerations(port);
+    return port;
+  }
+
+  function registerOpenRouterModule(schemaFromSurface: (surface: unknown) => ParameterSchema | null) {
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      getParameterSchema: () => SCHEMA,
+      schemaFromSurface,
+    });
+  }
+
+  it("a THROWING schemaFromSurface degrades to the static fallback — the launch still succeeds", async () => {
+    // Surface row + a module whose interpreter crashes on any payload.
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? [SURFACE_MODEL] : [];
+      },
+      async getActiveModel() {
+        return SURFACE_MODEL;
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    registerOpenRouterModule(() => {
+      throw new Error("interpreter crash (malformed jsonb payload)");
+    });
+    const port = registerLaunchPlumbing();
+
+    // The static SCHEMA (ratio/output_count) governs: surface params are
+    // unknown to it and rejected with the French message — but the resolve
+    // seam itself never propagates the interpreter crash.
+    await expect(
+      launchGeneration("user-1", {
+        prompt: "un chat",
+        modelId: SURFACE_MODEL.providerModelId,
+        params: { output_count: 2 },
+        references: [],
+      }),
+    ).resolves.toEqual({ id: expect.any(String) });
+    expect(port.commands).toHaveLength(1);
+    expect(port.commands[0]!.params).toEqual({ ratio: "1:1", output_count: 2 });
+  });
+
+  it("a valid provider id with NO registered module degrades to the French LaunchValidationError — never a raw throw", async () => {
+    registerCatalog(); // active row exists
+    const port = registerLaunchPlumbing();
+    // The provider registry is a globalThis map that persists across tests —
+    // CLEAR it so the openrouter module is genuinely unregistered here.
+    const registryKey = "__nova_providerRegistry__";
+    const savedRegistry = (globalThis as Record<string, unknown>)[registryKey];
+    delete (globalThis as Record<string, unknown>)[registryKey];
+    try {
+      await expect(
+        launchGeneration("user-1", {
+          prompt: "un chat",
+          modelId: MODEL.providerModelId,
+          params: {},
+          references: [],
+        }),
+      ).rejects.toThrow(LAUNCH_MODEL_UNKNOWN_MESSAGE);
+      expect(port.commands).toHaveLength(0);
+    } finally {
+      (globalThis as Record<string, unknown>)[registryKey] = savedRegistry;
+    }
+  });
+
+  it("a module returning an EMPTY-FIELDS surface schema falls back to the static schema", async () => {
+    registerCatalog(); // MODEL carries parameterSurface: null
+    registerOpenRouterModule(() => ({ fields: [] })); // contract-violating empty authority
+    const port = registerLaunchPlumbing();
+
+    await launchGeneration("user-1", {
+      prompt: "un chat",
+      modelId: MODEL.providerModelId,
+      params: { output_count: 2 },
+      references: [],
+    });
+    expect(port.commands).toHaveLength(1);
+    expect(port.commands[0]!.params).toEqual({ ratio: "1:1", output_count: 2 });
   });
 });

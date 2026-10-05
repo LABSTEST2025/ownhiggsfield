@@ -7,12 +7,16 @@ import type { ProviderModule } from "../../core/providers/registry";
 
 import { createOpenRouterAdapter } from "./adapter";
 import { fetchCatalog } from "./catalog";
-import { getOpenRouterParameterSchema } from "./parameters";
+import {
+  getOpenRouterParameterSchema,
+  schemaFromOpenRouterSurface,
+} from "./parameters";
 
 export function createOpenRouterModule(): ProviderModule {
   return {
     port: createOpenRouterAdapter(),
     fetchCatalog,
     getParameterSchema: getOpenRouterParameterSchema,
+    schemaFromSurface: schemaFromOpenRouterSurface,
   };
 }

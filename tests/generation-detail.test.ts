@@ -134,6 +134,7 @@ function registerPorts() {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
+    schemaFromSurface: () => null,
   });
 }
 

@@ -39,6 +39,7 @@ import type { ParameterSchema } from "../../ports/catalog.port";
 import { isProviderId, PROVIDER_CATALOG } from "../providers/catalog";
 import { getCatalogStore } from "../providers/catalog-registry";
 import { getProviderModule } from "../providers/registry";
+import { resolveParameterSchema } from "../providers/models";
 import { getKeyStore } from "../keys/registry";
 import { getProjects } from "../projects/registry";
 import { getJobs, getGenerations } from "./registry";
@@ -765,10 +766,9 @@ function providerLabel(provider: string): string {
  */
 export async function launchGeneration(userId: string, input: LaunchInput): Promise<{ id: string }> {
   const model = await findActiveModel(input.modelId);
-  const schema =
-    model !== null
-      ? getProviderModule(model.provider).getParameterSchema(model.providerModelId)
-      : null;
+  // Story 5.2: the schema resolves through the single core seam — surface-built
+  // first, static conservative fallback (null surface / null mapping / drift).
+  const schema = model !== null ? resolveParameterSchema(model) : null;
   validateLaunchInput(input, model, schema);
   const modelRow = model as CatalogModelRow;
   if (schema === null) {
@@ -918,7 +918,7 @@ export async function relaunchGeneration(userId: string, id: string): Promise<{ 
   if (model === null) {
     throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
   }
-  const schema = getProviderModule(model.provider).getParameterSchema(model.providerModelId);
+  const schema = resolveParameterSchema(model);
   if (schema === null) {
     // Same AD-10 stance as launch: no schema authority → never launch.
     throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
@@ -979,7 +979,7 @@ export async function varyGeneration(userId: string, id: string): Promise<{ id: 
   if (model === null) {
     throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
   }
-  const schema = getProviderModule(model.provider).getParameterSchema(model.providerModelId);
+  const schema = resolveParameterSchema(model);
   if (schema === null) {
     // Same AD-10 stance as launch: no schema authority → never launch.
     throw new LaunchValidationError(LAUNCH_MODEL_UNKNOWN_MESSAGE);
@@ -1239,12 +1239,30 @@ export function mergeActiveGenerationRows(rows: readonly GenerationRow[]): Gener
 }
 
 /**
- * The row's schema label source (AD-10) lives on the registered provider
- * module; an unregistered provider in this process (deployment drift)
+ * The row's schema label source (Story 5.2): the store's point read
+ * (`getActiveModel`) carries the row's verbatim surface, resolved through the
+ * single core seam `resolveParameterSchema` — surface-built schema first,
+ * static fallback. When the model row is gone (soft-deactivated or drifted
+ * out of the catalog), the registered adapter's static schema stays the
+ * label source; an unregistered provider in this process (deployment drift)
  * degrades to null — the same tolerance as the page's model loop, never a
  * 500 of the whole read surface.
  */
-function resolveRowSchema(row: GenerationRow): ParameterSchema | null {
+async function resolveRowSchema(row: GenerationRow): Promise<ParameterSchema | null> {
+  try {
+    const model = await getCatalogStore().getActiveModel(row.provider, row.providerModelId);
+    if (model !== null) return resolveParameterSchema(model);
+  } catch (error) {
+    // Log-and-continue: store drift (unregistered store in this process, or a
+    // failed point read) — fall through to the static path below, same
+    // tolerance as the page's model loop, never a 500 of the whole read
+    // surface. The cause stays visible, never silent.
+    log.warn("Generation row schema point read failed — static schema fallback", {
+      generationId: row.id,
+      provider: row.provider,
+      error,
+    });
+  }
   try {
     return getProviderModule(row.provider).getParameterSchema(row.providerModelId);
   } catch {
@@ -1285,7 +1303,7 @@ async function mintOutputViews(
 
 async function toGenerationView(row: GenerationRow, storage: StoragePort): Promise<GenerationView> {
   const money = generationMoneyLabel(row);
-  const schema = resolveRowSchema(row);
+  const schema = await resolveRowSchema(row);
   const outputs = await mintOutputViews(row, storage);
   return {
     id: row.id,
@@ -1332,7 +1350,7 @@ export async function getGenerationDetailView(
   if (row === null) return null;
   const storage = getStorage();
   const money = generationMoneyLabel(row);
-  const schema = resolveRowSchema(row);
+  const schema = await resolveRowSchema(row);
   const [outputs, references] = await Promise.all([
     mintOutputViews(row, storage),
     Promise.all(

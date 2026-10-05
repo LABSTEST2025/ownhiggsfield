@@ -65,6 +65,7 @@ function makeModule(overrides: {
       overrides.fetchCatalog ?? (async () => makeSnapshot([makeSyncedModel("stub/model-1")])),
     ),
     getParameterSchema: () => null,
+    schemaFromSurface: () => null,
   };
 }
 
@@ -95,6 +96,7 @@ function makeCatalogStore(
       replaced.push({ provider, models, modalities });
     }),
     listActiveModels: vi.fn(async (): Promise<CatalogModelRow[]> => []),
+    getActiveModel: vi.fn(async () => null),
     isCatalogStale: vi.fn(async () => false),
   };
 }

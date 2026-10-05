@@ -20,6 +20,7 @@ const PRICED_MODEL: CatalogModelRow = {
   label: "Z-Image Fixture",
   modality: "image",
   priceMicroUsd: microUsd(10_000),
+  parameterSurface: null,
 };
 
 const UNPRICED_MODEL: CatalogModelRow = { ...PRICED_MODEL, priceMicroUsd: null };

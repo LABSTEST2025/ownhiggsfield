@@ -1,11 +1,13 @@
 /**
- * CatalogStore port implementation over Drizzle (Stories 2.2 + 5.1) — the
- * drizzle idiom of key-store.ts (mock-db testable). Write contract: upsert by
- * (provider, providerModelId), bump `providers.synced_at` ONLY on a replace,
- * soft-deactivate the models absent from the payload — never delete — SCOPED
- * to the snapshot's covered modalities (Story 5.1 NFR-1: a failing endpoint
- * never deactivates the other modality's rows). Read paths serve core
- * (listActiveModels) and the worker bootstrap (isCatalogStale).
+ * CatalogStore port implementation over Drizzle (Stories 2.2 + 5.1 + 5.2) —
+ * the drizzle idiom of key-store.ts (mock-db testable). Write contract: upsert
+ * by (provider, providerModelId), bump `providers.synced_at` ONLY on a
+ * replace, soft-deactivate the models absent from the payload — never delete
+ * — SCOPED to the snapshot's covered modalities (Story 5.1 NFR-1: a failing
+ * endpoint never deactivates the other modality's rows). Read paths serve
+ * core (listActiveModels with the verbatim `parameterSurface` + the
+ * `getActiveModel` point read, Story 5.2) and the worker bootstrap
+ * (isCatalogStale).
  */
 import { and, eq, inArray, notInArray } from "drizzle-orm";
 
@@ -33,6 +35,27 @@ const CATALOG_FRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function providerLabel(provider: string): string {
   return isProviderId(provider) ? PROVIDER_CATALOG[provider].label : provider;
+}
+
+/**
+ * The one read-edge rebrand (Story 5.2): the drizzle row (plain-number price,
+ * string modality) → the port's `CatalogModelRow`. Both read paths
+ * (`listActiveModels`, `getActiveModel`) share it so a future column added to
+ * one select can never silently diverge from the other.
+ */
+function toCatalogModelRow(row: {
+  provider: string;
+  providerModelId: string;
+  label: string;
+  modality: string;
+  priceMicroUsd: number | null;
+  parameterSurface: unknown;
+}): CatalogModelRow {
+  return {
+    ...row,
+    modality: row.modality as CatalogModality,
+    priceMicroUsd: row.priceMicroUsd as MicroUsdInt | null,
+  };
 }
 
 export function createDrizzleCatalogStore(database: DrizzleDb = db): CatalogStore {
@@ -122,17 +145,44 @@ export function createDrizzleCatalogStore(database: DrizzleDb = db): CatalogStor
           label: providerModels.label,
           modality: providerModels.modality,
           priceMicroUsd: providerModels.priceMicroUsd,
+          // Story 5.2: the verbatim surface rides on every row (like
+          // rawPricing — passthrough, never interpreted at this edge).
+          parameterSurface: providerModels.parameterSurface,
         })
         .from(providerModels)
         .where(and(eq(providerModels.isActive, true), eq(providerModels.modality, modality)))
         .orderBy(providerModels.providerId, providerModels.label);
-      // The bigint(mode: number) column reads back a plain number — rebrand
-      // to MicroUsdInt at this edge (the stored value is already micros).
-      return rows.map((row) => ({
-        ...row,
-        modality: row.modality as CatalogModality,
-        priceMicroUsd: row.priceMicroUsd as MicroUsdInt | null,
-      }));
+      // The bigint(mode: number) column reads back a plain number; the shared
+      // read-edge mapper rebrands modality/price (surface rides verbatim).
+      return rows.map(toCatalogModelRow);
+    },
+
+    async getActiveModel(provider, providerModelId): Promise<CatalogModelRow | null> {
+      // Targeted point read (Story 5.2) over the (provider_id,
+      // provider_model_id) unique index — `resolveRowSchema`'s data source.
+      // ACTIVE rows only: a soft-deactivated model is never a schema
+      // authority (the launch paths re-select the active row first).
+      const rows = await database
+        .select({
+          provider: providerModels.providerId,
+          providerModelId: providerModels.providerModelId,
+          label: providerModels.label,
+          modality: providerModels.modality,
+          priceMicroUsd: providerModels.priceMicroUsd,
+          parameterSurface: providerModels.parameterSurface,
+        })
+        .from(providerModels)
+        .where(
+          and(
+            eq(providerModels.providerId, provider),
+            eq(providerModels.providerModelId, providerModelId),
+            eq(providerModels.isActive, true),
+          ),
+        )
+        .limit(1);
+      const row = rows[0];
+      if (row === undefined) return null;
+      return toCatalogModelRow(row);
     },
 
     async isCatalogStale(): Promise<boolean> {

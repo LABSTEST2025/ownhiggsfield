@@ -16,10 +16,12 @@
  * AD-10: catalog rows carry DISPLAY metadata (label, modality, price) plus the
  * VERBATIM per-model parameter surface (`parameterSurface`, Story 5.1) —
  * stored as the provider returned it, never interpreted or validated here.
- * The adapter-exported `ParameterSchema` (also pinned here) stays the single
- * validation authority until Story 5.2 switches the source to the stored
- * surface; the generic core validator (src/core/providers/validate.ts) runs
- * over schema DATA.
+ * Story 5.2: the ADAPTER exports BOTH the conservative static schema
+ * (`getParameterSchema`) and the surface interpreter (`schemaFromSurface`,
+ * required on `ProviderModule`); core's `resolveParameterSchema` (see
+ * src/core/providers/models.ts) is the single resolver — surface-built
+ * schema first, static conservative schema as fallback. The generic core
+ * validator (src/core/providers/validate.ts) runs over schema DATA.
  */
 import type { MicroUsdInt } from "../core/shared/micro-usd";
 
@@ -76,7 +78,10 @@ export type CatalogSource = {
 
 /**
  * One active catalog row as read by core consumers (the Créer surface).
- * Display metadata only — no schema, no validation authority (AD-10).
+ * Display metadata plus the verbatim parameter surface (Story 5.2): the
+ * row's stored `parameter_surface` rides VERBATIM (exactly like `rawPricing`
+ * — no interpretation here; the registered adapter's `schemaFromSurface`
+ * owns the interpretation). null when the model carries no stored surface.
  */
 export interface CatalogModelRow {
   provider: string;
@@ -84,6 +89,7 @@ export interface CatalogModelRow {
   label: string;
   modality: CatalogModality;
   priceMicroUsd: MicroUsdInt | null;
+  parameterSurface: unknown;
 }
 
 /**
@@ -108,6 +114,14 @@ export interface CatalogStore {
   listActiveModels(modality: CatalogModality): Promise<CatalogModelRow[]>;
 
   /**
+   * Targeted point read (Story 5.2): the newest ACTIVE row of the unique
+   * `(provider, providerModelId)` pair — `resolveRowSchema`'s data source
+   * (generation rows don't carry surfaces). null when the row is absent or
+   * soft-deactivated (inactive models are never a schema authority).
+   */
+  getActiveModel(provider: string, providerModelId: string): Promise<CatalogModelRow | null>;
+
+  /**
    * True when no provider row carries a `synced_at` within the freshness
    * window (empty catalog or a deployment-day stale one) — the worker's
    * first-run bootstrap uses it to enqueue an immediate sync.
@@ -121,12 +135,20 @@ export interface CatalogStore {
  * core validator and the chips component interpret this data, never a
  * hand-built per-form validation. Serializable end to end (server → client
  * props). `label` is the French label shown on the chip.
+ *
+ * Story 5.2: this closed vocabulary is ALSO the ONLY field ids the surface
+ * interpreter (`schemaFromSurface`) may ever emit — a surface key outside it
+ * (`seed`, `input_references`, `supported_frame_images`, …) is silently
+ * skipped (the closed validator/estimator/transport cannot interpret it,
+ * S2FR-1). The `ratio`/`output_count` spellings exist for WaveSpeed parity
+ * only; the OpenRouter surface emits the `aspect_ratio`/`resolution`/`n` ids.
  */
 export type ParameterField =
   | { id: "ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "duration"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "output_count"; label: string; kind: "number"; min: number; max: number; default: number }
   | { id: "aspect_ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
+  | { id: "resolution"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "n"; label: string; kind: "number"; min: number; max: number; default: number };
 
 /** A model's parameter schema — adapter-exported, closed, serializable. */

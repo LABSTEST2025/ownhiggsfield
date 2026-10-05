@@ -177,6 +177,7 @@ function registerFakeProvider(scripted: Partial<ProviderPort>) {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => null,
+    schemaFromSurface: () => null,
   });
 }
 

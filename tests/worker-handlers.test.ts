@@ -152,6 +152,7 @@ describe("test handler (connect-time test, keyId only)", () => {
         throw new Error("stub");
       },
       getParameterSchema: () => null,
+      schemaFromSurface: () => null,
     });
     return port;
   }

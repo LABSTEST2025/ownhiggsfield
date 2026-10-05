@@ -13,7 +13,7 @@
  * keeps serving the port view to the Story 1.3/1.4 key handlers (Story 2.1's
  * `GenerationRequest.providerModelId` comment points here).
  */
-import type { ProviderCatalogSnapshot, ParameterSchema } from "../../ports/catalog.port";
+import type { ParameterSchema, ProviderCatalogSnapshot } from "../../ports/catalog.port";
 import type { ProviderPort } from "../../ports/provider.port";
 
 import { isProviderId, type ProviderId } from "./catalog";
@@ -25,11 +25,20 @@ const PROVIDER_REGISTRY_KEY = "__nova_providerRegistry__";
  * plus the Story 2.2 catalog concerns. `fetchCatalog(null)` is valid for
  * keyless (public) endpoints; `getParameterSchema` returns the closed
  * schema for a synced model id, or null when the adapter has none.
+ *
+ * Story 5.2: `schemaFromSurface` interprets the adapter's OWN provider
+ * surface SHAPE (AD-10 — provider shapes live adapter-side) into the closed
+ * `ParameterField` vocabulary: surface-built schema first, and core's
+ * `resolveParameterSchema` falls back to `getParameterSchema` when it
+ * returns null (no stored surface, uninterpretable payload, or a surface
+ * that maps to nothing). Required on every module — see
+ * src/core/providers/models.ts for the single resolve seam.
  */
 export interface ProviderModule {
   port: ProviderPort;
   fetchCatalog(key: string | null): Promise<ProviderCatalogSnapshot>;
   getParameterSchema(providerModelId: string): ParameterSchema | null;
+  schemaFromSurface(surface: unknown): ParameterSchema | null;
 }
 
 type ProviderRegistry = Partial<Record<ProviderId, ProviderModule>>;

@@ -178,6 +178,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     registerCatalogStore({
       replaceProviderCatalog: vi.fn(),
       listActiveModels: vi.fn(async () => []),
+      getActiveModel: vi.fn(async () => null),
       isCatalogStale: vi.fn(async () => true),
     });
 
@@ -201,8 +202,10 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
           label: "Z-Image Fixture",
           modality: "image" as const,
           priceMicroUsd: microUsd(10_000),
+          parameterSurface: null,
         },
       ]),
+      getActiveModel: vi.fn(async () => null),
       isCatalogStale: vi.fn(async () => false),
     });
     registerProvider("openrouter", {
@@ -222,6 +225,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
           { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
         ],
       }),
+      schemaFromSurface: () => null,
     });
 
     const html = await renderCreer();
@@ -247,8 +251,10 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
           label: "Z-Image Fixture",
           modality: "image" as const,
           priceMicroUsd: microUsd(10_000),
+          parameterSurface: null,
         },
       ]),
+      getActiveModel: vi.fn(async () => null),
       isCatalogStale: vi.fn(async () => true),
     });
 
@@ -340,8 +346,10 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
           label: "Z-Image Fixture",
           modality: "image" as const,
           priceMicroUsd: microUsd(10_000),
+          parameterSurface: null,
         },
       ]),
+      getActiveModel: vi.fn(async () => null),
       isCatalogStale: vi.fn(async () => false),
     });
     registerProvider("openrouter", {
@@ -361,6 +369,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
           { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
         ],
       }),
+      schemaFromSurface: () => null,
     });
 
     const html = await renderCreer();

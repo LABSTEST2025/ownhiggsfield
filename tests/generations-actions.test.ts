@@ -39,6 +39,7 @@ const MODEL = {
   label: "Test Image",
   modality: "image" as const,
   priceMicroUsd: microUsd(5_000_000),
+  parameterSurface: null,
 };
 
 const SCHEMA: import("../src/ports/catalog.port").ParameterSchema = {
@@ -52,6 +53,9 @@ function registerHappyPorts() {
     async replaceProviderCatalog() {},
     async listActiveModels(modality) {
       return modality === "image" ? [MODEL] : [];
+    },
+    async getActiveModel() {
+      return null;
     },
     async isCatalogStale() {
       return false;
@@ -68,6 +72,7 @@ function registerHappyPorts() {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
+    schemaFromSurface: () => null,
   });
   registerKeyStore({
     async findActiveKeyIdByProvider() {

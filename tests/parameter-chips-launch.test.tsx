@@ -48,6 +48,7 @@ const MODEL: CatalogModelRow = {
   label: "Z-Image Fixture",
   modality: "image",
   priceMicroUsd: microUsd(10_000),
+  parameterSurface: null,
 };
 const SCHEMA: ParameterSchema = {
   fields: [

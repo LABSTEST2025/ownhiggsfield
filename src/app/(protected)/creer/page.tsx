@@ -9,8 +9,11 @@ import {
 } from "@/core/jobs/generation";
 import { listKeys } from "@/core/keys";
 import { isProviderId } from "@/core/providers/catalog";
-import { listActiveImageModels, isCatalogStale } from "@/core/providers/models";
-import { getProviderModule } from "@/core/providers/registry";
+import {
+  listActiveImageModels,
+  isCatalogStale,
+  resolveParameterSchema,
+} from "@/core/providers/models";
 import { EmptyState } from "@/components/empty-state";
 import { GenerationLive } from "@/components/generation-live";
 import { ParameterChips } from "@/components/parameter-chips";
@@ -25,9 +28,10 @@ import type { ParameterSchema } from "@/ports/catalog.port";
  *  - an active key but an empty/stale catalog → the French info line instead
  *    of broken chips (first-run bootstrap enqueues an immediate sync);
  *  - otherwise → the live tracking surface fed server-side via core: active
- *    image models (display metadata only) and the adapter-exported parameter
- *    schema per model (AD-10 — the single validation authority), reached
- *    through the registered provider modules. No fetchCatalog call from web.
+ *    image models and the parameter schema per model through core's
+ *    `resolveParameterSchema` (Story 5.2 — surface-built schema first, the
+ *    adapter-exported static schema as fallback; AD-10). No fetchCatalog
+ *    call from web.
  *
  * The composition IS the tab-order floor (UX-DR18): nav → Balance pill →
  * JOB STRIP → chips → slots → prompt → Generate. `GenerationLive` renders
@@ -111,10 +115,12 @@ export default async function CreerPage({
     // A row whose provider is not registered in this process (deployment
     // drift: a provider removed from the register while its rows stay
     // active) must degrade to a skipped model, never a 500 of the whole
-    // surface — same log-and-continue tolerance as the sync handler.
+    // surface — same log-and-continue tolerance as the sync handler. The
+    // resolver also guards drift internally (surface first, static
+    // fallback, Story 5.2).
     if (!isProviderId(model.provider)) continue;
     registeredModels.push(model);
-    const schema = getProviderModule(model.provider).getParameterSchema(model.providerModelId);
+    const schema = resolveParameterSchema(model);
     if (schema) schemas[model.providerModelId] = schema;
   }
 

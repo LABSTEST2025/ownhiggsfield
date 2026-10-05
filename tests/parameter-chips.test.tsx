@@ -59,6 +59,7 @@ const MODEL_OR: CatalogModelRow = {
   label: "Z-Image Fixture",
   modality: "image",
   priceMicroUsd: microUsd(10_000),
+  parameterSurface: null,
 };
 const MODEL_WS: CatalogModelRow = {
   provider: "wavespeed",
@@ -66,6 +67,7 @@ const MODEL_WS: CatalogModelRow = {
   label: "Z-Image Turbo",
   modality: "image",
   priceMicroUsd: null,
+  parameterSurface: null,
 };
 
 function render(
