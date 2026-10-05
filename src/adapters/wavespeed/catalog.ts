@@ -91,6 +91,9 @@ function toSyncedModel(entry: WaveSpeedModelEntry): SyncedModel | null {
     modality,
     priceMicroUsd: micros,
     rawPricing: raw,
+    // Story 5.1 shape compliance: WaveSpeed exposes no per-model parameter
+    // surface on /api/v3/models — null until a discovery endpoint exists.
+    parameterSurface: null,
   };
 }
 
@@ -132,7 +135,10 @@ export async function fetchCatalog(key: string | null): Promise<ProviderCatalogS
     const model = toSyncedModel(entry);
     if (model) models.push(model);
   }
-  return { provider: CATALOG_ID, models, fetchedAt: new Date() };
+  // Story 5.1 shape compliance: the single /api/v3/models endpoint covers the
+  // image modality (behavior unchanged — Story 5.1's two-endpoint split is
+  // OpenRouter-only).
+  return { provider: CATALOG_ID, models, modalities: ["image"], fetchedAt: new Date() };
 }
 
 export const catalogSource: CatalogSource = { fetchCatalog };

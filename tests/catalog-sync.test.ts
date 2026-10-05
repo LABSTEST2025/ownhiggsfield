@@ -10,14 +10,21 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { ProviderError, providerError } from "../src/core/errors";
 import { decryptSecret, decodeMasterKey, encryptSecret, generateDataKey, wrapKey } from "../src/core/vault";
-import type { CatalogModelRow, CatalogStore, ProviderCatalogSnapshot, SyncedModel } from "../src/ports/catalog.port";
+import type {
+  CatalogModelRow,
+  CatalogModality,
+  CatalogStore,
+  ProviderCatalogSnapshot,
+  SyncedModel,
+} from "../src/ports/catalog.port";
 import type { CatalogSyncMessage, JobsPort } from "../src/ports/jobs.port";
 import type { EncryptedKeyRecord, KeyStore, SafeKeyRecord } from "../src/ports/key-store.port";
 import type { ProviderModule } from "../src/core/providers/registry";
 import type { ProviderPort } from "../src/ports/provider.port";
 
-// Key literal is concatenated so the source never matches the CI key-shaped grep.
+// Key literals are concatenated so the source never matches the CI key-shaped grep.
 const WAVESPEED_KEY = "ws" + "y".repeat(30);
+const OPENROUTER_KEY = "sk" + "-or-v1-" + "0".repeat(24);
 const MASTER_KEY = decodeMasterKey(Buffer.from(new Uint8Array(32).fill(5)).toString("base64"));
 
 const { registerProvider } = await import("../src/core/providers/registry");
@@ -26,12 +33,19 @@ const { registerJobs } = await import("../src/core/jobs/registry");
 const { registerKeyStore } = await import("../src/core/keys/registry");
 const { createCatalogSyncHandler, bootstrapCatalogSync } = await import("../src/worker/handlers");
 
-function makeSnapshot(models: SyncedModel[]): ProviderCatalogSnapshot {
-  return { provider: "stub", models, fetchedAt: new Date("2026-10-03T12:00:00Z") };
+function makeSnapshot(models: SyncedModel[], modalities: readonly CatalogModality[] = ["image"]): ProviderCatalogSnapshot {
+  return { provider: "stub", models, modalities, fetchedAt: new Date("2026-10-03T12:00:00Z") };
 }
 
 function makeSyncedModel(providerModelId: string, priceMicroUsd: number | null = null): SyncedModel {
-  return { providerModelId, label: providerModelId, modality: "image", priceMicroUsd: priceMicroUsd as never, rawPricing: { price: priceMicroUsd } };
+  return {
+    providerModelId,
+    label: providerModelId,
+    modality: "image",
+    priceMicroUsd: priceMicroUsd as never,
+    rawPricing: { price: priceMicroUsd },
+    parameterSurface: { supported_parameters: { n: { maximum: 1 } } },
+  };
 }
 
 function makeModule(overrides: {
@@ -71,12 +85,14 @@ function makeKeyStore(record: EncryptedKeyRecord | null): KeyStore & {
   };
 }
 
-function makeCatalogStore(replaced: { provider: string; models: SyncedModel[] }[] = []): CatalogStore & {
+function makeCatalogStore(
+  replaced: { provider: string; models: SyncedModel[]; modalities: readonly CatalogModality[] }[] = [],
+): CatalogStore & {
   replaceProviderCatalog: ReturnType<typeof vi.fn>;
 } {
   return {
-    replaceProviderCatalog: vi.fn(async (provider: string, models: SyncedModel[]) => {
-      replaced.push({ provider, models });
+    replaceProviderCatalog: vi.fn(async (provider: string, models: SyncedModel[], modalities: readonly CatalogModality[]) => {
+      replaced.push({ provider, models, modalities });
     }),
     listActiveModels: vi.fn(async (): Promise<CatalogModelRow[]> => []),
     isCatalogStale: vi.fn(async () => false),
@@ -99,18 +115,18 @@ function makeJobs(): JobsPort & {
   };
 }
 
-function makeVaultedRecord(provider: string): EncryptedKeyRecord {
+function makeVaultedRecord(provider: string, key: string = WAVESPEED_KEY): EncryptedKeyRecord {
   const dataKey = generateDataKey();
   return {
     id: "key-" + provider,
     userId: "user-1",
     provider,
     label: "Ma clé",
-    last4: WAVESPEED_KEY.slice(-4),
+    last4: key.slice(-4),
     status: "active",
     lastTestCode: null,
     createdAt: new Date("2026-10-03T12:00:00Z").toISOString(),
-    ciphertext: encryptSecret(dataKey, WAVESPEED_KEY),
+    ciphertext: encryptSecret(dataKey, key),
     wrappedDataKey: wrapKey(MASTER_KEY, dataKey),
   };
 }
@@ -121,24 +137,115 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("catalog sync handler (Story 2.2 matrix)", () => {
-  it("syncs OpenRouter keylessly — no key lookup, catalog replaced with the fetched models", async () => {
+describe("catalog sync handler (Stories 2.2 + 5.1 matrix)", () => {
+  it("syncs OpenRouter with a best-effort resolved key: no active key → fetchCatalog(null), catalog replaced", async () => {
     const store = makeKeyStore(null);
     const catalog = makeCatalogStore();
     registerKeyStore(store);
     registerCatalogStore(catalog);
-    registerProvider("openrouter", makeModule());
+    const openrouter = makeModule();
+    registerProvider("openrouter", openrouter);
     registerProvider("wavespeed", makeModule({ fetchCatalog: async () => { throw new Error("must not run"); } }));
 
     const handler = createCatalogSyncHandler({ masterKey: MASTER_KEY, store, catalog });
     await expect(handler(MESSAGES)).resolves.toBeUndefined();
 
-    expect(store.findAnyActiveKeyByProvider).not.toHaveBeenCalledWith("openrouter");
+    // Story 5.1: the lookup now happens BEST-EFFORT even for the keyless-
+    // catalog provider (the /videos/models sub-endpoint authenticates when
+    // possible); with no record the sync still runs — keyless.
+    expect(store.findAnyActiveKeyByProvider).toHaveBeenCalledWith("openrouter");
+    expect(openrouter.fetchCatalog).toHaveBeenCalledWith(null);
     expect(catalog.replaceProviderCatalog).toHaveBeenCalledTimes(1);
     expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith(
       "openrouter",
       expect.arrayContaining([expect.objectContaining({ providerModelId: "stub/model-1" })]),
+      ["image"],
     );
+  });
+
+  it("syncs OpenRouter with the decrypted active key when one exists (best-effort vault idiom)", async () => {
+    const store = makeKeyStore(makeVaultedRecord("openrouter", OPENROUTER_KEY));
+    const catalog = makeCatalogStore();
+    registerKeyStore(store);
+    registerCatalogStore(catalog);
+    const openrouter = makeModule();
+    // Only openrouter registered — wavespeed unregistered (logged, skipped).
+    registerProvider("openrouter", openrouter);
+
+    const handler = createCatalogSyncHandler({ masterKey: MASTER_KEY, store, catalog });
+    await expect(handler(MESSAGES)).resolves.toBeUndefined();
+
+    expect(openrouter.fetchCatalog).toHaveBeenCalledWith(OPENROUTER_KEY);
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledTimes(1);
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("openrouter", expect.any(Array), expect.anything());
+  });
+
+  it("a best-effort key-resolution FAILURE degrades to a keyless sync (handler never throws)", async () => {
+    const store = makeKeyStore(makeVaultedRecord("openrouter", OPENROUTER_KEY));
+    (store.findAnyActiveKeyByProvider as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("vault down (fixture)"));
+    const catalog = makeCatalogStore();
+    registerKeyStore(store);
+    registerCatalogStore(catalog);
+    const openrouter = makeModule();
+    registerProvider("openrouter", openrouter);
+
+    const handler = createCatalogSyncHandler({ masterKey: MASTER_KEY, store, catalog });
+    await expect(handler(MESSAGES)).resolves.toBeUndefined(); // never throws
+
+    // The sync continues KEYLESS (the images discovery endpoint is public).
+    expect(openrouter.fetchCatalog).toHaveBeenCalledWith(null);
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("a partial snapshot (an endpoint failed inside the adapter) warns and commits only the covered modalities", async () => {
+    const lines: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((l: string) => lines.push(l));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((l: string) => lines.push(l));
+
+    const store = makeKeyStore(null);
+    const catalog = makeCatalogStore();
+    registerKeyStore(store);
+    registerCatalogStore(catalog);
+    // Videos endpoint failed inside the adapter → modalities ['image'] only.
+    registerProvider("openrouter", makeModule({
+      fetchCatalog: async () => makeSnapshot([makeSyncedModel("stub/model-1")], ["image"]),
+    }));
+    const handler = createCatalogSyncHandler({ masterKey: MASTER_KEY, store, catalog });
+
+    await expect(handler(MESSAGES)).resolves.toBeUndefined();
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith(
+      "openrouter",
+      expect.any(Array),
+      ["image"],
+    );
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    expect(lines.some((line) => line.includes("Partial catalog snapshot"))).toBe(true);
+  });
+
+  it("a full snapshot (both endpoints OK) commits without the partial-coverage warn", async () => {
+    const lines: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((l: string) => lines.push(l));
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((l: string) => lines.push(l));
+
+    const store = makeKeyStore(null);
+    const catalog = makeCatalogStore();
+    registerKeyStore(store);
+    registerCatalogStore(catalog);
+    registerProvider("openrouter", makeModule({
+      fetchCatalog: async () => makeSnapshot([makeSyncedModel("stub/model-1")], ["image", "video"]),
+    }));
+    const handler = createCatalogSyncHandler({ masterKey: MASTER_KEY, store, catalog });
+
+    await expect(handler(MESSAGES)).resolves.toBeUndefined();
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith(
+      "openrouter",
+      expect.any(Array),
+      ["image", "video"],
+    );
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+    expect(lines.some((line) => line.includes("Partial catalog snapshot"))).toBe(false);
   });
 
   it("skips WaveSpeed when no active key exists — provider skipped with a log, catalog kept", async () => {
@@ -173,7 +280,7 @@ describe("catalog sync handler (Story 2.2 matrix)", () => {
     // The empty openrouter snapshot must not reach the store (a provider
     // listing zero models is a contract anomaly, not a wipe signal).
     expect(catalog.replaceProviderCatalog).toHaveBeenCalledTimes(1);
-    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array));
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array), expect.anything());
   });
 
   it("syncs WaveSpeed with the decrypted active key (vault idiom, key at call time only)", async () => {
@@ -191,7 +298,7 @@ describe("catalog sync handler (Story 2.2 matrix)", () => {
 
     expect(wavespeed.fetchCatalog).toHaveBeenCalledTimes(1);
     expect(wavespeed.fetchCatalog).toHaveBeenCalledWith(WAVESPEED_KEY);
-    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array));
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array), expect.anything());
     // No key material survives anywhere observable.
     expect(JSON.stringify(vi.mocked(wavespeed.fetchCatalog).mock.calls)).not.toContain("Bearer");
   });
@@ -214,7 +321,7 @@ describe("catalog sync handler (Story 2.2 matrix)", () => {
     await expect(handler(MESSAGES)).resolves.toBeUndefined(); // never throws
 
     expect(catalog.replaceProviderCatalog).toHaveBeenCalledTimes(1);
-    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array));
+    expect(catalog.replaceProviderCatalog).toHaveBeenCalledWith("wavespeed", expect.any(Array), expect.anything());
   });
 
   it("a non-ProviderError crash is caught the same way (handler never throws)", async () => {

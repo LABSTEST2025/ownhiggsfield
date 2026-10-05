@@ -163,6 +163,9 @@ export const providerModels = pgTable(
     priceMicroUsd: bigint("price_micro_usd", { mode: "number" }),
     /** Verbatim provider pricing payload (Story 2.3 rawPricing). */
     rawPricing: jsonb("raw_pricing"),
+    /** Verbatim per-model provider parameter surface (Story 5.1) — null when
+     *  the endpoint exposes none; consumed by Story 5.2's form builder. */
+    parameterSurface: jsonb("parameter_surface"),
     firstSyncedAt: timestamp("first_synced_at", { withTimezone: true }).notNull().defaultNow(),
     lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -1,0 +1,21 @@
+{
+  "data": [
+    {
+      "id": "openrouter/veo-fixture",
+      "name": "Veo Fixture",
+      "architecture": {
+        "output_modalities": ["video"],
+        "input_modalities": ["text", "image"]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.000002",
+        "request": "0"
+      },
+      "supported_aspect_ratios": ["16:9", "9:16"],
+      "supported_durations": [5, 8],
+      "supported_resolutions": ["720p", "1080p"],
+      "supported_frame_images": ["first_frame", "last_frame"]
+    }
+  ]
+}

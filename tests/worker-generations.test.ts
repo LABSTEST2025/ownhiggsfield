@@ -175,7 +175,7 @@ function registerFakeProvider(scripted: Partial<ProviderPort>) {
       getBillingRecords: async () => [],
       ...scripted,
     },
-    fetchCatalog: async () => ({ provider: "openrouter", models: [], fetchedAt: new Date() }),
+    fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => null,
   });
 }

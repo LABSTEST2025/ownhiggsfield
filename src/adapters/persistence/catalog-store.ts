@@ -1,11 +1,13 @@
 /**
- * CatalogStore port implementation over Drizzle (Story 2.2) — the drizzle
- * idiom of key-store.ts (mock-db testable). Write contract: upsert by
+ * CatalogStore port implementation over Drizzle (Stories 2.2 + 5.1) — the
+ * drizzle idiom of key-store.ts (mock-db testable). Write contract: upsert by
  * (provider, providerModelId), bump `providers.synced_at` ONLY on a replace,
- * soft-deactivate the models absent from the payload — never delete. Read
- * paths serve core (listActiveModels) and the worker bootstrap (isCatalogStale).
+ * soft-deactivate the models absent from the payload — never delete — SCOPED
+ * to the snapshot's covered modalities (Story 5.1 NFR-1: a failing endpoint
+ * never deactivates the other modality's rows). Read paths serve core
+ * (listActiveModels) and the worker bootstrap (isCatalogStale).
  */
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 
 import { isProviderId, PROVIDER_CATALOG } from "../../core/providers/catalog";
 import type { MicroUsdInt } from "../../core/shared/micro-usd";
@@ -35,7 +37,11 @@ function providerLabel(provider: string): string {
 
 export function createDrizzleCatalogStore(database: DrizzleDb = db): CatalogStore {
   return {
-    async replaceProviderCatalog(provider: string, models: SyncedModel[]): Promise<void> {
+    async replaceProviderCatalog(
+      provider: string,
+      models: SyncedModel[],
+      modalities: readonly CatalogModality[],
+    ): Promise<void> {
       const now = new Date();
       // One transaction: the provider row (with its synced_at bump) and the
       // model upserts + soft-deactivation commit or roll back TOGETHER — a
@@ -62,6 +68,7 @@ export function createDrizzleCatalogStore(database: DrizzleDb = db): CatalogStor
               isActive: true,
               priceMicroUsd: model.priceMicroUsd,
               rawPricing: model.rawPricing,
+              parameterSurface: model.parameterSurface,
               lastSyncedAt: now,
             })
             .onConflictDoUpdate({
@@ -72,31 +79,35 @@ export function createDrizzleCatalogStore(database: DrizzleDb = db): CatalogStor
                 isActive: true,
                 priceMicroUsd: model.priceMicroUsd,
                 rawPricing: model.rawPricing,
+                parameterSurface: model.parameterSurface,
                 lastSyncedAt: now,
               },
             });
         }
 
-        // Soft-deactivate the models absent from this payload. An empty payload
-        // deactivates every model of the provider (notInArray([]) is not a valid
-        // drizzle predicate — the plain provider filter covers it).
-        if (models.length === 0) {
-          await tx
-            .update(providerModels)
-            .set({ isActive: false })
-            .where(eq(providerModels.providerId, provider));
-        } else {
+        // Soft-deactivate the models absent from this payload — SCOPED to the
+        // snapshot's covered modalities (Story 5.1 NFR-1): a modality the
+        // snapshot does not cover (its endpoint failed or was empty-but-valid)
+        // keeps its rows exactly as-is, including `is_active`. With no covered
+        // modality at all, NO row is touched.
+        if (modalities.length > 0) {
+          const scope = and(
+            eq(providerModels.providerId, provider),
+            inArray(providerModels.modality, [...modalities]),
+          );
           await tx
             .update(providerModels)
             .set({ isActive: false })
             .where(
-              and(
-                eq(providerModels.providerId, provider),
-                notInArray(
-                  providerModels.providerModelId,
-                  models.map((model) => model.providerModelId),
-                ),
-              ),
+              models.length === 0
+                ? scope
+                : and(
+                    scope,
+                    notInArray(
+                      providerModels.providerModelId,
+                      models.map((model) => model.providerModelId),
+                    ),
+                  ),
             );
         }
       });

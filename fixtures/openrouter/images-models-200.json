@@ -1,0 +1,38 @@
+{
+  "data": [
+    {
+      "id": "openrouter/z-image-fixture",
+      "name": "Z-Image Fixture",
+      "architecture": {
+        "output_modalities": ["image"],
+        "input_modalities": ["text", "image"]
+      },
+      "pricing": {
+        "prompt": "0.000001",
+        "completion": "0.000002",
+        "request": "0",
+        "image": "0.01"
+      },
+      "supported_parameters": {
+        "n": { "type": "integer", "minimum": 1, "maximum": 1, "default": 1 },
+        "aspect_ratio": { "type": "string", "enum": ["1:1", "4:3", "3:4", "16:9", "9:16"], "default": "1:1" }
+      }
+    },
+    {
+      "id": "openrouter/pixflow-fixture",
+      "name": "PixFlow Fixture",
+      "architecture": {
+        "output_modalities": ["image"],
+        "input_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0",
+        "request": "0"
+      },
+      "supported_parameters": {
+        "n": { "type": "integer", "minimum": 1, "maximum": 1, "default": 1 }
+      }
+    }
+  ]
+}

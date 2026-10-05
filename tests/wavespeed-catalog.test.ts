@@ -59,6 +59,10 @@ describe("wavespeed catalog fetch (Story 2.2)", () => {
       "wavespeed-ai/qwen-image/text-to-image",
     ]);
     expect(snapshot.models.every((m) => m.modality === "image")).toBe(true);
+    // Story 5.1 shape compliance: single endpoint covers the image modality,
+    // and no per-model parameter surface exists on /api/v3/models (null).
+    expect(snapshot.modalities).toEqual(["image"]);
+    expect(snapshot.models.every((m) => m.parameterSurface === null)).toBe(true);
 
     const zImage = snapshot.models[0]!;
     expect(zImage.label).toBe("Z-Image Turbo (fixture)");

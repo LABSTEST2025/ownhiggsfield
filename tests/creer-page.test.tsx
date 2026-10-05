@@ -127,7 +127,7 @@ beforeEach(() => {
       cancel: async () => {},
       getBillingRecords: async () => [],
     },
-    fetchCatalog: async () => ({ provider: "openrouter", models: [], fetchedAt: new Date() }),
+    fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
   });
   registerGenerations({

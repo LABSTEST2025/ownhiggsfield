@@ -11,6 +11,7 @@
  * missing the price columns — arguments can.
  */
 import { describe, expect, it } from "vitest";
+import { Column, Param, SQL, is } from "drizzle-orm";
 
 // The persistence adapter module graph reads DATABASE_URL at import time
 // (db.ts requireEnv posture) — set a dummy value before the dynamic import;
@@ -66,6 +67,21 @@ function makeFakeDb(results: unknown[]): { db: any; chains: Chain[] } {
   return { db, chains };
 }
 
+/** The DB column names riding a drizzle predicate (recursive SQL-chunk walk). */
+function columnNames(node: unknown): string[] {
+  if (is(node, SQL)) return node.queryChunks.flatMap((chunk) => columnNames(chunk));
+  if (is(node, Column)) return [node.name];
+  return [];
+}
+
+/** The bound VALUES riding a drizzle predicate (recursive SQL-chunk walk). */
+function sqlValues(node: unknown): unknown[] {
+  if (is(node, SQL)) return node.queryChunks.flatMap((chunk) => sqlValues(chunk));
+  if (is(node, Param)) return [node.value];
+  if (Array.isArray(node)) return node.flatMap((item) => sqlValues(item));
+  return [];
+}
+
 const { createDrizzleCatalogStore } = await import("../src/adapters/persistence/catalog-store");
 
 const MODEL_A = {
@@ -74,16 +90,25 @@ const MODEL_A = {
   modality: "image" as const,
   priceMicroUsd: 10_000 as never,
   rawPricing: { image: "0.01" },
+  parameterSurface: { supported_parameters: { n: { maximum: 1 } } } as unknown,
 };
 const MODEL_B = { ...MODEL_A, providerModelId: "wavespeed-ai/z-image/turbo", label: "Z-Image Turbo" };
+const MODEL_VIDEO = {
+  ...MODEL_A,
+  providerModelId: "openrouter/veo-fixture",
+  label: "Veo Fixture",
+  modality: "video" as const,
+  priceMicroUsd: null,
+  parameterSurface: { supported_durations: [5, 8] } as unknown,
+};
 
 describe("catalog store adapter (Story 2.2)", () => {
-  it("replaceProviderCatalog upserts the provider row and every model, then deactivates absent ones", async () => {
+  it("replaceProviderCatalog upserts the provider row and every model, then deactivates absent ones (scoped to covered modalities)", async () => {
     // 1 transaction + 1 provider upsert + 2 model upserts + 1 deactivate update.
     const { db, chains } = makeFakeDb([[], [], [], []]);
     const store = createDrizzleCatalogStore(db);
 
-    await store.replaceProviderCatalog("openrouter", [MODEL_A, MODEL_B]);
+    await store.replaceProviderCatalog("openrouter", [MODEL_A, MODEL_B], ["image"]);
 
     // 1 provider upsert + 2 model upserts + 1 deactivate update, all inside
     // ONE db.transaction (the fake db replays the callback on the same
@@ -112,26 +137,87 @@ describe("catalog store adapter (Story 2.2)", () => {
       isActive: true,
       priceMicroUsd: 10_000,
       rawPricing: { image: "0.01" },
+      // Story 5.1: the verbatim surface rides the upsert (insert values).
+      parameterSurface: { supported_parameters: { n: { maximum: 1 } } },
     });
     expect((chains[1]!.args[0] as Record<string, unknown>).lastSyncedAt).toBeInstanceOf(Date);
+    // …and the conflict set (an update without the column would leave stale
+    // surfaces on re-synced rows).
+    const conflictSet = (chains[1]!.args[1] as { set: Record<string, unknown> }).set;
+    expect(conflictSet).toMatchObject({
+      parameterSurface: { supported_parameters: { n: { maximum: 1 } } },
+      rawPricing: { image: "0.01" },
+    });
 
     // The deactivation sets isActive FALSE (never true, never a delete) and
-    // carries a where predicate (the notInArray-scoped SQL — opaque object,
-    // asserted present).
+    // carries a where predicate (the notInArray+modality-scoped SQL — opaque
+    // object, asserted present).
     expect(chains[3]!.args[0]).toEqual({ isActive: false });
     expect(chains[3]!.args[1]).toBeDefined();
   });
 
-  it("an empty payload deactivates the whole provider catalog (no notInArray predicate)", async () => {
+  it("Story 5.1 — soft-deactivation is scoped: an uncovered modality's rows are NEVER touched (no deactivation statement at all)", async () => {
+    const { db, chains } = makeFakeDb([[], [], []]);
+    const store = createDrizzleCatalogStore(db);
+
+    // Snapshot covers image only (videos endpoint failed inside the adapter):
+    // video rows keep their previous state — still active, untouched.
+    await store.replaceProviderCatalog("openrouter", [MODEL_A], ["image"]);
+
+    // 1 provider upsert + 1 model upsert + 1 scoped deactivation update.
+    expect(chains).toHaveLength(3);
+    expect(chains[2]!.methods).toEqual(["update", "set", "where"]);
+    expect(chains[2]!.args[0]).toEqual({ isActive: false });
+    // THE modality scope is IN the WHERE — the story's headline NFR-1 pin.
+    // A dropped inArray(modality) condition would deactivate the uncovered
+    // modality's rows (the exact regression review's mutation check caught
+    // shipping green under shape-only assertions).
+    const scopedPredicate = chains[2]!.args[1];
+    expect(columnNames(scopedPredicate)).toEqual(expect.arrayContaining(["provider_id", "modality"]));
+    expect(sqlValues(scopedPredicate)).toEqual(expect.arrayContaining(["openrouter", "image"]));
+    expect(sqlValues(scopedPredicate)).not.toContain("video");
+  });
+
+  it("Story 5.1 — a snapshot with zero covered modalities writes the provider row + models but NO deactivation statement", async () => {
+    const { db, chains } = makeFakeDb([[], [], []]);
+    const store = createDrizzleCatalogStore(db);
+
+    await store.replaceProviderCatalog("openrouter", [MODEL_A, MODEL_VIDEO], []);
+
+    // 1 provider upsert + 2 model upserts — nothing deactivated.
+    expect(chains).toHaveLength(3);
+    expect(chains[2]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
+  });
+
+  it("Story 5.1 — a video model's verbatim parameterSurface is persisted through the upsert", async () => {
+    const { db, chains } = makeFakeDb([[], [], [], []]);
+    const store = createDrizzleCatalogStore(db);
+
+    await store.replaceProviderCatalog("openrouter", [MODEL_VIDEO], ["image", "video"]);
+
+    const modelValues = chains[1]!.args[0] as Record<string, unknown>;
+    expect(modelValues).toMatchObject({
+      providerModelId: MODEL_VIDEO.providerModelId,
+      modality: "video",
+      priceMicroUsd: null,
+      parameterSurface: { supported_durations: [5, 8] },
+    });
+  });
+
+  it("an empty payload deactivates the COVERED modalities' rows (scoped — no notInArray predicate needed)", async () => {
     const { db, chains } = makeFakeDb([[], []]);
     const store = createDrizzleCatalogStore(db);
 
-    await store.replaceProviderCatalog("openrouter", []);
+    await store.replaceProviderCatalog("openrouter", [], ["image"]);
 
     expect(chains).toHaveLength(2);
     expect(chains[0]!.methods).toEqual(["insert", "values", "onConflictDoUpdate"]);
     expect(chains[1]!.methods).toEqual(["update", "set", "where"]);
     expect(chains[1]!.args[0]).toEqual({ isActive: false });
+    // The empty-payload branch deactivates ONLY the covered modalities too.
+    const emptyPredicate = chains[1]!.args[1];
+    expect(columnNames(emptyPredicate)).toEqual(expect.arrayContaining(["provider_id", "modality"]));
+    expect(sqlValues(emptyPredicate)).toEqual(expect.arrayContaining(["openrouter", "image"]));
   });
 
   it("listActiveModels returns active rows of the requested modality, ordered provider+label", async () => {

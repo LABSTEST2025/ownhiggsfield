@@ -15,13 +15,14 @@
  *      event → getBalance() → the outcome RETURNS as the job output (pg-boss
  *      v12 stores a batch-1 handler's return value). Never throws; the value
  *      transits pgboss.job.output only, swept after 30 s (no domain record).
- *  - catalog handler (catalog-sync queue, Story 2.2): per provider — active
- *      key resolved by provider (keyId only; keyless providers skip the
- *      lookup), decrypt via the vault idiom → fetchCatalog →
- *      replaceProviderCatalog (upsert + soft-deactivate; an empty snapshot is
- *      skipped — a provider listing zero models is a contract anomaly, not a
- *      wipe signal). Never throws; a
- *      failed provider keeps its previous catalog.
+ *  - catalog handler (catalog-sync queue, Stories 2.2 + 5.1): per provider —
+ *      active key resolved by provider (keyId only; keyed providers skip
+ *      without one, keyless-catalog providers resolve best-effort so an
+ *      authenticated sub-endpoint can use it), decrypt via the vault idiom →
+ *      fetchCatalog → replaceProviderCatalog (upsert + modality-scoped
+ *      soft-deactivate; an empty snapshot is skipped — a provider listing
+ *      zero models is a contract anomaly, not a wipe signal). Never throws;
+ *      a failed provider keeps its previous catalog.
  *
  * Handlers never throw: with retryLimit 0 a throwing handler would park a
  * failed job (and its payload) in the table — instead the handler deletes the
@@ -65,7 +66,11 @@ import {
   wrapKey,
   zeroize,
 } from "../core/vault";
-import type { CatalogStore } from "../ports/catalog.port";
+import type {
+  CatalogModality,
+  CatalogStore,
+  ProviderCatalogSnapshot,
+} from "../ports/catalog.port";
 import type { KeyStore } from "../ports/key-store.port";
 import type {
   BalanceJobHandler,
@@ -244,11 +249,57 @@ export function createBalanceHandler(deps: VaultDeps): BalanceJobHandler {
 }
 
 /**
- * Providers whose catalog API is PUBLIC (verified live 2026-10-03: OpenRouter
- * GET /api/v1/models answers 200 keyless). Every other provider needs an
+ * Providers whose catalog sync runs even WITHOUT a key (the discovery
+ * endpoints are public — verified live: OpenRouter GET /api/v1/models
+ * 2026-10-03 keyless, GET /api/v1/images/models 2026-10-04 keyless). A key is
+ * still resolved BEST-EFFORT for these providers (Story 5.1): OpenRouter's
+ * /videos/models authenticates with it when one exists, while /images/models
+ * stays keyless (adapter-local pin, NFR-2). Every other provider needs an
  * active key for the sync — WaveSpeed's models endpoint answers 401 keyless.
  */
 const KEYLESS_CATALOG_PROVIDERS: ReadonlySet<string> = new Set(["openrouter"]);
+
+/**
+ * The modalities a provider's catalog sync is EXPECTED to cover (Story 5.1):
+ * a snapshot missing any of them means an endpoint failed (or returned an
+ * empty-but-valid payload) inside the adapter — warn (the covered modalities
+ * still commit; the uncovered ones keep their previous rows, NFR-1).
+ */
+const EXPECTED_CATALOG_MODALITIES: Readonly<Record<string, readonly CatalogModality[]>> = {
+  openrouter: ["image", "video"],
+  wavespeed: ["image"],
+};
+
+/**
+ * Commit one successful snapshot: empty-snapshot keep-previous rule, replace
+ * with the modality-scoped soft-deactivation, partial-coverage warn, and the
+ * success info log. Returns true when the snapshot reached the store.
+ */
+async function commitCatalogSnapshot(
+  jobLog: ReturnType<typeof catalogLog.child>,
+  catalog: CatalogStore,
+  provider: string,
+  snapshot: ProviderCatalogSnapshot,
+): Promise<boolean> {
+  if (snapshot.models.length === 0) {
+    jobLog.warn("Empty catalog snapshot — previous catalog kept", { provider });
+    return false;
+  }
+  const expected = EXPECTED_CATALOG_MODALITIES[provider] ?? [];
+  const missing = expected.filter((modality) => !snapshot.modalities.includes(modality));
+  if (missing.length > 0) {
+    // NFR-1 surface: a failing endpoint was isolated inside the adapter — its
+    // modality's rows keep their previous state; the covered ones commit.
+    jobLog.warn("Partial catalog snapshot — uncovered modalities keep their previous rows", {
+      provider,
+      missing,
+      modalities: [...snapshot.modalities],
+    });
+  }
+  await catalog.replaceProviderCatalog(provider, snapshot.models, snapshot.modalities);
+  jobLog.info("Catalog synced", { provider, models: snapshot.models.length, modalities: [...snapshot.modalities] });
+  return true;
+}
 
 export interface CatalogSyncDeps extends VaultDeps {
   /** Overridable for tests; defaults to the registered port. */
@@ -256,10 +307,12 @@ export interface CatalogSyncDeps extends VaultDeps {
 }
 
 /**
- * Catalog sync handler (Story 2.2). Per provider, in `PROVIDER_IDS` order:
- * resolve an active key (keyless providers skip the lookup) → decrypt via the
+ * Catalog sync handler (Stories 2.2 + 5.1). Per provider, in `PROVIDER_IDS`
+ * order: resolve an active key (keyed providers skip without one; keyless-
+ * catalog providers resolve best-effort — null when none) → decrypt via the
  * existing vault idiom → `fetchCatalog(key)` (adapter-level, via the module
- * registry) → `replaceProviderCatalog` (upsert + soft-deactivate).
+ * registry) → `replaceProviderCatalog` (upsert + modality-scoped
+ * soft-deactivate).
  *
  * Never throws; a failed provider fetch NEVER wipes or touches the previous
  * catalog (the store is called only after a successful fetch, so synced_at is
@@ -276,13 +329,33 @@ export function createCatalogSyncHandler(deps: CatalogSyncDeps): CatalogSyncJobH
         try {
           const providerModule = getProviderModule(provider);
           if (KEYLESS_CATALOG_PROVIDERS.has(provider)) {
-            const snapshot = await providerModule.fetchCatalog(null);
-            if (snapshot.models.length === 0) {
-              jobLog.warn("Empty catalog snapshot — previous catalog kept", { provider });
-              continue;
+            // Story 5.1: best-effort key resolution — the sync runs keyless
+            // when no active key exists, and OpenRouter's /videos/models
+            // authenticates with the resolved key when one does (/images/
+            // models stays keyless regardless, adapter-local pin, NFR-2).
+            let key: string | null = null;
+            try {
+              const record = await store.findAnyActiveKeyByProvider(provider);
+              if (record && record.ciphertext && record.wrappedDataKey) {
+                const dataKey = unwrapKey(deps.masterKey, record.wrappedDataKey);
+                try {
+                  key = decryptSecret(dataKey, record.ciphertext);
+                  jobLog.info(
+                    "Key resolved best-effort for the catalog sync",
+                    vaultAccessMeta({ kind: "unwrap", keyId: record.id, userId: record.userId, jobId: message.jobId }),
+                  );
+                } finally {
+                  zeroize(dataKey);
+                }
+              }
+            } catch (error) {
+              // Best-effort ONLY: a vault failure degrades to a keyless sync
+              // (the images discovery endpoint stays public), never an abort.
+              key = null;
+              jobLog.warn("Best-effort key resolution failed — catalog sync continues keyless", { provider, error });
             }
-            await catalog.replaceProviderCatalog(provider, snapshot.models);
-            jobLog.info("Catalog synced (keyless)", { provider, models: snapshot.models.length });
+            const snapshot = await providerModule.fetchCatalog(key);
+            await commitCatalogSnapshot(jobLog, catalog, provider, snapshot);
             continue;
           }
           const record = await store.findAnyActiveKeyByProvider(provider);
@@ -298,12 +371,7 @@ export function createCatalogSyncHandler(deps: CatalogSyncDeps): CatalogSyncJobH
               vaultAccessMeta({ kind: "unwrap", keyId: record.id, userId: record.userId, jobId: message.jobId }),
             );
             const snapshot = await providerModule.fetchCatalog(key);
-            if (snapshot.models.length === 0) {
-              jobLog.warn("Empty catalog snapshot — previous catalog kept", { provider });
-              continue;
-            }
-            await catalog.replaceProviderCatalog(provider, snapshot.models);
-            jobLog.info("Catalog synced", { provider, models: snapshot.models.length });
+            await commitCatalogSnapshot(jobLog, catalog, provider, snapshot);
           } finally {
             zeroize(dataKey);
           }

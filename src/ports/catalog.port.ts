@@ -13,10 +13,13 @@
  *    path (upsert by (provider, providerModelId), soft-deactivate absent
  *    models, NEVER delete) plus the core read paths (active models, staleness).
  *
- * AD-10: catalog rows carry DISPLAY metadata only (label, modality, price).
- * They never validate parameters — the adapter-exported `ParameterSchema`
- * (also pinned here) is the single validation authority; the generic core
- * validator (src/core/providers/validate.ts) runs over schema DATA.
+ * AD-10: catalog rows carry DISPLAY metadata (label, modality, price) plus the
+ * VERBATIM per-model parameter surface (`parameterSurface`, Story 5.1) —
+ * stored as the provider returned it, never interpreted or validated here.
+ * The adapter-exported `ParameterSchema` (also pinned here) stays the single
+ * validation authority until Story 5.2 switches the source to the stored
+ * surface; the generic core validator (src/core/providers/validate.ts) runs
+ * over schema DATA.
  */
 import type { MicroUsdInt } from "../core/shared/micro-usd";
 
@@ -39,12 +42,29 @@ export interface SyncedModel {
   priceMicroUsd: MicroUsdInt | null;
   /** Verbatim provider pricing payload (never re-parsed for money decisions). */
   rawPricing: unknown;
+  /**
+   * Verbatim per-model provider parameter surface (Story 5.1): exactly the
+   * payload the discovery endpoint exposed (`supported_parameters` enums/
+   * ranges for images; `supported_aspect_ratios`/`supported_durations`/
+   * `supported_resolutions`/`supported_frame_images`/… for videos). No
+   * interpretation, no renaming, no validation here — Story 5.2 owns
+   * consuming it. null when the endpoint exposes none.
+   */
+  parameterSurface: unknown;
 }
 
 /** One provider's catalog as of a fetch (the adapter's `fetchCatalog` output). */
 export interface ProviderCatalogSnapshot {
   provider: string;
   models: SyncedModel[];
+  /**
+   * The modalities this snapshot actually covers (Story 5.1, NFR-1): only the
+   * endpoints that succeeded AND contributed models. A modality absent from
+   * this list had a failed (or empty-but-valid) endpoint — its rows must keep
+   * their previous state, including `is_active` (drives the store's scoped
+   * soft-deactivation).
+   */
+  modalities: readonly CatalogModality[];
   /** When the fetch completed (the store bumps `providers.synced_at` with it). */
   fetchedAt: Date;
 }
@@ -70,12 +90,19 @@ export interface CatalogModelRow {
  * Catalog persistence port. Write path contract: `replaceProviderCatalog`
  * upserts every model of the snapshot by (provider, providerModelId), bumps
  * the provider's `synced_at`, and soft-deactivates (`is_active: false`) the
- * models absent from the snapshot — never deletes. The caller invokes it only
- * after a successful fetch, so a failed provider fetch never touches the
- * previous catalog.
+ * models absent from the snapshot — never deletes. Soft-deactivation applies
+ * ONLY to rows whose `modality` ∈ the passed `modalities` (the snapshot's
+ * covered modalities, Story 5.1 NFR-1): a modality the snapshot does not
+ * cover keeps its rows exactly as-is, including `is_active`. The caller
+ * invokes it only after a successful fetch, so a failed provider fetch never
+ * touches the previous catalog.
  */
 export interface CatalogStore {
-  replaceProviderCatalog(provider: string, models: SyncedModel[]): Promise<void>;
+  replaceProviderCatalog(
+    provider: string,
+    models: SyncedModel[],
+    modalities: readonly CatalogModality[],
+  ): Promise<void>;
 
   /** Active rows of one modality (newest sync), for the Créer surface. */
   listActiveModels(modality: CatalogModality): Promise<CatalogModelRow[]>;
