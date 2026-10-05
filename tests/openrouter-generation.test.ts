@@ -233,18 +233,89 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
 });
 
 describe("openrouter adapter — video submit/poll (closed status vocabulary)", () => {
-  it("videos 202 → id as taskId", async () => {
+  it("videos 202 → id as taskId; body composed {…params, model, prompt} with duration coerced back to number; dedicated submit timeout applied", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
+    // Spec 5.3 timeout pin: the video submit applies its dedicated budget
+    // (120 s — mirrors IMAGE_SUBMIT_TIMEOUT_MS, strictly under the pg-boss
+    // job expiry of 2400 s), never the default 10 s network budget.
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "video", providerModelId: "openrouter/test-video-model", prompt: "vague (fixture)", params: { prompt: "vague (fixture)" } },
+      { kind: "video", providerModelId: "openrouter/test-video-model", prompt: "vague (fixture)", params: { duration: "5", aspect_ratio: "16:9" } },
       OPENROUTER_KEY,
     );
     expect(taskId).toBe("fixture-video-id");
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(VIDEOS_URL);
     expect(init.method).toBe("POST");
+    // Story 5.3 (verified live 2026-10-05): the /videos contract needs model
+    // + prompt at transport level; a stringified numeric surface param
+    // (duration "5" — the schema seam stringifies select values) reaches the
+    // wire as the number 5; the params-spread never clobbers model/prompt.
+    expect(init.body).toBe(JSON.stringify({
+      duration: 5,
+      aspect_ratio: "16:9",
+      model: "openrouter/test-video-model",
+      prompt: "vague (fixture)",
+    }));
+    expect(timeoutSpy).toHaveBeenCalledWith(120_000);
+    timeoutSpy.mockRestore();
+  });
+
+  it("params carrying hostile model/prompt keys → the transport values win (spread order)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
+    const adapter = createOpenRouterAdapter();
+    await adapter.submit(
+      {
+        kind: "video",
+        providerModelId: "openrouter/test-video-model",
+        prompt: "vague (fixture)",
+        params: { model: "openrouter/hostile-mis-recorded", prompt: "hostile (fixture)" },
+      },
+      OPENROUTER_KEY,
+    );
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBe(JSON.stringify({
+      model: "openrouter/test-video-model",
+      prompt: "vague (fixture)",
+    }));
+  });
+
+  it("non-numeric string in a coerced param stays verbatim; poll keeps the default 10 s budget", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    const adapter = createOpenRouterAdapter();
+    await adapter.submit(
+      { kind: "video", providerModelId: "openrouter/test-video-model", prompt: "vague (fixture)", params: { duration: "pas-un-nombre (fixture)" } },
+      OPENROUTER_KEY,
+    );
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBe(JSON.stringify({
+      duration: "pas-un-nombre (fixture)",
+      model: "openrouter/test-video-model",
+      prompt: "vague (fixture)",
+    }));
+    expect(timeoutSpy).toHaveBeenCalledWith(120_000);
+    // The poll path keeps the default 10 s network budget — the dedicated
+    // 120 s budget is the submit's only.
+    await adapter.poll("fixture-video-id", OPENROUTER_KEY);
+    expect(timeoutSpy).toHaveBeenCalledWith(10_000);
+    timeoutSpy.mockRestore();
+  });
+
+  it("videos 202 without an id → provider_error (retryable) — the no-id guard is unchanged (spec 5.3 matrix)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(202, JSON.stringify({ status: "pending" }));
+    const adapter = createOpenRouterAdapter();
+    await expect(
+      adapter.submit(
+        { kind: "video", providerModelId: "openrouter/test-video-model", prompt: "vague (fixture)", params: {} },
+        OPENROUTER_KEY,
+      ),
+    ).rejects.toMatchObject({ code: "provider_error", retryable: true });
   });
 
   it.each([

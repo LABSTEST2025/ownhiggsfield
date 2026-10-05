@@ -104,6 +104,40 @@ const FETCH_TIMEOUT_MS = 10_000;
  *  10 s budget classified a healthy submit as `timeout`). Still far under the
  *  generation queue's 40 min job expiry. */
 const IMAGE_SUBMIT_TIMEOUT_MS = 120_000;
+/** POST /api/v1/videos — dedicated submit budget (spec 5.3): the submit is
+ *  asynchronous (202 with a polling_url; measured live 2026-10-05: ~2.8 s on
+ *  google/veo-3.1-fast, but slower video models / provider queues must not
+ *  classify a healthy submit as `timeout`). Mirrors the image reasoning —
+ *  120 s with margin, still strictly under the generation queue's 40 min
+ *  pg-boss job expiry (expireInSeconds: 2400). */
+const VIDEO_SUBMIT_TIMEOUT_MS = 120_000;
+
+/**
+ * Closed numeric-typed wire map (spec 5.3, live-contract-arbitrated): the
+ * schema seam stringifies select values (parameters.ts `stringOptions` —
+ * Story 5.2 `deferred` assigns coercion to this transport compose), while the
+ * recorded wire type of `duration` is numeric (the videos-models fixture
+ * pins [5, 8]; the live check measured [4, 6, 8] on google/veo-3.1-fast,
+ * 2026-10-05). Non-string or
+ * non-numeric values pass through verbatim; extended only when the live
+ * contract shows another numeric-typed surface param.
+ */
+const NUMERIC_VIDEO_PARAMS = new Set(["duration"]);
+function coerceNumericParams(params: GenerationRequest["params"]): Record<string, unknown> {
+  const coerced: Record<string, unknown> = { ...params };
+  for (const key of NUMERIC_VIDEO_PARAMS) {
+    const value = coerced[key];
+    if (typeof value === "string") {
+      const numeric = Number(value);
+      // Wire values are positive integers (4/6/8 measured live). An empty or
+      // non-integer numeric-looking string (Number("") === 0, "4.5") must NOT
+      // coerce — it stays verbatim and fails visibly at the provider instead
+      // of silently degrading the value.
+      if (Number.isInteger(numeric) && numeric > 0) coerced[key] = numeric;
+    }
+  }
+  return coerced;
+}
 
 export async function openRouterFetch(
   url: string,
@@ -307,11 +341,25 @@ async function submitImage(request: GenerationRequest, key: string): Promise<str
 }
 
 async function submitVideo(request: GenerationRequest, key: string): Promise<string> {
-  const response = await openRouterFetch(`${API_BASE}/videos`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify(request.params),
-  });
+  const response = await openRouterFetch(
+    `${API_BASE}/videos`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      // The /videos contract needs model + prompt at transport level — composed
+      // like submitImage from the request fields (never caller-baked into
+      // params; a params key named model/prompt must never clobber them;
+      // verified live 2026-10-05: the composed body answers 202 with
+      // {id, polling_url, status: "pending"}). Numeric-typed surface params
+      // are coerced back to the wire type at this same seam (closed map).
+      body: JSON.stringify({
+        ...coerceNumericParams(request.params),
+        model: request.providerModelId,
+        prompt: request.prompt,
+      }),
+    },
+    VIDEO_SUBMIT_TIMEOUT_MS,
+  );
   await assertOpenRouterOk(response);
   const body = await openRouterJson<OpenRouterVideosSubmitResponse>(response);
   const taskId = typeof body.id === "string" ? body.id : null;

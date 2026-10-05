@@ -18,7 +18,14 @@ Consigne les faits vérifiés en live pendant le premier cycle de tests et le de
 ### GET /api/v1/videos/models (existe — contre-info au 2026-10-03)
 - Vérifié par le PO le 2026-10-05 : l'endpoint existe (Veo 3.1 au minimum) et expose par modèle : `supported_aspect_ratios`, `supported_durations` (ex. [5, 8]), `supported_resolutions`, `supported_frame_images` (`first_frame`/`last_frame`), `pricing_skus.generate`, `seed`, `allowed_passthrough_parameters`.
 - La story 2.1 (2026-10-03) avait conclu « aucun modèle vidéo » — conclusion obsolète.
-- ⚠️ **Le contrat de SUBMIT vidéo (`POST /api/v1/videos`) n'a jamais été vérifié live.** Par analogie avec `/images` (même famille d'API), il exige presque certainement `model` + `prompt` au niveau transport — le code actuel envoie `params` seul (bug latent identique au bug image corrigé).
+- Re-vérifié le 2026-10-05 (check live story 5.3) : **30 modèles vidéo** listés ; Veo 3.1 Fast expose `supported_durations: [4, 6, 8]`, `supported_aspect_ratios: ["16:9", "9:16"]`, `supported_resolutions: ["720p", "1080p", "4K"]`, `supported_frame_images: ["first_frame", "last_frame"]`, `generate_audio: true`, `seed: true`.
+
+### POST /api/v1/videos (async, vérifié 2026-10-05)
+- Le body de transport exige **`model` (string) et `prompt` (string) au niveau racine**, plus les paramètres de surface (`aspect_ratio` string, `duration` numérique). Body composé `{model, prompt, duration, aspect_ratio}` sur `google/veo-3.1-fast` → **202**. Le bug du code antérieur (body params-only) relevait de la même classe d'échec que `/images` (Zod `model undefined`).
+- Réponse 202 : `{id, polling_url, status: "pending"}` — conforme au fixture `videos-submit-202.json` (aucune mise à jour du fixture nécessaire).
+- Latence du submit mesurée : **~2,8 s** (POST → 202, Veo 3.1 Fast ; 30 modèles vidéo listés par `/videos/models` au 2026-10-05). Le submit est asynchrone, mais le budget dédié retenu est `VIDEO_SUBMIT_TIMEOUT_MS = 120 s` (marge ×40 pour les modèles vidéo plus lents/files d'attente provider, jamais un submit sain classé `timeout`), **strictement sous** l'expiry pg-boss du job de génération (2400 s).
+- Types wire : `supported_durations` **numérique** (Veo 3.1 Fast : `[4, 6, 8]`) alors que le seam schéma stringifie les selects (5.2 `deferred`) → coercition `duration` "5" → 5 au compose transport (map fermée, `src/adapters/openrouter/adapter.ts`). `pricing_skus` est en strings (pré-estimateur : à convertir).
+- `DELETE /api/v1/videos/{id}` juste après le check → **404**. ⚠️ Ambigu par contrat : 404 = « déjà parti » OU « annulation non supportée » — impossible de trancher (l'adateur traite les deux comme no-op best-effort). La vérité monétaire (« le check n'a rien laissé tourner de payant ») repose sur le solde de la clé (`limit_remaining`), non relu au moment du check — à confirmer sur la prochaine lecture de solde.
 
 ### GET /api/v1/key (vérifié par le PO, 2026-10-05)
 - `data.limit_remaining` (number | null) donne le crédit restant **directement** — null = clé illimitée.
