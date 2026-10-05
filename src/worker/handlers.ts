@@ -440,9 +440,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Download one provider output: base64 data: URL or remote URL fetch. */
+/** Download one provider output: base64 data: URL or remote URL fetch.
+ *  Story 5.4: a `requiresKeyAuth` output (OpenRouter video content URLs —
+ *  the adapter flags its own, hexagonally) downloads WITH
+ *  `Authorization: Bearer <key>` — the same key the handler already polls
+ *  with. Unflagged outputs (WaveSpeed URLs, `data:` b64) never carry the
+ *  header: no key reaches a foreign host. */
 async function downloadOutput(
   output: ProviderOutput,
+  key: string,
 ): Promise<{ body: Uint8Array; contentType: string }> {
   if (output.url.startsWith("data:")) {
     // The adapter contract (OpenRouter `b64_json`) produces base64 data URLs.
@@ -455,7 +461,11 @@ async function downloadOutput(
       contentType: match[1],
     };
   }
-  const response = await fetch(output.url, { signal: AbortSignal.timeout(60_000) });
+  // The key rides ONLY on adapter-flagged content endpoints — an unflagged
+  // URL (WaveSpeed) fetches byte-identically to the pre-5.4 path.
+  const headers: Record<string, string> =
+    output.requiresKeyAuth === true ? { Authorization: `Bearer ${key}` } : {};
+  const response = await fetch(output.url, { signal: AbortSignal.timeout(60_000), headers });
   if (!response.ok) {
     throw new Error(`output download failed with status ${response.status}`);
   }
@@ -490,13 +500,14 @@ async function downloadAndUploadOutputs(
   row: GenerationRow,
   outputs: readonly ProviderOutput[],
   storage: StoragePort,
+  key: string,
 ): Promise<GenerationOutputRecord[]> {
   const records: GenerationOutputRecord[] = [];
   for (const [index, output] of outputs.entries()) {
-    const { body, contentType } = await downloadOutput(output);
-    const key = `generations/${row.userId}/${row.id}/${index}.${extensionFor(contentType)}`;
-    const { bytes } = await storage.put(key, body, contentType);
-    records.push({ key, contentType, bytes });
+    const { body, contentType } = await downloadOutput(output, key);
+    const objectKey = `generations/${row.userId}/${row.id}/${index}.${extensionFor(contentType)}`;
+    const { bytes } = await storage.put(objectKey, body, contentType);
+    records.push({ key: objectKey, contentType, bytes });
   }
   return records;
 }
@@ -569,7 +580,7 @@ async function pollUntilTerminal(
       // durable in the bucket. A save failure keeps the money rules applied.
       let outputs: GenerationOutputRecord[];
       try {
-        outputs = await downloadAndUploadOutputs(row, result.outputs.outputs, storage);
+        outputs = await downloadAndUploadOutputs(row, result.outputs.outputs, storage, key);
       } catch (error) {
         jobLog.error("Output download/upload failed — row failed, money rules applied", {
           generationId: row.id,

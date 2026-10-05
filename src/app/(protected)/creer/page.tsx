@@ -11,6 +11,7 @@ import { listKeys } from "@/core/keys";
 import { isProviderId } from "@/core/providers/catalog";
 import {
   listActiveImageModels,
+  listActiveVideoModels,
   isCatalogStale,
   resolveParameterSchema,
 } from "@/core/providers/models";
@@ -94,7 +95,14 @@ export default async function CreerPage({
     );
   }
 
-  const models = await listActiveImageModels();
+  // Story 5.4: BOTH modalities feed the composer — image rows first, video
+  // rows after (the merged list is the composer's order and the stale/empty
+  // gate's input: a video-only catalog is a renderable catalog).
+  const [imageModels, videoModels] = await Promise.all([
+    listActiveImageModels(),
+    listActiveVideoModels(),
+  ]);
+  const models = [...imageModels, ...videoModels];
   if (models.length === 0 || (await isCatalogStale())) {
     return (
       <div className="flex flex-col items-center gap-2 px-6 pt-24 pb-28 text-center">

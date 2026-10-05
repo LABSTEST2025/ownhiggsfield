@@ -375,6 +375,54 @@ describe("createGenerationHandler", () => {
     expect(event.code).toBe("provider_error");
   });
 
+  it("keyed download (Story 5.4): Authorization attached ONLY for requiresKeyAuth outputs; unflagged URLs byte-identical (no header)", async () => {
+    registerKeyStore(await makeStore(makeKeyRecord()));
+    const port = makePort(row({ kind: "video" }));
+    registerGenerations(port);
+    const storage = makeStorage();
+    registerStorage(storage);
+    const FLAGGED = { kind: "video" as const, url: "https://fixture.invalid/outputs/a.mp4", requiresKeyAuth: true as const };
+    const UNFLAGGED = { kind: "video" as const, url: "https://fixture.invalid/outputs/b.mp4" };
+    registerFakeProvider({
+      poll: async () => ({
+        status: "completed",
+        outputs: { outputs: [FLAGGED, UNFLAGGED] },
+        usageCost: null,
+      }),
+    });
+    const fetchCalls: { url: string; init?: RequestInit }[] = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ url: typeof url === "string" ? url : url.toString(), init });
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "video/mp4" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const handler = createGenerationHandler({
+        masterKey: MASTER_KEY,
+        pollIntervalVideoMs: 1,
+        timeBoundMs: 5_000,
+      });
+      await handler(message());
+
+      expect(port.events.map((entry) => entry.event.kind)).toEqual(["running", "succeeded"]);
+      expect(fetchCalls).toHaveLength(2);
+      const headersOf = (call: { init?: RequestInit }): Headers => new Headers(call.init?.headers);
+      // Flagged output → the polled key rides as Bearer.
+      expect(fetchCalls[0]!.url).toBe(FLAGGED.url);
+      expect(headersOf(fetchCalls[0]!).get("authorization")).toBe(`Bearer ${FAKE_KEY}`);
+      // Unflagged output → NO auth header (WaveSpeed path byte-identical).
+      expect(fetchCalls[1]!.url).toBe(UNFLAGGED.url);
+      expect(headersOf(fetchCalls[1]!).get("authorization")).toBeNull();
+      // Both outputs land in the generic by-kind storage path.
+      expect(storage.puts.map((entry) => entry.key)).toEqual([
+        "generations/user-1/gen-1/0.mp4",
+        "generations/user-1/gen-1/1.mp4",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("upload failure → failed with the save copy, money rules still applied (usage carried)", async () => {
     registerKeyStore(await makeStore(makeKeyRecord()));
     const port = makePort(row());

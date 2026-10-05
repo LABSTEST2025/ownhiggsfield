@@ -14,13 +14,20 @@ import { getProviderModule } from "./registry";
 
 const log = createLogger({ service: "nova-web", bindings: { domain: "providers" } });
 
-/** Active synced models of one modality (P0: image — Story 2.5 adds video). */
+/** Active synced models of one modality (Story 2.2 read; video rows added to
+ *  the sync in Story 5.1). */
 export async function listActiveModels(modality: CatalogModality): Promise<CatalogModelRow[]> {
   return getCatalogStore().listActiveModels(modality);
 }
 
 export async function listActiveImageModels(): Promise<CatalogModelRow[]> {
   return listActiveModels("image");
+}
+
+/** Active synced VIDEO models (Story 5.4) — the Créer surface merges both
+ *  modalities (image rows first, video rows after) through this read. */
+export async function listActiveVideoModels(): Promise<CatalogModelRow[]> {
+  return listActiveModels("video");
 }
 
 /** Freshness read for the Créer surface (« Catalogue en cours de synchronisation… »). */
@@ -55,6 +62,13 @@ export function resolveParameterSchema(model: CatalogModelRow): ParameterSchema 
       error,
     });
   }
+  // Story 5.4: a VIDEO row NEVER falls back to the static conservative
+  // schema — it is image-shaped (an `n` field would reach /videos and violate
+  // the S2FR-1 closed vocabulary). A zero-field/failed video surface degrades
+  // to null — no schema authority, the page renders no chips and the launch
+  // paths refuse (LAUNCH_MODEL_UNKNOWN_MESSAGE). The existing, tested stance:
+  // no schema authority → never launchable.
+  if (model.modality === "video") return null;
   try {
     return getProviderModule(model.provider).getParameterSchema(model.providerModelId);
   } catch (error) {

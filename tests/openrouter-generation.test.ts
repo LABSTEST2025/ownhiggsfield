@@ -336,13 +336,13 @@ describe("openrouter adapter — video submit/poll (closed status vocabulary)", 
     expect(result.status).toBe(expected);
   });
 
-  it("completed video poll → unsigned_urls as video-kind outputs, usage.cost converted exactly once (raw retained, isByok null)", async () => {
+  it("completed video poll → unsigned_urls as video-kind outputs flagged requiresKeyAuth (content URLs need the key), usage.cost converted exactly once (raw retained, isByok null)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     stubFetch(200, await fixture(join("openrouter", "videos-poll-completed.json")));
     const adapter = createOpenRouterAdapter();
     const result = await adapter.poll("fixture-video-id", OPENROUTER_KEY);
     expect(result.outputs).toEqual({
-      outputs: [{ kind: "video", url: "https://fixture.invalid/outputs/fixture-video-0.mp4" }],
+      outputs: [{ kind: "video", url: "https://fixture.invalid/outputs/fixture-video-0.mp4", requiresKeyAuth: true }],
     });
     expect(result.usageCost).toEqual({ costMicroUsd: 120_000, rawCostUsd: 0.12, isByok: null });
   });
@@ -358,8 +358,24 @@ describe("openrouter adapter — video submit/poll (closed status vocabulary)", 
     const adapter = createOpenRouterAdapter();
     const result = await adapter.poll("fixture-video-id", OPENROUTER_KEY);
     expect(result.outputs).toEqual({
-      outputs: [{ kind: "video", url: "https://fixture.invalid/outputs/fixture-video-0.mp4" }],
+      outputs: [{ kind: "video", url: "https://fixture.invalid/outputs/fixture-video-0.mp4", requiresKeyAuth: true }],
     });
+  });
+
+  it("the auth flag is video-poll-only: image handoff outputs carry NO requiresKeyAuth (Story 5.4)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(200, await fixture(join("openrouter", "images-200.json")));
+    const adapter = createOpenRouterAdapter();
+    const taskId = await adapter.submit(
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
+      OPENROUTER_KEY,
+    );
+    const result = await adapter.poll(taskId, OPENROUTER_KEY);
+    // The data:-URL image outputs never set the flag — the worker must not
+    // attach a key to them (no Authorization on data: paths).
+    for (const output of result.outputs.outputs) {
+      expect("requiresKeyAuth" in output).toBe(false);
+    }
   });
 
   it("unknown video status → provider_error", async () => {

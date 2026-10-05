@@ -79,7 +79,7 @@ describe("estimateGeneration (Story 2.3 — the AD-5 sole estimator)", () => {
     }
   });
 
-  it("tolerates an unpriced model (video rows today): closed unpriced result", () => {
+  it("tolerates an unpriced model (an image row without a synced price): closed unpriced result", () => {
     expect(estimateGeneration(UNPRICED_MODEL, { output_count: 3 })).toEqual({ kind: "unpriced" });
   });
 
@@ -87,6 +87,206 @@ describe("estimateGeneration (Story 2.3 — the AD-5 sole estimator)", () => {
     const result = estimateGeneration(PRICED_MODEL, { output_count: 1 });
     expect(result.kind).toBe("priced");
     if (result.kind === "priced") expect(Number.isInteger(result.micros)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 5.4 (S2FR-3) — the video `pricing_skus` matcher: every I/O matrix row
+// pinned over the live-verified family vocabulary (USD/s duration_seconds*,
+// cents/s cents_per_*), suffix + audio + resolution resolution, and the
+// closed `unpriced` tolerance (unknown family / no duration basis).
+// ---------------------------------------------------------------------------
+
+function videoModel(
+  surface: Record<string, unknown>,
+  overrides: Partial<CatalogModelRow> = {},
+): CatalogModelRow {
+  return {
+    provider: "openrouter",
+    providerModelId: "openrouter/veo-video-fixture",
+    label: "Veo Video Fixture",
+    modality: "video",
+    priceMicroUsd: null,
+    parameterSurface: surface,
+    ...overrides,
+  };
+}
+
+function videoMicros(surface: Record<string, unknown>, params: Record<string, unknown>): MicroUsdInt {
+  const result = estimateGeneration(videoModel(surface), params);
+  if (result.kind !== "priced") throw new Error("expected a priced video estimate");
+  return result.micros;
+}
+
+describe("estimateGeneration — video pricing_skus matcher (Story 5.4, S2FR-3)", () => {
+  it("duration family, resolution-suffixed SKU: 0,10 USD/s × 5 s → 500 000 micros (matrix row 1)", () => {
+    expect(
+      videoMicros(
+        { generate_audio: false, pricing_skus: { duration_seconds_720p: "0.10", duration_seconds: "0.12" } },
+        { duration: "5", resolution: "720p" },
+      ),
+    ).toEqual(microUsd(500_000));
+  });
+
+  it("no resolution-suffixed SKU → falls back to the plain SKU (matrix row 2)", () => {
+    expect(
+      videoMicros(
+        { pricing_skus: { duration_seconds: "0.12" } },
+        { duration: "8" },
+      ),
+    ).toEqual(microUsd(960_000));
+  });
+
+  it("audio variant: generate_audio true picks the with_audio SKU; false stays without (matrix row 3)", () => {
+    const SKUS = {
+      duration_seconds_with_audio_720p: "0.20",
+      duration_seconds_with_audio: "0.18",
+      duration_seconds_720p: "0.10",
+      duration_seconds: "0.12",
+    };
+    expect(
+      videoMicros(
+        { generate_audio: true, pricing_skus: SKUS },
+        { duration: "5", resolution: "720p" },
+      ),
+    ).toEqual(microUsd(1_000_000));
+    // `_<audio>` (no res match — resolution absent from the params).
+    expect(videoMicros({ generate_audio: true, pricing_skus: SKUS }, { duration: "5" })).toEqual(
+      microUsd(900_000),
+    );
+    // generate_audio false → the with_audio keys are NEVER matched.
+    expect(
+      videoMicros(
+        { generate_audio: false, pricing_skus: SKUS },
+        { duration: "5", resolution: "720p" },
+      ),
+    ).toEqual(microUsd(500_000));
+  });
+
+  it("cents family: 3 ¢/s × 5 s = 0,15 USD in micros (matrix row 4)", () => {
+    expect(
+      videoMicros(
+        { pricing_skus: { cents_per_second_output: "3" } },
+        { duration: 5 },
+      ),
+    ).toEqual(microUsd(150_000));
+  });
+
+  it("family priority: duration_seconds beats text_to_video beats image_to_video beats cents families", () => {
+    expect(
+      videoMicros(
+        {
+          pricing_skus: {
+            duration_seconds: "0.10",
+            text_to_video_duration_seconds: "0.20",
+            image_to_video_duration_seconds: "0.30",
+            cents_per_second_output: "99",
+            cents_per_video_output_second: "99",
+          },
+        },
+        { duration: "5" },
+      ),
+    ).toEqual(microUsd(500_000));
+    expect(
+      videoMicros(
+        {
+          pricing_skus: {
+            image_to_video_duration_seconds: "0.30",
+            cents_per_second_output: "99",
+            cents_per_video_output_second: "99",
+          },
+        },
+        { duration: "5" },
+      ),
+    ).toEqual(microUsd(1_500_000));
+    expect(
+      videoMicros(
+        {
+          pricing_skus: {
+            cents_per_second_output: "3",
+            cents_per_video_output_second: "9",
+          },
+        },
+        { duration: "5" },
+      ),
+    ).toEqual(microUsd(150_000));
+  });
+
+  it("resolution suffix matches case-insensitively (720P param, 720p key)", () => {
+    expect(
+      videoMicros(
+        { pricing_skus: { duration_seconds_720p: "0.10", duration_seconds: "0.12" } },
+        { duration: "5", resolution: "720P" },
+      ),
+    ).toEqual(microUsd(500_000));
+  });
+
+  it("unknown family (video_tokens, cents_per_megapixel_second, per-video-second docs style) → closed unpriced (matrix row 5)", () => {
+    for (const skus of [
+      { video_tokens: "1000" },
+      { cents_per_megapixel_second: "3" },
+      { "per-video-second": "0.10" },
+      { reference_image_duration_seconds: "0.10" },
+    ]) {
+      expect(estimateGeneration(videoModel({ pricing_skus: skus }), { duration: "5" })).toEqual({
+        kind: "unpriced",
+      });
+    }
+  });
+
+  it("missing / non-numeric / non-positive duration → unpriced, never a fabricated basis (matrix row 6)", () => {
+    const SURFACE = { pricing_skus: { duration_seconds: "0.12" } };
+    for (const params of [{}, { duration: "abc" }, { duration: "4.5" }, { duration: "0" }, { duration: "-2" }, { duration: null }, { duration: true }]) {
+      expect(estimateGeneration(videoModel(SURFACE), params)).toEqual({ kind: "unpriced" });
+    }
+  });
+
+  it("no surface, no pricing_skus object, or an unusable matched rate → unpriced", () => {
+    expect(estimateGeneration(videoModel({}), { duration: "5" })).toEqual({ kind: "unpriced" });
+    expect(estimateGeneration(videoModel({ pricing_skus: "0.10" }), { duration: "5" })).toEqual({ kind: "unpriced" });
+    // A matched family whose value is not a usable number: closed tolerance.
+    expect(
+      estimateGeneration(videoModel({ pricing_skus: { duration_seconds: "free" } }), { duration: "5" }),
+    ).toEqual({ kind: "unpriced" });
+  });
+
+  it("generate_audio absent → plain SKUs matched, `_with_audio` keys never used", () => {
+    expect(
+      videoMicros(
+        { pricing_skus: { duration_seconds: "0.12", duration_seconds_with_audio: "0.18" } },
+        { duration: "5" },
+      ),
+    ).toEqual(microUsd(600_000));
+  });
+
+  it("res-then-audio key shape (opposing order) matched when audio-first keys are absent", () => {
+    // The live order is audio-before-res; this pin covers the opposing-order
+    // tolerance (`duration_seconds_720p_with_audio`) so a differently-ordered
+    // catalog still prices the with-audio rate, never the plain one.
+    expect(
+      videoMicros(
+        { generate_audio: true, pricing_skus: { duration_seconds_720p_with_audio: "0.20", duration_seconds_720p: "0.10" } },
+        { duration: "5", resolution: "720p" },
+      ),
+    ).toEqual(microUsd(1_000_000));
+  });
+
+  it("video row WITHOUT a pricing_skus surface falls back to its synced priceMicroUsd (WaveSpeed regression pin)", () => {
+    // WaveSpeed syncs video rows with a price and a null surface — the
+    // pre-5.4 per-output basis must survive the SKU-matcher reroute.
+    const row = videoModel({}, { parameterSurface: null, priceMicroUsd: microUsd(500_000) });
+    expect(estimateGeneration(row, { output_count: 2 })).toEqual({ kind: "priced", micros: microUsd(1_000_000) });
+    // And an OpenRouter-shaped row with a surface but an unmatched family
+    // still falls back to the price column when it carries one.
+    const row2 = videoModel(
+      { pricing_skus: { video_tokens: "1000" } },
+      { priceMicroUsd: microUsd(250_000) },
+    );
+    expect(estimateGeneration(row2, { duration: "5" })).toEqual({ kind: "priced", micros: microUsd(250_000) });
+    // Neither source → the closed unpriced tolerance, unchanged.
+    expect(estimateGeneration(videoModel({}, { parameterSurface: null }), { duration: "5" })).toEqual({
+      kind: "unpriced",
+    });
   });
 });
 

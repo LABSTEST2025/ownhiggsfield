@@ -16,9 +16,20 @@ Consigne les faits vérifiés en live pendant le premier cycle de tests et le de
 - Distribution des ratios : `1:1` présent sur 54/57 ; les ratios exotiques (9:19.5…) ne sont que sur quelques modèles.
 
 ### GET /api/v1/videos/models (existe — contre-info au 2026-10-03)
-- Vérifié par le PO le 2026-10-05 : l'endpoint existe (Veo 3.1 au minimum) et expose par modèle : `supported_aspect_ratios`, `supported_durations` (ex. [5, 8]), `supported_resolutions`, `supported_frame_images` (`first_frame`/`last_frame`), `pricing_skus.generate`, `seed`, `allowed_passthrough_parameters`.
+- Vérifié par le PO le 2026-10-05 : l'endpoint existe (Veo 3.1 au minimum) et expose par modèle : `supported_aspect_ratios`, `supported_durations` (ex. [5, 8]), `supported_resolutions`, `supported_frame_images` (`first_frame`/`last_frame`), `pricing_skus.generate`, `seed`, `allowed_passthrough_parameters`. ⚠️ Correction story 5.4 (voir la section tarifaire `pricing_skus` ci-dessous) : le SKU nommé `generate` de cette ligne n'existe sur AUCUN des 30 modèles — les SKU réels sont par famille.
 - La story 2.1 (2026-10-03) avait conclu « aucun modèle vidéo » — conclusion obsolète.
 - Re-vérifié le 2026-10-05 (check live story 5.3) : **30 modèles vidéo** listés ; Veo 3.1 Fast expose `supported_durations: [4, 6, 8]`, `supported_aspect_ratios: ["16:9", "9:16"]`, `supported_resolutions: ["720p", "1080p", "4K"]`, `supported_frame_images: ["first_frame", "last_frame"]`, `generate_audio: true`, `seed: true`.
+
+### GET /api/v1/videos/models — contrat tarifaire `pricing_skus` (vérifié keyless 2026-10-05, story 5.4)
+- Le SKU `pricing_skus.generate` cité au planning **n'existe sur AUCUN des 30 modèles vidéo** (relevé live keyless du 2026-10-05) — consommer cette clé garderait chaque modèle vidéo non tarifé pour toujours. Le vocabulaire réel est **par famille**, valeurs en **strings** :
+  - `duration_seconds[_with_audio][_<res>]`-style : **USD par seconde** (ex. 0,10 $/s en 720p) — l'ordre live est audio-avant-résolution (`duration_seconds_with_audio_720p`) ;
+  - `cents_per_second_output*` / `cents_per_video_output_second*` : **cents par seconde** ;
+  - familles hors périmètre, **jamais matchées** : `video_tokens*`, `cents_per_megapixel_second*`, `reference_*`.
+- La page de doc d'OpenRouter montre elle-même un autre exemple de vocabulaire (`per-video-second`) — ne pas s'y fier : seul le matcher FERMÉ ci-dessous est la référence implémentée (S2FR-3, `src/core/cost/estimate.ts`).
+- Priorité du matcher fermé : `duration_seconds` > `text_to_video_duration_seconds` > `image_to_video_duration_seconds` > `cents_per_second_output` > `cents_per_video_output_second` ; suffixes `_<audio>_<res>` → `_<audio>` → `_<res>` → plain ; résolution matchée **case-insensitive** depuis le param `resolution` ; variante audio choisie via le booléen `generate_audio` de la surface. Base de durée : `params.duration` (garde entier positif, miroir de la coercition transport 5.3) — durée absente/non numérique → `unpriced`, jamais de prix fabriqué. Conversion monétaire : une seule passe par l'edge half-even existant (`microsFromUsd`).
+
+### Téléchargement des sorties vidéo (`unsigned_urls`) — la clé est requise
+- Les `unsigned_urls` d'OpenRouter sont des URLs de **content-endpoint** : la doc demande la clé API sur le téléchargement (contrairement aux sorties WaveSpeed, publiques). D'où le flag additif `requiresKeyAuth: true` posé par `pollVideo` seul, et le worker (`src/worker/handlers.ts` `downloadOutput`) qui attache `Authorization: Bearer <key>` UNIQUEMENT aux sorties marquées — les chemins WaveSpeed / `data:` restent byte-identiques (aucune clé vers un hôte étranger).
 
 ### POST /api/v1/videos (async, vérifié 2026-10-05)
 - Le body de transport exige **`model` (string) et `prompt` (string) au niveau racine**, plus les paramètres de surface (`aspect_ratio` string, `duration` numérique). Body composé `{model, prompt, duration, aspect_ratio}` sur `google/veo-3.1-fast` → **202**. Le bug du code antérieur (body params-only) relevait de la même classe d'échec que `/images` (Zod `model undefined`).

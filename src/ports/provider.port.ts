@@ -42,6 +42,15 @@ export type ProviderStatus = "queued" | "running" | "completed" | "failed" | "ca
 export interface ProviderOutput {
   kind: GenerationKind;
   url: string;
+  /**
+   * Story 5.4 (additive, optional): set ONLY by the OpenRouter video poll —
+   * its `unsigned_urls` are content-endpoint URLs whose download expects the
+   * API key. The worker attaches `Authorization: Bearer <key>` (the key it
+   * already polls with) ONLY for flagged outputs, so the worker stays
+   * provider-blind (no host sniffing) and WaveSpeed/`data:` outputs fetch
+   * byte-identically to before — no key ever reaches a foreign host.
+   */
+  requiresKeyAuth?: true;
 }
 
 export interface ProviderOutputs {

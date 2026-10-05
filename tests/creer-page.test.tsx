@@ -344,6 +344,137 @@ describe("Créer parameter chips (Story 5.2 — surface-driven schemas)", () => 
 });
 
 // ---------------------------------------------------------------------------
+// Story 5.4 — video models are proposable on Créer: BOTH modalities merge
+// into the composer, video chips come from the stored video surface, and a
+// zero-field video surface NEVER falls back to the image static schema
+// (S2FR-1 — no schema authority → no chips, never launchable).
+// ---------------------------------------------------------------------------
+
+describe("Créer video models (Story 5.4 — merged modalities)", () => {
+  const VIDEO_SURFACE = {
+    supported_aspect_ratios: ["16:9", "9:16"],
+    supported_durations: [5, 8],
+    supported_resolutions: ["720p", "1080p"],
+    supported_frame_images: ["first_frame", "last_frame"],
+    generate_audio: true,
+  };
+  const VIDEO_MODEL: CatalogModelRow = {
+    provider: "openrouter",
+    providerModelId: "openrouter/veo-video-fixture",
+    label: "Veo Video Fixture",
+    modality: "video",
+    priceMicroUsd: null,
+    parameterSurface: VIDEO_SURFACE,
+  };
+
+  function registerMergedCatalog(imageModels: CatalogModelRow[], videoModels: CatalogModelRow[]) {
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? imageModels : videoModels;
+      },
+      async getActiveModel() {
+        return null;
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+  }
+
+  it("both rows merge into the model select (image first, video after) — the gate sees the MERGED list", async () => {
+    const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
+    registerMergedCatalog([MODEL], [VIDEO_MODEL]);
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      getParameterSchema: () => SCHEMA,
+      schemaFromSurface: schemaFromOpenRouterSurface,
+    });
+
+    const html = await renderCreer();
+
+    expect(html).not.toContain("Catalogue en cours de synchronisation");
+    // Both rows feed the merged model select (image first, video after).
+    expect(html).toContain(`value="${VIDEO_MODEL.providerModelId}"`);
+    expect(html).toContain(`value="${MODEL.providerModelId}"`);
+    // The image row (first) is the default selection.
+    expect(html).toMatch(/<option[^>]*selected[^>]*>[^<]*Z-Image Fixture/);
+  });
+
+  it("video rows carry duration/ratio/resolution chips from the STORED video surface (S2FR/FR-6a)", async () => {
+    const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
+    // Video-ONLY catalog: also proves the stale/empty gate sees the merged
+    // list (a video-only catalog is a renderable catalog).
+    registerMergedCatalog([], [VIDEO_MODEL]);
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      getParameterSchema: () => SCHEMA,
+      schemaFromSurface: schemaFromOpenRouterSurface,
+    });
+
+    const html = await renderCreer();
+
+    expect(html).not.toContain("Catalogue en cours de synchronisation");
+    expect(html).toContain(`value="${VIDEO_MODEL.providerModelId}"`);
+    // Video chips from the stored surface: durations (stringified selects),
+    // ratios, resolutions — the image static schema never renders them.
+    expect(html).toMatch(/<option[^>]*>5<\/option>/);
+    expect(html).toMatch(/<option[^>]*>8<\/option>/);
+    expect(html).toMatch(/<option[^>]*>16:9<\/option>/);
+    expect(html).toMatch(/<option[^>]*>720p<\/option>/);
+    expect(html).toMatch(/<option[^>]*>1080p<\/option>/);
+  });
+
+  it("a zero-field video surface gets NO static image schema — no schema authority, never the image chips (S2FR-1)", async () => {
+    const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
+    // Video-ONLY catalog with a flux-video-edit-style row: the surface maps
+    // to ZERO fields.
+    registerMergedCatalog([], [{ ...VIDEO_MODEL, parameterSurface: { seed: true, pricing_skus: { duration_seconds: "0.12" } } }]);
+    registerProvider("openrouter", {
+      port: {
+        id: "openrouter",
+        getBalance: async () => ({ balanceMicroUsd: null }),
+        submit: async () => "task-1",
+        poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
+        cancel: async () => {},
+        getBillingRecords: async () => [],
+      },
+      fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
+      // The static schema is image-shaped — a video row must never receive it.
+      getParameterSchema: () => SCHEMA,
+      schemaFromSurface: schemaFromOpenRouterSurface,
+    });
+
+    const html = await renderCreer();
+
+    // The row stays listed (existing stance) but carries NO schema authority:
+    // the image static chips never render for it, and the launch paths would
+    // refuse (LAUNCH_MODEL_UNKNOWN_MESSAGE).
+    expect(html).toContain(`value="${VIDEO_MODEL.providerModelId}"`);
+    expect(html).not.toContain("Nombre d&#x27;images");
+    expect(html).not.toMatch(/<option[^>]*>4<\/option>/);
+    // No schema → no effective params → the closed unpriced tolerance.
+    expect(html).toContain("Prix indisponible");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Story 5.2 review patch — the resolve seam's drift tolerance at the page:
 // a row whose provider id is valid but whose module is UNREGISTERED is
 // skipped by the page loop (the resolver degrades internally) — the page

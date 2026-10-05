@@ -420,7 +420,7 @@ async function pollVideo(taskId: string, key: string): Promise<ProviderPollResul
   }
   const outputs = (Array.isArray(body.unsigned_urls) ? body.unsigned_urls : [])
     .filter((url): url is string => typeof url === "string" && url !== "")
-    .map((url) => ({ kind: "video" as const, url }));
+    .map((url) => ({ kind: "video" as const, url, requiresKeyAuth: true as const }));
   return {
     status,
     outputs: { outputs },

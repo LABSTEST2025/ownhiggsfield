@@ -87,6 +87,18 @@ describe("generateButtonModel (the I/O matrix, pure)", () => {
       warning: false,
     });
   });
+
+  it("priced VIDEO row (Story 5.4): enabled with the mono cost — the video estimate rides the same matrix", () => {
+    // A 0,10 USD/s × 5 s video estimate (S2FR-3 matcher output) against a
+    // covering balance: enabled « Générer · 0,50 $ ».
+    const VIDEO_0_50 = { kind: "priced" as const, micros: microUsd(500_000) };
+    expect(generateButtonModel(VIDEO_0_50, BALANCE_12_40)).toEqual({
+      disabled: false,
+      label: "Générer",
+      mono: expect.stringMatching(/^0,50\s\$$/),
+      warning: false,
+    });
+  });
 });
 
 describe("GenerateButtonDisplay (SSR pins of the rendered matrix)", () => {
@@ -142,6 +154,14 @@ describe("GenerateButtonDisplay (SSR pins of the rendered matrix)", () => {
     expect(html).not.toContain('disabled=""');
     expect(html).toMatch(/0,019\s\$/);
     expect(html).not.toContain("Solde bas");
+  });
+
+  it("renders the priced VIDEO row (Story 5.4) enabled with the mono cost", () => {
+    const VIDEO_0_50 = { kind: "priced" as const, micros: microUsd(500_000) };
+    const html = render(VIDEO_0_50, BALANCE_12_40);
+    expect(html).not.toContain('disabled=""');
+    expect(html).toMatch(/0,50\s\$/);
+    expect(html).toContain("font-mono opacity-75");
   });
 });
 

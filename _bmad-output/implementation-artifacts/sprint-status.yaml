@@ -72,7 +72,7 @@ development_status:
   5-1-sync-du-catalogue-étendu-surfaces-de-paramètres-par-modèle: done
   5-2-formulaires-de-paramètres-exacts-depuis-le-store: done
   5-3-fix-du-submit-vidéo-contrat-transport-videos: done
-  5-4-vidéo-openrouter-de-bout-en-bout-dans-l-ui: backlog
+  5-4-vidéo-openrouter-de-bout-en-bout-dans-l-ui: done
   5-5-références-image-et-frame-images-au-schéma: backlog
   epic-5-retrospective: optional
 

@@ -55,7 +55,8 @@ export function generateButtonModel(
   estimate: EstimateResult,
   view: BalanceView | null,
 ): GenerateButtonModel {
-  // Unpriced model (video rows today): disabled, no cost segment.
+  // Unpriced model (unmatched-SKU video rows remain possible — the closed
+  // tolerance): disabled, no cost segment.
   if (estimate.kind === "unpriced") {
     return { disabled: true, label: "Prix indisponible", mono: null, warning: false };
   }
