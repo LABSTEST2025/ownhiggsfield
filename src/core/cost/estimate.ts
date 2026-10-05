@@ -35,13 +35,14 @@ export interface FrozenEstimate {
 }
 
 /**
- * Effective output count: a positive integer `output_count` multiplies the
- * per-output price; anything else (missing, non-integer, or < 1 — the schema
- * validator bounds the chip but the estimator never trusts its caller) falls
- * back to a single output, never a zero or negative estimate.
+ * Effective output count: a positive integer `n` (OpenRouter /images contract)
+ * or `output_count` (WaveSpeed) multiplies the per-output price; anything else
+ * (missing, non-integer, or < 1 — the schema validator bounds the chip but the
+ * estimator never trusts its caller) falls back to a single output, never a
+ * zero or negative estimate.
  */
 function outputCount(params: Record<string, unknown>): number {
-  const raw = params["output_count"];
+  const raw = params["n"] ?? params["output_count"];
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : 1;
 }
 

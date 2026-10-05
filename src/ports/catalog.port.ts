@@ -98,7 +98,9 @@ export interface CatalogStore {
 export type ParameterField =
   | { id: "ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "duration"; label: string; kind: "select"; options: readonly string[]; default: string }
-  | { id: "output_count"; label: string; kind: "number"; min: number; max: number; default: number };
+  | { id: "output_count"; label: string; kind: "number"; min: number; max: number; default: number }
+  | { id: "aspect_ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
+  | { id: "n"; label: string; kind: "number"; min: number; max: number; default: number };
 
 /** A model's parameter schema — adapter-exported, closed, serializable. */
 export interface ParameterSchema {

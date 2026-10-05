@@ -97,9 +97,21 @@ const VIDEO_STATUS: Record<string, ProviderStatus> = {
  * → provider_error (retryable), or content_refused when the bounded message
  * matches the core moderation markers.
  */
-export async function openRouterFetch(url: string, init: RequestInit): Promise<Response> {
+/** Default network timeout — balance reads, model syncs, polls. */
+const FETCH_TIMEOUT_MS = 10_000;
+/** POST /api/v1/images is SYNCHRONOUS — generation completes inside the POST
+ *  (measured live 2026-10-04: >10 s with gemini image models, so the default
+ *  10 s budget classified a healthy submit as `timeout`). Still far under the
+ *  generation queue's 40 min job expiry. */
+const IMAGE_SUBMIT_TIMEOUT_MS = 120_000;
+
+export async function openRouterFetch(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     if (isTimeoutLikeError(error)) {
       throw providerError({ code: "timeout", provider: CATALOG_ID });
@@ -251,11 +263,19 @@ async function fetchGenerationMetadata(
 }
 
 async function submitImage(request: GenerationRequest, key: string): Promise<string> {
-  const response = await openRouterFetch(`${API_BASE}/images`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify(request.params),
-  });
+  const response = await openRouterFetch(
+    `${API_BASE}/images`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      // The /images contract needs model + prompt at transport level — composed
+      // here from the request fields (never caller-baked into params; verified
+      // live 2026-10-04: a params-only body fails OpenRouter's Zod validation
+      // with `path: ["model"]`).
+      body: JSON.stringify({ ...request.params, model: request.providerModelId, prompt: request.prompt }),
+    },
+    IMAGE_SUBMIT_TIMEOUT_MS,
+  );
   await assertOpenRouterOk(response);
   const body = await openRouterJson<OpenRouterImagesResponse>(response);
 

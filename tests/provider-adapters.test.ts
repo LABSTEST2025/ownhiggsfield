@@ -115,7 +115,7 @@ describe("openrouter adapter (key-test primitive)", () => {
     void (createOpenRouterAdapter() satisfies ProviderPort);
     void (createOpenRouterLlmAdapter() satisfies LlmPort);
     // Identical DTO instantiations from the single port definition.
-    const request: GenerationRequest = { kind: "image", providerModelId: "openrouter/test-model", params: {} };
+    const request: GenerationRequest = { kind: "image", providerModelId: "openrouter/test-model", prompt: "un chat (fixture)", params: {} };
     const pollResult: ProviderPollResult = { status: "completed", outputs: { outputs: [] }, usageCost: null };
     const usage: UsageCostReport = { costMicroUsd: microsFromUsd(0.5), rawCostUsd: 0.5, isByok: null };
     const billing: BillingRecord = { taskId: "t", recordedAt: "2026-10-01", costMicroUsd: usage.costMicroUsd, rawCostUsd: 0.5 };
@@ -194,7 +194,7 @@ describe("wavespeed adapter (key-test primitive)", () => {
     // Compile-time pin: the adapter satisfies the port exactly as written.
     void (createWaveSpeedAdapter() satisfies ProviderPort);
     // Identical DTO instantiations from the single port definition.
-    const request: GenerationRequest = { kind: "image", providerModelId: "wavespeed-ai/z-image/turbo", params: {} };
+    const request: GenerationRequest = { kind: "image", providerModelId: "wavespeed-ai/z-image/turbo", prompt: "un chat (fixture)", params: {} };
     const pollResult: ProviderPollResult = { status: "completed", outputs: { outputs: [] }, usageCost: null };
     const report: BalanceReport = { balanceMicroUsd: null };
     const billing: BillingRecord = { taskId: "t", recordedAt: "2026-10-01", costMicroUsd: null, rawCostUsd: null };

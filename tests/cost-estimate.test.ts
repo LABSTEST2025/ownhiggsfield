@@ -37,6 +37,13 @@ describe("estimateGeneration (Story 2.3 — the AD-5 sole estimator)", () => {
     });
   });
 
+  it("reads the OpenRouter n field first (documented /images contract), output_count as the WaveSpeed fallback", () => {
+    expect(estimateGeneration(PRICED_MODEL, { aspect_ratio: "1:1", n: 2 })).toEqual({
+      kind: "priced",
+      micros: microUsd(20_000),
+    });
+  });
+
   it("falls back to a single output when output_count is missing", () => {
     expect(estimateGeneration(PRICED_MODEL, { ratio: "1:1" })).toEqual({
       kind: "priced",

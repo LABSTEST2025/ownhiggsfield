@@ -134,23 +134,23 @@ describe("openrouter catalog fetch (Story 2.2)", () => {
 });
 
 describe("openrouter parameter schema (AD-10 authority, conservative)", () => {
-  it("exports a closed image schema (ratio select + output count) for any model id", () => {
+  it("exports a closed image schema (aspect_ratio select + n count, documented /images contract) for any model id", () => {
     const schema = getOpenRouterParameterSchema("openrouter/z-image-fixture");
     expect(schema).not.toBeNull();
     expect(schema!.fields).toEqual([
       {
-        id: "ratio",
-        label: "Ratio",
+        id: "aspect_ratio",
+        label: "Format",
         kind: "select",
         options: ["1:1", "4:3", "3:4", "16:9", "9:16"],
         default: "1:1",
       },
       {
-        id: "output_count",
+        id: "n",
         label: "Nombre d'images",
         kind: "number",
         min: 1,
-        max: 4,
+        max: 1,
         default: 1,
       },
     ]);

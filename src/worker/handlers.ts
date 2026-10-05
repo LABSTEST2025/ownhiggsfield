@@ -595,7 +595,7 @@ export function createGenerationHandler(deps: GenerationHandlerDeps): Generation
           let taskId: string;
           try {
             taskId = await getProviderPort(row.provider).submit(
-              { kind: row.kind, providerModelId: row.providerModelId, params: row.params },
+              { kind: row.kind, providerModelId: row.providerModelId, prompt: row.prompt, params: row.params },
               key,
             );
           } catch (error) {

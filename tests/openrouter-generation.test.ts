@@ -75,7 +75,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     ]);
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "image", providerModelId: "openrouter/test-image-model", params: { prompt: "un chat (fixture)" } },
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
       OPENROUTER_KEY,
     );
     expect(taskId).toBe("fixture-generation-id");
@@ -83,7 +83,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(IMAGES_URL);
     expect(init.method).toBe("POST");
-    expect(init.body).toBe(JSON.stringify({ prompt: "un chat (fixture)" }));
+    expect(init.body).toBe(JSON.stringify({ model: "openrouter/test-image-model", prompt: "un chat (fixture)" }));
 
     // Sync result handed to poll through the in-process map (same invocation).
     const result = await adapter.poll(taskId, OPENROUTER_KEY);
@@ -104,7 +104,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     ]);
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "image", providerModelId: "openrouter/test-image-model", params: {} },
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
       OPENROUTER_KEY,
     );
     expect(taskId).toBe("fixture-generation-id");
@@ -121,7 +121,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     }));
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "image", providerModelId: "openrouter/test-image-model", params: {} },
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
       OPENROUTER_KEY,
     );
     expect(taskId.startsWith("orimg-")).toBe(true);
@@ -140,7 +140,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     ]);
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "image", providerModelId: "openrouter/test-image-model", params: {} },
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
       OPENROUTER_KEY,
     );
     expect(taskId).toBe("fixture-generation-id");
@@ -156,7 +156,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     }));
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "image", providerModelId: "openrouter/test-image-model", params: {} },
+      { kind: "image", providerModelId: "openrouter/test-image-model", prompt: "un chat (fixture)", params: {} },
       OPENROUTER_KEY,
     );
     const result = await adapter.poll(taskId, OPENROUTER_KEY);
@@ -168,7 +168,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
 
   it("error classification: 401 → key_invalid, 402 → insufficient_balance (money state, not a key problem), 500 → provider_error, timeout → timeout, network → network_error", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
-    const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
+    const request: GenerationRequest = { kind: "image", providerModelId: "m", prompt: "un chat (fixture)", params: {} };
     const adapter = createOpenRouterAdapter();
 
     stubFetch(401, JSON.stringify({ error: { message: "Invalid key (fixture)", code: 401 } }));
@@ -196,7 +196,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
 
   it("moderation-marker message → content_refused (AC copy, bounded message, no raw body); marker miss stays provider_error", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
-    const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
+    const request: GenerationRequest = { kind: "image", providerModelId: "m", prompt: "un chat (fixture)", params: {} };
     const adapter = createOpenRouterAdapter();
 
     stubFetch(400, JSON.stringify({ error: { message: "Input flagged by our moderation system (fixture)", code: 400 } }));
@@ -213,7 +213,7 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
 
   it("a 5xx body containing a moderation marker stays retryable provider_error; a refusal in a NON-JSON body is classified over the bounded raw text", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
-    const request: GenerationRequest = { kind: "image", providerModelId: "m", params: {} };
+    const request: GenerationRequest = { kind: "image", providerModelId: "m", prompt: "un chat (fixture)", params: {} };
     const adapter = createOpenRouterAdapter();
 
     // 5xx + marker → server problem, never a refusal verdict.
@@ -238,7 +238,7 @@ describe("openrouter adapter — video submit/poll (closed status vocabulary)", 
     const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
     const adapter = createOpenRouterAdapter();
     const taskId = await adapter.submit(
-      { kind: "video", providerModelId: "openrouter/test-video-model", params: { prompt: "vague (fixture)" } },
+      { kind: "video", providerModelId: "openrouter/test-video-model", prompt: "vague (fixture)", params: { prompt: "vague (fixture)" } },
       OPENROUTER_KEY,
     );
     expect(taskId).toBe("fixture-video-id");
@@ -333,7 +333,7 @@ describe("openrouter adapter — malformed success responses (contract anomalies
     stubFetch(200, "<html>");
     const adapter = createOpenRouterAdapter();
     await expect(
-      adapter.submit({ kind: "image", providerModelId: "m", params: {} }, OPENROUTER_KEY),
+      adapter.submit({ kind: "image", providerModelId: "m", prompt: "un chat (fixture)", params: {} }, OPENROUTER_KEY),
     ).rejects.toMatchObject({ code: "provider_error", retryable: true });
   });
 

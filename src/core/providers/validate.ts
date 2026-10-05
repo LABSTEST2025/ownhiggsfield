@@ -13,7 +13,7 @@
 import type { ParameterField, ParameterSchema } from "../../ports/catalog.port";
 
 export interface ParameterError {
-  /** The offending field id ("ratio", "duration", "output_count"). */
+  /** The offending field id ("ratio", "duration", "output_count", "aspect_ratio", "n"). */
   parameter: string;
   message: string;
 }

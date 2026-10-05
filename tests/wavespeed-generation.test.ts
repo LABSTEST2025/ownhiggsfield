@@ -40,6 +40,7 @@ function imageRequest(): GenerationRequest {
   return {
     kind: "image",
     providerModelId: "wavespeed-ai/z-image/turbo",
+    prompt: "un chat (fixture)",
     params: { prompt: "un chat (fixture)" },
   };
 }

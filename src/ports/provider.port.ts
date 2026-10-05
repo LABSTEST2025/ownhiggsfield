@@ -29,6 +29,9 @@ export interface GenerationRequest {
   kind: GenerationKind;
   /** Provider-side model path/id as synced by the catalog (Story 2.2). */
   providerModelId: string;
+  /** The operator prompt — composed into the transport body by each adapter
+   *  (adapters own their request shape; core never bakes provider keys). */
+  prompt: string;
   /** Neutral parameter container — never validated here (adapter schemas are Story 2.2). */
   params: Record<string, unknown>;
 }

@@ -3,12 +3,17 @@
  * authority for OpenRouter models, exported from the adapter and reached
  * through the `ProviderModule` registry value. Catalog rows never validate.
  *
- * Conservative by necessity (documented To-verify): the models API's
- * `supported_parameters`/`default_parameters` are chat-oriented (verified
- * 2026-10-03) and do NOT enumerate the /images parameter surface — so the
- * schema pins only the safe common core: ratio options + output count.
- * It must be verified against live /images behavior before Story 2.3 prices
- * per-output counts.
+ * Field ids follow OpenRouter's documented /images contract (model llms.txt
+ * + live GET /api/v1/images/models, 2026-10-04): `aspect_ratio` and `n` —
+ * NOT the WaveSpeed-style `ratio`/`output_count` the first conservative draft
+ * used; OpenRouter's Zod validation rejects unknown/renamed keys.
+ *
+ * Conservative by necessity (documented To-verify): the per-model surfaces
+ * (`supported_parameters` from /images/models — exact enums, n bounds 1…10,
+ * resolution tiers) vary by model and are NOT wired into the sync yet. The
+ * schema pins only the safe common core: n=1 (accepted by EVERY image model;
+ * single-image providers reject n > 1) and the five near-universal ratios.
+ * Per-model discovery from /images/models is the follow-up that widens this.
  */
 import type { ParameterSchema } from "../../ports/catalog.port";
 
@@ -20,18 +25,18 @@ import type { ParameterSchema } from "../../ports/catalog.port";
 const CONSERVATIVE_IMAGE_SCHEMA: ParameterSchema = {
   fields: [
     {
-      id: "ratio",
-      label: "Ratio",
+      id: "aspect_ratio",
+      label: "Format",
       kind: "select",
       options: ["1:1", "4:3", "3:4", "16:9", "9:16"],
       default: "1:1",
     },
     {
-      id: "output_count",
+      id: "n",
       label: "Nombre d'images",
       kind: "number",
       min: 1,
-      max: 4,
+      max: 1,
       default: 1,
     },
   ],
