@@ -117,6 +117,7 @@ function registerPorts() {
   });
   registerStorage({
     async deleteObject() {},
+    async get() { return null; },
     async put() {
       throw new Error("not used");
     },

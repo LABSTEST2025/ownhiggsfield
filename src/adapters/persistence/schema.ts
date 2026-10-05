@@ -18,6 +18,7 @@ import { desc, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  customType,
   doublePrecision,
   index,
   jsonb,
@@ -178,6 +179,28 @@ export const providerModels = pgTable(
     ),
   }),
 );
+
+/**
+ * Storage objects (Postgres storage backend — dev/small-scale): every stored
+ * output or reference byte lives here as `bytea`. The key is the SAME object
+ * key convention the bucket backend uses (`generations/{userId}/{id}/…`,
+ * `references/{userId}/{id}/{slot}.{ext}`) — the two StoragePort backends are
+ * key-compatible; only URL minting differs (app-routed presign vs bucket
+ * presign). A future Scaleway migration copies rows verbatim.
+ */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
+
+export const storageObjects = pgTable("storage_objects", {
+  key: text("key").primaryKey(),
+  contentType: text("content_type").notNull(),
+  bytes: bytea("bytes").notNull(),
+  sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * One-level projects (Story 3.6, FR-13): operator-owned named rows — folders

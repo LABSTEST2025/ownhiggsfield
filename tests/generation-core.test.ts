@@ -359,6 +359,7 @@ function makeStorage() {
     async deleteObject(key) {
       deletes.push(key);
     },
+    async get() { return null; },
     async signedGetUrl(key) {
       return `https://signed/${key}`;
     },
@@ -799,6 +800,7 @@ describe("listGenerationViews filters (Story 3.5)", () => {
         throw new Error("not used");
       },
       async deleteObject() {},
+      async get() { return null; },
       signedGetUrl: mintSpy as unknown as StoragePort["signedGetUrl"],
     });
     const port = makeGenerationsPort();
@@ -1464,6 +1466,7 @@ describe("getGenerationReusePrefill / getGenerationReferencePrefill (Story 3.4)"
         throw new Error("not used");
       },
       async deleteObject() {},
+      async get() { return null; },
       async signedGetUrl(key: string) {
         return signed(key);
       },
@@ -1853,6 +1856,7 @@ describe("deleteGeneration (Story 3.7)", () => {
       async deleteObject() {
         throw new Error("bucket down");
       },
+      async get() { return null; },
       async signedGetUrl() {
         return "https://signed/unused";
       },

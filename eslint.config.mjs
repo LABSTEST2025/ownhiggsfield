@@ -293,12 +293,15 @@ const eslintConfig = [
     // exceptions (glob brackets escaped — they are character classes in
     // eslint globs). Story 3.3 adds the [id]/download route to the same
     // exceptions (auth + persistence only — no providers register needed:
-    // the download read resolves no parameter schema). Mirrored by the
-    // CALLER_EXCEPTIONS in tests/architecture.test.ts.
+    // the download read resolves no parameter schema). The Postgres storage
+    // backend adds the /api/storage serving route to the same exceptions
+    // (persistence only — same two-module shape, no providers register).
+    // Mirrored by the CALLER_EXCEPTIONS in tests/architecture.test.ts.
     files: [
       "src/app/api/generations/route.ts",
       "src/app/api/generations/\\[id\\]/route.ts",
       "src/app/api/generations/\\[id\\]/download/route.ts",
+      "src/app/api/storage/route.ts",
       "src/app/actions/generations.ts",
     ],
     rules: {

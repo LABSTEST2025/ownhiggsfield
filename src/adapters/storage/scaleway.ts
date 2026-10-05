@@ -14,7 +14,7 @@ import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } fro
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { requireEnv } from "../../core/shared/env";
-import type { StoragePort } from "../../ports/storage.port";
+import type { StoragePort, StoredObject } from "../../ports/storage.port";
 
 export function createScalewayStorage(): StoragePort {
   let client: S3Client | null = null;
@@ -44,6 +44,26 @@ export function createScalewayStorage(): StoragePort {
         new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType }),
       );
       return { bytes: body.byteLength };
+    },
+
+    async get(key: string): Promise<StoredObject | null> {
+      const { client, bucket } = getClient();
+      // GET-only surface (AD-9): the read port serves the Postgres-backend
+      // /api/storage route; for the bucket backend it exists for port parity.
+      try {
+        const data = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+        if (data.Body === undefined) return null;
+        return {
+          contentType: typeof data.ContentType === "string" ? data.ContentType : "application/octet-stream",
+          bytes: new Uint8Array(await data.Body.transformToByteArray()),
+        };
+      } catch (error) {
+        // A missing key surfaces as an SDK NoSuchKey error — the port maps it
+        // to null (unknown object), any other failure rejects.
+        const name = (error as { name?: unknown }).name;
+        if (name === "NoSuchKey" || name === "NotFound") return null;
+        throw error;
+      }
     },
 
     async deleteObject(key: string): Promise<void> {

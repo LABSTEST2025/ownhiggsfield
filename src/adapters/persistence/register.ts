@@ -20,6 +20,7 @@ import { registerCatalogStore } from "../../core/providers/catalog-registry";
 import { registerStorage } from "../../core/storage/registry";
 
 import { createPgBossQueue } from "../queue/pg-boss-queue";
+import { createPostgresStorage } from "../storage/postgres";
 import { createScalewayStorage } from "../storage/scaleway";
 import { createDrizzleCatalogStore } from "./catalog-store";
 import { createDrizzleGenerations } from "./generations";
@@ -36,4 +37,13 @@ registerGenerations(createDrizzleGenerations());
 // Story 3.6: the one-level project rows join the same module (still this
 // already-exception module — no new boundary opening).
 registerProjects(createDrizzleProjects());
-registerStorage(createScalewayStorage());
+// Storage backend selection (Postgres storage, dev/small-scale): the bucket
+// backend wins when its env is configured (the prod path, unchanged); the
+// Postgres backend covers the bucket-less dev setup. Key-compatible — the
+// swap touches only this line's decision. Both build lazily (no connection,
+// no credentials at import time).
+registerStorage(
+  process.env.SCALEWAY_S3_BUCKET !== undefined && process.env.SCALEWAY_S3_BUCKET !== ""
+    ? createScalewayStorage()
+    : createPostgresStorage(),
+);

@@ -12,12 +12,25 @@
  * failed delete leaves an orphan on the private bucket — the documented
  * storage residual (references stay orphan-prone too).
  */
+export interface StoredObject {
+  contentType: string;
+  bytes: Uint8Array;
+}
+
 export interface StoragePort {
   /**
    * Stores `body` under `key` with `contentType` in the private bucket and
    * resolves with the stored byte count (the persisted record's `bytes`).
    */
   put(key: string, body: Uint8Array, contentType: string): Promise<{ bytes: number }>;
+
+  /**
+   * Reads ONE stored object (Postgres backend only — the bytes must be
+   * proxied through the app; the bucket backend never needed a read port
+   * because a presigned GET serves them directly, but the Postgres-backed
+   * /api/storage route streams through this). Null when the key is unknown.
+   */
+  get(key: string): Promise<StoredObject | null>;
 
   /**
    * Removes the object stored under `key` from the private bucket (Story 3.7

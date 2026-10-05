@@ -76,6 +76,7 @@ describe("GET /api/generations (Story 2.5)", () => {
     const signedGetUrl = vi.fn(async (key: string) => `https://signed/${key}`);
     registerStorage({
       async deleteObject() {},
+      async get() { return null; },
       async put() {
         throw new Error("not used");
       },

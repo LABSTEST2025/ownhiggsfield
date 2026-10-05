@@ -50,6 +50,13 @@
       "when": 1791113414088,
       "tag": "0006_whole_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1791136209000,
+      "tag": "0007_overjoyed_adam_warlock",
+      "breakpoints": true
     }
   ]
 }

@@ -151,6 +151,7 @@ function makeStorage(overrides: Partial<StoragePort> = {}): StoragePort & {
       return { bytes: body.byteLength };
     },
     async deleteObject() {},
+    async get() { return null; },
     async signedGetUrl(key) {
       return `https://signed/${key}`;
     },
@@ -279,7 +280,7 @@ describe("createGenerationHandler", () => {
     await handler(message());
 
     expect(submit).toHaveBeenCalledWith(
-      { kind: "video", providerModelId: "openrouter/test-image", params: { ratio: "1:1" } },
+      { kind: "video", providerModelId: "openrouter/test-image", prompt: "un chat", params: { ratio: "1:1" } },
       FAKE_KEY,
     );
     // Every pending poll touches the row (the stale sweeper's alive contract).

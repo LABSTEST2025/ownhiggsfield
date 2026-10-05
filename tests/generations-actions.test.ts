@@ -76,6 +76,7 @@ function registerHappyPorts() {
   } as never);
   registerStorage({
     async deleteObject() {},
+    async get() { return null; },
     async put(key) {
       return { bytes: key.length };
     },
@@ -204,6 +205,7 @@ describe("generation server actions (Story 2.5)", () => {
     // A storage outage on the reference upload → generic retryable copy.
     registerStorage({
       async deleteObject() {},
+      async get() { return null; },
       async put() {
         throw new Error("bucket down");
       },

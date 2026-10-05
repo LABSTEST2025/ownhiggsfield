@@ -105,6 +105,7 @@ function registerPorts() {
   });
   registerStorage({
     async deleteObject() {},
+    async get() { return null; },
     async put() { throw new Error("not used"); },
     // The signed URL echoes the key — the assertions can pin the minted URL
     // per row (the object key itself never reaches the client, AD-9).

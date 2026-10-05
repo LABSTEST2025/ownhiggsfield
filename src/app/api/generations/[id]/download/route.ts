@@ -42,7 +42,14 @@ export async function GET(
   // Absent query defaults to the first output; anything but plain digits is
   // the same 404 as an out-of-range index — never a 500 (numeric prefixes
   // like "1.5" or "9abc" must not silently select an output).
-  const rawOutput = new URL(request.url).searchParams.get("output") ?? "0";
+  let rawOutput: string;
+  try {
+    rawOutput = new URL(request.url).searchParams.get("output") ?? "0";
+  } catch {
+    // request.url is always parseable in a Next route handler — contained
+    // per the house lint rule; a malformed URL is the same 404.
+    return NextResponse.json({ error: "Génération introuvable." }, { status: 404 });
+  }
   if (!/^\d+$/.test(rawOutput)) {
     return NextResponse.json({ error: "Génération introuvable." }, { status: 404 });
   }
@@ -54,7 +61,11 @@ export async function GET(
     }
     // 302 (not 307): a download navigation must not re-POST anything and the
     // signed URL IS the destination — the disposition rides inside it.
-    return NextResponse.redirect(download.url, 302);
+    // SAFETY: the minted URL may be RELATIVE (the Postgres storage backend
+    // mints app-routed /api/storage URLs) — resolved against this request's
+    // origin; NextResponse.redirect requires an absolute URL. The bucket
+    // backend mints absolute URLs, which this leaves untouched.
+    return NextResponse.redirect(new URL(download.url, request.url), 302);
   } catch (error) {
     if (error instanceof GenerationDownloadMintError) {
       return NextResponse.json({ error: DOWNLOAD_MINT_FAILURE_MESSAGE }, { status: 502 });

@@ -106,6 +106,7 @@ function registerPorts(row: GenerationRow | null, mint: typeof signedGetUrl = si
   });
   registerStorage({
     async deleteObject() {},
+    async get() { return null; },
     async put() {
       throw new Error("not used");
     },
@@ -231,6 +232,18 @@ describe("GET /api/generations/[id]/download (Story 3.3)", () => {
       responseContentType: "video/mp4",
       downloadFilename: "nuit-tokyo-9x16-wavespeed-2026-10-05-seed4821.mp4",
     });
+  });
+
+  it("a RELATIVE minted URL (Postgres storage backend) resolves against the request origin in the 302", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerPorts(DOWNLOAD_ROW, vi.fn(async () => "/api/storage?key=g&exp=1&ct=image/png&sig=s"));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+
+    const response = await callRoute("gen-1", "?output=0");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(
+      "http://localhost/api/storage?key=g&exp=1&ct=image/png&sig=s",
+    );
   });
 
   it("absent output query defaults to the first output", async () => {

@@ -92,6 +92,7 @@ function registerEmptyGenerationPorts() {
   });
   registerStorage({
     async deleteObject() {},
+    async get() { return null; },
     async put() { throw new Error("not used"); },
     async signedGetUrl() { return ""; },
   });

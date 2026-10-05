@@ -92,8 +92,10 @@ const CALLER_EXCEPTIONS: { file: RegExp; allowedSource: RegExp }[] = [
     // Story 3.2 adds the [id] dossier route to the Story 2.5 generation
     // surfaces (same two register modules). Story 3.3 adds the [id]/download
     // route to the same exceptions (auth + persistence only — no providers
-    // register needed: the download read resolves no parameter schema).
-    file: /src[\\/]app[\\/](?:api[\\/](?:keys|generations(?:[\\/]\[id\])?(?:[\\/]download)?)[\\/]route\.ts|actions[\\/](?:keys|generations)\.ts)$/,
+    // register needed: the download read resolves no parameter schema). The
+    // Postgres storage backend adds the /api/storage serving route to the
+    // same exceptions (persistence only).
+    file: /src[\\/]app[\\/](?:api[\\/](?:keys|generations(?:[\\/]\[id\])?(?:[\\/]download)?|storage)[\\/]route\.ts|actions[\\/](?:keys|generations)\.ts)$/,
     allowedSource: /(?:@\/|\.{1,2}\/)adapters\/(?:auth|persistence)\/register$/,
   },
   {
