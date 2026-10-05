@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-02-2026 14:10
-last_updated: 10-02-2026 17:10
+last_updated: 10-05-2026 07:30
 project: ownhiggsfield-pi
 project_key: NOKEY
 tracking_system: file-system
@@ -67,3 +67,25 @@ development_status:
   4-1-table-des-dépenses-par-jour: done
   4-2-breakdowns-par-fournisseur-et-modèle: done
   epic-4-retrospective: optional
+
+  epic-5: backlog
+  5-1-sync-du-catalogue-étendu-surfaces-de-paramètres-par-modèle: backlog
+  5-2-formulaires-de-paramètres-exacts-depuis-le-store: backlog
+  5-3-fix-du-submit-vidéo-contrat-transport-videos: backlog
+  5-4-vidéo-openrouter-de-bout-en-bout-dans-l-ui: backlog
+  5-5-références-image-et-frame-images-au-schéma: backlog
+  epic-5-retrospective: optional
+
+  epic-6: backlog
+  6-1-solde-de-clé-exact-limit_remaining-illimité-compteurs: backlog
+  epic-6-retrospective: optional
+
+  epic-7: backlog
+  7-1-ligne-meta-des-cartes-sans-débordement: backlog
+  7-2-barre-d-actions-de-l-overlay-sans-débordement: backlog
+  epic-7-retrospective: optional
+
+  epic-8: backlog
+  8-1-purge-des-orphans-à-la-suppression: backlog
+  8-2-tests-d-intégration-et-adr-du-backend-stockage: backlog
+  epic-8-retrospective: optional

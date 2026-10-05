@@ -1,0 +1,50 @@
+# Sprint 2 — Enseignements du premier cycle de tests (2026-10-04/05)
+
+Consigne les faits vérifiés en live pendant le premier cycle de tests et le debug qui a suivi. Ces enseignements constituent des **contraintes d'implémentation** pour les stories du sprint 2 — ils doivent être cités dans les critères d'acceptation quand ils s'appliquent.
+
+## Contrats API OpenRouter vérifiés en live
+
+### POST /api/v1/images (sync, vérifié 2026-10-04)
+- Le body de transport exige **`model` (string) et `prompt` (string) au niveau racine** — un body params-only échoue avec la Zod `path: ["model"], received undefined`.
+- La génération est **synchrone** : elle se déroule pendant le POST (mesuré > 10 s avec un modèle image Gemini). Tout timeout réseau court (10 s) classifie un submit sain en `timeout`. Le budget retenu : 120 s (`IMAGE_SUBMIT_TIMEOUT_MS`), très sous l'expiry pg-boss du job de génération (40 min).
+- Réponse : `data[].b64_json` (+ `media_type`), `usage.cost` en USD, `GET /api/v1/generation?id=` expose `is_byok`/`total_cost` pour la réconciliation.
+
+### GET /api/v1/images/models (public, vérifié 2026-10-04)
+- 57 modèles image ; endpoint **public** (fonctionne sans Authorization).
+- `supported_parameters` **par modèle** : enums exacts (`aspect_ratio` jusqu'à 18 valeurs, `resolution` 512→4K selon le modèle), ranges (`n` min 1, max 1→10), `input_references` (0–14), `seed`.
+- Distribution `n.max` : 1 (25 modèles), 6 (18), 10 (9), 4 (1) → **un seul schéma statique ne peut pas servir tous les modèles** (un `n>1` sur un modèle single-image → 400).
+- Distribution des ratios : `1:1` présent sur 54/57 ; les ratios exotiques (9:19.5…) ne sont que sur quelques modèles.
+
+### GET /api/v1/videos/models (existe — contre-info au 2026-10-03)
+- Vérifié par le PO le 2026-10-05 : l'endpoint existe (Veo 3.1 au minimum) et expose par modèle : `supported_aspect_ratios`, `supported_durations` (ex. [5, 8]), `supported_resolutions`, `supported_frame_images` (`first_frame`/`last_frame`), `pricing_skus.generate`, `seed`, `allowed_passthrough_parameters`.
+- La story 2.1 (2026-10-03) avait conclu « aucun modèle vidéo » — conclusion obsolète.
+- ⚠️ **Le contrat de SUBMIT vidéo (`POST /api/v1/videos`) n'a jamais été vérifié live.** Par analogie avec `/images` (même famille d'API), il exige presque certainement `model` + `prompt` au niveau transport — le code actuel envoie `params` seul (bug latent identique au bug image corrigé).
+
+### GET /api/v1/key (vérifié par le PO, 2026-10-05)
+- `data.limit_remaining` (number | null) donne le crédit restant **directement** — null = clé illimitée.
+- Compteurs disponibles : `usage` (all time), `usage_daily/weekly/monthly`, `byok_usage*`, `is_free_tier`.
+- L'implémentation actuelle calcule `limit − usage` et renvoie `null` quand `limit === null` → **une clé non plafonnée n'affiche aucun solde** (le bug constaté en test).
+
+## Correttifs d'infrastructure déjà réalisés pendant le debug (à ne pas refaire)
+
+| Correctif | Emplacement | Note |
+|---|---|---|
+| Body `/images` composé (model+prompt) | `src/adapters/openrouter/adapter.ts` `submitImage` | Vérifié live |
+| `prompt` dans `GenerationRequest` + call site worker | `src/ports/provider.port.ts`, `src/worker/handlers.ts` | |
+| Timeout submit image 120 s | `openRouterFetch(url, init, timeoutMs?)` | Défaut 10 s pour les autres appels |
+| Paramètres renommés `aspect_ratio`/`n` (contrat OpenRouter) | `src/adapters/openrouter/parameters.ts`, `src/ports/catalog.port.ts` | L'estimateur lit `n` puis `output_count` (fallback WaveSpeed) |
+| Stockage Neon Postgres (dev) | `src/adapters/storage/postgres.ts`, table `storage_objects` (migration 0007) | Clés compatibles Scaleway ; sélection backend dans `persistence/register.ts` |
+| Presign HMAC core (mint + verify) | `src/core/storage/presign.ts` | URLs `/api/storage` auto-authentifiées, TTL bucketé demi-TTL (mint déterministe — anti-flicker), dérivé de `BETTER_AUTH_SECRET` |
+| Route de streaming `/api/storage` | `src/app/api/storage/route.ts` | 403 invalide/expiré, 404 inconnu, `Cache-Control: private, max-age=150` |
+| Port `StoragePort.get()` | `src/ports/storage.port.ts` | Les bytes proxifient via l'app (pas d'URL directe possible en backend Postgres) |
+| Redirect téléchargement absolutisé | `src/app/api/generations/[id]/download/route.ts` | `new URL(download.url, request.url)` — supporte mint relatif (Postgres) et absolu (bucket) |
+
+## Bugs UX constatés en test (à corriger dans le sprint 2)
+
+1. **Ligne meta des cartes** (`META_CLASS` dans `generation-grid.tsx`) : 6 éléments flex sans wrap, tous `shrink-0` (montant `ml-auto`, select projet `max-w-36`, chip « Supprimer ») → débordement dès que la carte est étroite. Même problème dans la barre d'actions de l'overlay (« voir »).
+2. **Solde de clé absent** : cause racine ci-dessus (`/key` → `limit_remaining`).
+3. (Résolu en debug, à surveiller) : flicker des images sur le polling 3 s — corrigé par mint déterministe + cache navigateur ; toute nouvelle surface qui re-minte devra respecter la même propriété de stabilité.
+
+## Résilience observée
+
+- Crash worker constaté : `ERR_UNHANDLED_ERROR` pg-boss sur timeout de connexion (Neon) — l'instance PgBoss n'a pas de handler `error` global. Non bloquant ; candidat à une story de résilience ultérieure.
