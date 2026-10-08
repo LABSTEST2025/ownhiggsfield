@@ -69,6 +69,12 @@
  * while that card's assignment is pending). Without them NOTHING renders —
  * the strip stays byte-identical (Story 2.6 pins).
  *
+ * Story 7.1 (UX-DR21) makes the GALLERY card's meta row wrap (`flex-wrap`)
+ * instead of clipping: at the 3-column grid's narrowest card the non-shrinking
+ * cost and the gallery-only controls flow onto a following line, so the cost
+ * stays readable and the actions reachable. The Créer strip keeps the
+ * single-line meta row byte-identical (Story 2.6 pins — NFR-4).
+ *
  * Story 3.7 adds the gallery-only deletion chip (the deferred-control
  * pattern once more): when the host provides `onDelete` AND the card is
  * TERMINAL (completed/failed/cancelled — the core owns the gate), the meta
@@ -103,6 +109,13 @@ const STATE_CLASS = "flex items-center gap-1.5 text-xs text-text-secondary";
 const EXCERPT_CLASS = "text-sm text-text";
 const MODEL_CLASS = "text-xs text-text-secondary";
 const META_CLASS = "flex min-w-0 items-center gap-2 text-xs text-text-tertiary";
+/** Story 7.1 (UX-DR21): the gallery card's meta row WRAPS instead of clipping —
+ *  at the 3-column grid's narrowest card (~380 px) the non-shrinking cost and
+ *  the controls flow onto a following line instead of overflowing, while
+ *  paramsSummary keeps its ellipsis truncation (exact line count depends on
+ *  content length). The Créer strip keeps META_CLASS untouched so its
+ *  rendering stays byte-identical (NFR-4). */
+const GALLERY_META_CLASS = `${META_CLASS} flex-wrap`;
 const MONEY_CLASS = "ml-auto shrink-0 font-mono text-xs text-text";
 const MEDIA_AREA_CLASS = "relative flex justify-center rounded-control bg-raised p-2";
 /** Shared media shape — only the height cap differs per variant (Story 3.1):
@@ -353,7 +366,9 @@ export function GenerationCard({
           onUseAsReference={onUseAsReference}
         />
       )}
-      <div className={META_CLASS}>
+      {/* Story 7.1 (UX-DR21): gallery cards wrap the meta row at narrow
+          widths (never clip the cost); the strip keeps the single-line row. */}
+      <div className={variant === "gallery" ? GALLERY_META_CLASS : META_CLASS}>
         <span className="shrink-0">{view.modelLabel}</span>
         {view.paramsSummary !== "" && <span className="min-w-0 truncate">{view.paramsSummary}</span>}
         {/* ONE money mapping — the view's label, verbatim. */}

@@ -244,6 +244,31 @@ describe("GenerationCard Story 2.6 pins (UX-DR7, review pass 1)", () => {
   });
 });
 
+describe("GenerationCard Story 7.1 pins (UX-DR21 meta-row wrap)", () => {
+  it("the gallery meta row wraps (flex-wrap) so nothing clips; the strip row stays single-line (NFR-4)", () => {
+    const gallery = renderToString(
+      <GenerationCard
+        view={view({ status: "completed" })}
+        variant="gallery"
+        onToggleFavorite={vi.fn()}
+        projects={[]}
+        onAssignProject={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    // THE Story 7.1 wrap pin: the gallery meta row carries flex-wrap so a
+    // narrow 3-column card wraps instead of clipping the cost or controls.
+    expect(gallery).toContain(
+      "flex min-w-0 items-center gap-2 text-xs text-text-tertiary flex-wrap",
+    );
+    // The Créer strip keeps the original single-line meta row — byte-identical
+    // (no wrap anywhere in the strip rendering).
+    const strip = renderToString(<GenerationCard view={view({ status: "completed" })} />);
+    expect(strip).toContain("flex min-w-0 items-center gap-2 text-xs text-text-tertiary");
+    expect(strip).not.toContain("flex-wrap");
+  });
+});
+
 describe("GenerationCancelButton mounted (the cancel wiring, happy-dom)", () => {
   let host: HTMLElement;
   let root: Root | null = null;
