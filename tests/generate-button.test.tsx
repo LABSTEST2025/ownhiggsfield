@@ -39,6 +39,11 @@ const BALANCE_1_00 = { ...BALANCE_12_40, micros: microUsd(LOW_BALANCE_THRESHOLD_
 const NOT_EXPOSED = { state: "not-exposed" as const } as const;
 const UNAVAILABLE = { state: "unavailable" as const } as const;
 const NO_KEY = { state: "no-key" as const } as const;
+const UNLIMITED = {
+  state: "unlimited" as const,
+  provider: "openrouter",
+  label: "OpenRouter principal",
+} as const;
 
 describe("generateButtonModel (the I/O matrix, pure)", () => {
   it("priced model, balance covers the job: enabled « Générer · 0,019 $ », no warning", () => {
@@ -68,8 +73,10 @@ describe("generateButtonModel (the I/O matrix, pure)", () => {
     expect(generateButtonModel(PRICED_019, BALANCE_1_00).warning).toBe(false);
   });
 
-  it("balance not comparable (no-key/not-exposed/unavailable/null): enabled with the estimate only", () => {
-    for (const view of [NO_KEY, NOT_EXPOSED, UNAVAILABLE, null]) {
+  it("balance not comparable (no-key/unlimited/not-exposed/unavailable/null): enabled with the estimate only", () => {
+    // Story 6.1: unlimited joins the not-comparable branch — an unlimited
+    // balance cannot prove an estimate is covered, so it never gates or disables.
+    for (const view of [NO_KEY, UNLIMITED, NOT_EXPOSED, UNAVAILABLE, null]) {
       expect(generateButtonModel(PRICED_019, view)).toEqual({
         disabled: false,
         label: "Générer",
@@ -154,6 +161,14 @@ describe("GenerateButtonDisplay (SSR pins of the rendered matrix)", () => {
     expect(html).not.toContain('disabled=""');
     expect(html).toMatch(/0,019\s\$/);
     expect(html).not.toContain("Solde bas");
+  });
+
+  it("renders the unlimited state enabled with the estimate only (Story 6.1 — never gates, never disables)", () => {
+    const html = render(PRICED_019, UNLIMITED);
+    expect(html).not.toContain('disabled=""');
+    expect(html).toMatch(/0,019\s\$/);
+    expect(html).not.toContain("Solde bas");
+    expect(html).not.toContain("il manque");
   });
 
   it("renders the priced VIDEO row (Story 5.4) enabled with the mono cost", () => {

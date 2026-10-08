@@ -20,9 +20,12 @@ import { startBalanceRefreshLoop } from "@/components/balance-pill";
  * `balanceSnapshotAction` → core `balanceSnapshot` — through the shared,
  * injectable `startBalanceRefreshLoop` (reuse, not duplication; the loop's
  * behaviors are pinned once in tests/balance-pill.test.tsx). Balance not
- * comparable (`no-key` / `not-exposed` / `unavailable` / pre-first-fetch
- * null): no gating possible — the button stays enabled with the estimate
- * only; the Balance pill carries the balance state signal. Low balance
+ * comparable (`no-key` / `unlimited` / `not-exposed` / `unavailable` /
+ * pre-first-fetch null — Story 6.1 adds unlimited: it cannot prove an
+ * estimate is covered, so the button stays enabled with the estimate
+ * only, never gated): no gating possible — the button stays enabled with
+ * the estimate only; the Balance pill carries the balance state signal.
+ * Low balance
  * below the named core threshold `LOW_BALANCE_THRESHOLD_MICRO_USD` (still
  * covering the job): a ⚠ + « Solde bas » warning near the button in
  * status-warning — icon + French label, never color-only — without
@@ -76,7 +79,8 @@ export function generateButtonModel(
       warning: view.micros < LOW_BALANCE_THRESHOLD_MICRO_USD,
     };
   }
-  // Balance not comparable (no-key / not-exposed / unavailable / null): no
+  // Balance not comparable (no-key / unlimited / not-exposed / unavailable /
+  // null — unlimited added by Story 6.1, it never gates an estimate): no
   // gating possible — enabled with the estimate only.
   return { disabled: false, label: "Générer", mono: formatUsd(estimate.micros), warning: false };
 }

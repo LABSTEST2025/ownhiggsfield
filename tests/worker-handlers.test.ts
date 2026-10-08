@@ -171,7 +171,7 @@ describe("test handler (connect-time test, keyId only)", () => {
     registerKeyStore(store);
     const jobs = makeJobs();
     registerJobs(jobs);
-    const getBalance = vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: microUsd(1_000_000) }));
+    const getBalance = vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: microUsd(1_000_000), unlimited: false, usage: null }));
     registerProviderPort({ getBalance });
     const handler = createTestHandler({ masterKey: MASTER_KEY });
 

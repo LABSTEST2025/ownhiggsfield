@@ -84,10 +84,33 @@ export interface ProviderOutputs {
   outputs: ProviderOutput[];
 }
 
+/**
+ * Rolling usage counters carried alongside a balance report (Story 6.1):
+ * all-time spend plus the provider's rolling daily/weekly/monthly figures.
+ * Each field is converted once at the adapter edge (microsFromUsd); a field
+ * the provider response lacks is null — never fabricated as 0. Rendered in
+ * the key panel ONLY (UX-DR23) — never on the pill, generation cards or the
+ * Job strip.
+ */
+export interface UsageCounters {
+  allTime: MicroUsdInt | null;
+  daily: MicroUsdInt | null;
+  weekly: MicroUsdInt | null;
+  monthly: MicroUsdInt | null;
+}
+
 /** What a provider exposes about the connected key's money (AD-2). */
 export interface BalanceReport {
   /** Remaining balance, or null when the provider does not expose one. */
   balanceMicroUsd: MicroUsdInt | null;
+  /**
+   * Story 6.1: true when the key has no credit cap (`limit_remaining: null`
+   * on OpenRouter) — a REQUIRED, explicit flag so an absent field can never
+   * silently re-collapse unlimited into "no balance exposed".
+   */
+  unlimited: boolean;
+  /** Rolling usage counters; null when the provider reports none (WaveSpeed). */
+  usage: UsageCounters | null;
 }
 
 /**

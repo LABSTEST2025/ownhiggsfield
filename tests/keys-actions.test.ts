@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { KeyStore, SafeKeyRecord } from "../src/ports/key-store.port";
 import type { JobsPort } from "../src/ports/jobs.port";
+import { microUsd } from "../src/core/shared/micro-usd";
 
 const SESSION_USER = { id: "user-1", email: "operator@example.fr", name: "Opérateur", emailVerified: true, image: null };
 
@@ -153,6 +154,63 @@ describe("key server actions (Story 1.3)", () => {
     const { balanceSnapshotAction } = await import("../src/app/actions/keys");
 
     await expect(balanceSnapshotAction()).resolves.toMatchObject({
+      ok: false,
+      error: "L'opération a échoué. Réessayez dans un instant.",
+    });
+  });
+
+  it("keyMoneySnapshotAction denies unauthenticated calls with a French message (Story 6.1)", async () => {
+    headersMock.mockResolvedValue(new Headers());
+    registerAuthGateway({ getSessionUser: vi.fn(async () => null), revokeSession: vi.fn() });
+    registerKeyStore(makeStore());
+    registerJobs(jobs);
+    const { keyMoneySnapshotAction } = await import("../src/app/actions/keys");
+
+    await expect(keyMoneySnapshotAction()).resolves.toMatchObject({
+      ok: false,
+      error: "Session expirée. Reconnectez-vous.",
+    });
+    expect(jobs.enqueueKeyBalance).not.toHaveBeenCalled();
+  });
+
+  it("keyMoneySnapshotAction resolves the { keyId, money } envelope when authenticated (Story 6.1)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const activeStore = makeStore();
+    const ACTIVE: SafeKeyRecord = { ...RECORD, status: "active" };
+    activeStore.listForUser = vi.fn(async () => [ACTIVE]);
+    registerKeyStore(activeStore);
+    const usage = { allTime: microUsd(2_500_000), daily: microUsd(800_000), weekly: microUsd(1_900_000), monthly: microUsd(2_500_000) };
+    registerJobs({
+      ...jobs,
+      enqueueKeyBalance: vi.fn(async () => "job-balance-1"),
+      getBalanceJobResult: vi.fn(async () => ({
+        state: "done" as const,
+        output: { kind: "balance" as const, balanceMicroUsd: null, unlimited: true, usage },
+      })),
+    });
+    const { keyMoneySnapshotAction } = await import("../src/app/actions/keys");
+
+    // The result envelope { ok, data } is the panel's only contract — a wrong
+    // shape would leave the money column silently empty with the suite green.
+    await expect(keyMoneySnapshotAction()).resolves.toEqual({
+      ok: true,
+      data: [{ keyId: "key-1", money: { state: "unlimited", usage } }],
+    });
+  });
+
+  it("keyMoneySnapshotAction keeps failures generic and retryable (no internals)", async () => {
+    headersMock.mockResolvedValue(new Headers({ cookie: "better-auth.session_token=abc" }));
+    registerAuthGateway({ getSessionUser: vi.fn(async () => SESSION_USER), revokeSession: vi.fn() });
+    const brokenStore = makeStore();
+    brokenStore.listForUser = vi.fn(async () => {
+      throw new Error("db down");
+    });
+    registerKeyStore(brokenStore);
+    registerJobs(jobs);
+    const { keyMoneySnapshotAction } = await import("../src/app/actions/keys");
+
+    await expect(keyMoneySnapshotAction()).resolves.toMatchObject({
       ok: false,
       error: "L'opération a échoué. Réessayez dans un instant.",
     });

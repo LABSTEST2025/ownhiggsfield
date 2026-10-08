@@ -127,7 +127,7 @@ function makeKeyStore(record: EncryptedKeyRecord | null): KeyStore {
 function makeProviderPort(records: BillingRecord[] | Error): ProviderPort {
   return {
     id: "wavespeed",
-    getBalance: async () => ({ balanceMicroUsd: null }),
+    getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
     submit: async () => "task-x",
     poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
     cancel: async () => {},

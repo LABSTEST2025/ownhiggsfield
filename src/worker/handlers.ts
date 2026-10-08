@@ -231,7 +231,14 @@ export function createBalanceHandler(deps: VaultDeps): BalanceJobHandler {
           try {
             const port = getProviderPort(record.provider);
             const report = await port.getBalance(key);
-            outcome = { kind: "balance", balanceMicroUsd: report.balanceMicroUsd };
+            // Story 6.1 passthrough: unlimited flag + usage counters ride the
+            // same job output — still the ONE balance read path (AD-3/AD-10).
+            outcome = {
+              kind: "balance",
+              balanceMicroUsd: report.balanceMicroUsd,
+              unlimited: report.unlimited,
+              usage: report.usage,
+            };
           } catch (error) {
             if (error instanceof ProviderError) {
               jobLog.warn("Balance read failed — classified provider error", { code: error.code });

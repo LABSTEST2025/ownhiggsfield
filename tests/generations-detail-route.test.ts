@@ -119,7 +119,7 @@ function registerPorts() {
   registerProvider("openrouter", {
     port: {
       id: "openrouter",
-      getBalance: async () => ({ balanceMicroUsd: null }),
+      getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
       submit: async () => "task-1",
       poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
       cancel: async () => {},

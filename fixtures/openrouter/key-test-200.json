@@ -3,6 +3,10 @@
     "label": "nova-fixture-key",
     "limit": 10,
     "usage": 2.5,
+    "limit_remaining": 7.5,
+    "usage_daily": 0.8,
+    "usage_weekly": 1.9,
+    "usage_monthly": 2.5,
     "disabled": false,
     "disabled_reason": null
   }

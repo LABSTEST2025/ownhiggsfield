@@ -20,12 +20,13 @@ import {
   addKey,
   balanceSnapshot,
   deleteKey,
+  keyMoneySnapshots,
   keySnapshot,
   renameKey,
   KeyAccessError,
   KeyValidationError,
 } from "@/core/keys";
-import type { BalanceView, KeySnapshot } from "@/core/keys";
+import type { BalanceView, KeyMoneySnapshot, KeySnapshot } from "@/core/keys";
 import type { SafeKeyRecord } from "@/ports/key-store.port";
 
 const logger = createLogger({ service: "nova-web", bindings: { domain: "keys" } });
@@ -110,6 +111,24 @@ export async function balanceSnapshotAction(): Promise<ActionResult<BalanceView>
     return { ok: true, data: view };
   } catch (error) {
     logger.error("balanceSnapshotAction failed", { error });
+    return { ok: false, error: UNEXPECTED_FAILURE };
+  }
+}
+
+/**
+ * Per-key money read for the Key panel (Story 6.1, AD-8): one `{ keyId,
+ * money }` snapshot per ACTIVE key, through the same core read path as the
+ * pill. Session-guarded, mutation-free; errors stay generic and retryable —
+ * the panel keeps its last known money and retries on the next interval.
+ */
+export async function keyMoneySnapshotAction(): Promise<ActionResult<KeyMoneySnapshot[]>> {
+  const session = await getOptionalSession();
+  if (!session) return { ok: false, error: SESSION_EXPIRED };
+  try {
+    const snapshots = await keyMoneySnapshots(session.id);
+    return { ok: true, data: snapshots };
+  } catch (error) {
+    logger.error("keyMoneySnapshotAction failed", { error });
     return { ok: false, error: UNEXPECTED_FAILURE };
   }
 }

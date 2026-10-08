@@ -8,11 +8,12 @@
  * label, last4 (mono) and status icon+label — never the key in clear; inline
  * rename; delete with confirmation.
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   addKeyAction,
   deleteKeyAction,
+  keyMoneySnapshotAction,
   keysSnapshotAction,
   renameKeyAction,
 } from "@/app/actions/keys";
@@ -20,12 +21,15 @@ import {
   validateKeyInput,
   KeyValidationError,
 } from "@/core/keys";
-import type { KeySnapshot } from "@/core/keys";
+import type { KeyMoneySnapshot, KeyMoneyView, KeySnapshot, UsageCountersView } from "@/core/keys";
+import type { MicroUsdInt } from "@/core/shared/micro-usd";
+import { formatUsd } from "@/core/shared/micro-usd";
 import { getCatalogEntry, PROVIDER_IDS } from "@/core/providers/catalog";
 import type { ProviderId } from "@/core/providers/catalog";
 import { INTERNAL_KEY_FAILURE_MESSAGE, PLAIN_LANGUAGE_ERRORS } from "@/core/errors";
 import type { SafeKeyRecord } from "@/ports/key-store.port";
 
+import { NOT_EXPOSED_TOOLTIP, UNAVAILABLE_TOOLTIP, formatAsOf, startBalanceRefreshLoop } from "./balance-pill";
 import { ToastViewport, useToasts, type ToastKind } from "./toast";
 
 export const POLL_INTERVAL_MS = 1500;
@@ -39,6 +43,130 @@ const STATUS_LABELS: Record<SafeKeyRecord["status"], { label: string; colorClass
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Counters line (Story 6.1, UX-DR23): « Usage : 2,50 $ · jour 0,80 $ /
+ * semaine 1,90 $ / mois 2,50 $ » — mono French figures; a field the provider
+ * response lacks renders « — » (never 0). Null when the provider reports no
+ * counters at all (no line rendered). Rendered in the key panel ONLY.
+ */
+export function usageCountersText(usage: UsageCountersView | null): string | null {
+  if (usage === null) return null;
+  const figure = (micros: MicroUsdInt | null): string => (micros === null ? "—" : formatUsd(micros));
+  return `Usage : ${figure(usage.allTime)} · jour ${figure(usage.daily)} / semaine ${figure(usage.weekly)} / mois ${figure(usage.monthly)}`;
+}
+
+/** What a key row renders for its money segment (Story 6.1). Pure, for unit pins. */
+export interface KeyMoneyRowDisplay {
+  /** Balance text: the French USD amount, « illimité », or « — ». */
+  balanceText: string;
+  /** ⚠ « Solde bas » warning near the balance (never color-only). */
+  lowBalance: boolean;
+  /** True when rendering the last-known balance after a failed read. */
+  stale: boolean;
+  /** As-of timestamp (ms) when stale; null otherwise. */
+  asOfMs: number | null;
+  /** Counters line, or null when the provider reports none. */
+  usageText: string | null;
+  /** Row tooltip (French), or null when nothing needs explaining. */
+  tooltip: string | null;
+}
+
+/**
+ * Per-row money display mapping (Story 6.1): a failed read never blanks a
+ * previously displayed balance — the last known value/unlimited stays
+ * displayed with its as-of timestamp; with no prior known value the plain
+ * unavailable state (« — » + retry tooltip) renders. Not-exposed is the
+ * distinct « — » state with its own tooltip. `formatTime` is injectable (the
+ * as-of formatting is client-only — Intl fr-FR — so tests pin with a fixed
+ * formatter).
+ */
+export function keyMoneyRowDisplay(
+  money: KeyMoneyView | undefined,
+  lastKnown: { view: KeyMoneyView; at: number } | null,
+  formatTime: (timestampMs: number) => string = formatAsOf,
+): KeyMoneyRowDisplay {
+  const effective =
+    (money === undefined || money.state === "unavailable") && lastKnown !== null
+      ? lastKnown.view
+      : money;
+  const stale = effective !== undefined && effective !== money;
+  const asOfMs = stale && lastKnown !== null ? lastKnown.at : null;
+  const asOf = asOfMs === null ? null : formatTime(asOfMs);
+  if (effective === undefined) {
+    // No read has landed yet — quiet placeholder (SSR/first paint).
+    return { balanceText: "—", lowBalance: false, stale: false, asOfMs: null, usageText: null, tooltip: null };
+  }
+  if (effective.state === "not-exposed") {
+    return { balanceText: "—", lowBalance: false, stale, asOfMs, usageText: null, tooltip: NOT_EXPOSED_TOOLTIP };
+  }
+  if (effective.state === "unavailable") {
+    return { balanceText: "—", lowBalance: false, stale: false, asOfMs: null, usageText: null, tooltip: UNAVAILABLE_TOOLTIP };
+  }
+  // Stale tooltip keeps the retry context (review finding): the timestamp
+  // alone would read as a live figure — explain the freeze and the retry.
+  const staleTooltip = asOf === null ? null : `Dernier relevé · à ${asOf} — ${UNAVAILABLE_TOOLTIP}`;
+  if (effective.state === "unlimited") {
+    return {
+      balanceText: "illimité",
+      lowBalance: false,
+      stale,
+      asOfMs,
+      usageText: usageCountersText(effective.usage),
+      tooltip: staleTooltip,
+    };
+  }
+  return {
+    balanceText: formatUsd(effective.micros),
+    lowBalance: effective.lowBalance,
+    stale,
+    asOfMs,
+    usageText: usageCountersText(effective.usage),
+    tooltip: staleTooltip,
+  };
+}
+
+/** Last adopted money value/unlimited per keyId + its client adoption time. */
+type LastKnownMoney = Record<string, { view: KeyMoneyView; at: number }>;
+
+/**
+ * The key panel's money refresh (Story 6.1): the shared refresh-loop driver
+ * (`startBalanceRefreshLoop`, the same single-flight / visibility-gated /
+ * error-keeps-last idiom pinned in tests/balance-pill.test.tsx) over the
+ * per-key money action. Runs on mount + the fixed interval while visible.
+ */
+const KEY_MONEY_REFRESH_INTERVAL_MS = 60_000;
+
+function startKeyMoneyRefreshLoop(options: {
+  onAdopt: (snapshots: KeyMoneySnapshot[]) => void;
+  /** Known keyIds — a failed fetch degrades exactly those rows to unavailable. */
+  knownKeyIds: () => string[];
+  isVisible?: () => boolean;
+  intervalMs?: number;
+}): { stop: () => void } {
+  return startBalanceRefreshLoop<KeyMoneySnapshot[]>({
+    // A fetch-level failure (ok:false / throw — session expiry, action
+    // crash, network) is a READ FAILURE for AC 4: it must decorate the last
+    // known money, not silently present it as live. Degrading the known
+    // rows to the unavailable view routes the failure through the same
+    // staleness path as a server-returned unavailable.
+    fetchView: async () => {
+      try {
+        const result = await keyMoneySnapshotAction();
+        if (result.ok && result.data) return result;
+      } catch {
+        // Fall through to the degraded snapshot.
+      }
+      return {
+        ok: true,
+        data: options.knownKeyIds().map((keyId) => ({ keyId, money: { state: "unavailable" as const } })),
+      };
+    },
+    onAdopt: options.onAdopt,
+    ...(options.isVisible !== undefined ? { isVisible: options.isVisible } : {}),
+    ...(options.intervalMs !== undefined ? { intervalMs: options.intervalMs } : { intervalMs: KEY_MONEY_REFRESH_INTERVAL_MS }),
+  });
 }
 
 /** Terminal outcome of a key poll — the panel maps each kind to a toast. */
@@ -168,6 +296,14 @@ export function KeyPanel({
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Per-key money (Story 6.1): current views + last adopted value/unlimited
+  // per keyId with its client adoption time (AD-10 — client-side only). An
+  // unavailable read decorates the last known money instead of blanking it.
+  const [moneyById, setMoneyById] = useState<Record<string, KeyMoneySnapshot>>({});
+  const [lastKnownMoney, setLastKnownMoney] = useState<LastKnownMoney>({});
+  // Mirror for the refresh loop's failure path (no stale closure): the keyIds
+  // a failed fetch must degrade to the unavailable view.
+  const moneyByIdRef = useRef<Record<string, KeyMoneySnapshot>>({});
   // Per-key polling: overlapping adds each poll their own key (a single-flight
   // guard would silently drop the second key's terminal toast).
   const pollingRef = useRef<Set<string>>(new Set());
@@ -176,6 +312,28 @@ export function KeyPanel({
   const locallyDeletedRef = useRef<Set<string>>(new Set());
 
   const { toasts, push, dismiss } = useToasts();
+
+  useEffect(() => {
+    const loop = startKeyMoneyRefreshLoop({
+      knownKeyIds: () => Object.keys(moneyByIdRef.current),
+      onAdopt: (snapshots) => {
+        const byId = Object.fromEntries(snapshots.map((snapshot) => [snapshot.keyId, snapshot]));
+        moneyByIdRef.current = byId;
+        setMoneyById(byId);
+        const now = Date.now();
+        setLastKnownMoney((current) => {
+          const next = { ...current };
+          for (const snapshot of snapshots) {
+            if (snapshot.money.state === "value" || snapshot.money.state === "unlimited") {
+              next[snapshot.keyId] = { view: snapshot.money, at: now };
+            }
+          }
+          return next;
+        });
+      },
+    });
+    return () => loop.stop();
+  }, []);
 
   const runPoll = useCallback(
     (keyId: string) => {
@@ -368,6 +526,44 @@ export function KeyPanel({
                     {row.last4 !== "" && (
                       <span className="font-mono text-xs text-text-secondary">•••• {row.last4}</span>
                     )}
+
+                    {/* Per-key money segment (Story 6.1, active keys only —
+                        the counters line lives HERE ONLY, never on the pill,
+                        generation cards or the Job strip). */}
+                    {row.status === "active" && (() => {
+                      const display = keyMoneyRowDisplay(
+                        moneyById[row.id]?.money,
+                        lastKnownMoney[row.id] ?? null,
+                      );
+                      const asOf = display.asOfMs === null ? null : formatAsOf(display.asOfMs);
+                      return (
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`font-mono text-xs ${display.lowBalance ? "text-status-warning" : "text-text"}`}
+                            title={display.tooltip ?? undefined}
+                            // Accessible name (pill idiom): the balance and
+                            // its explanation are announced, never hidden
+                            // behind the title attribute alone.
+                            aria-label={
+                              display.tooltip === null
+                                ? display.balanceText
+                                : `${display.balanceText} — ${display.tooltip}`
+                            }
+                          >
+                            {display.balanceText}
+                            {asOf !== null && ` · à ${asOf}`}
+                          </span>
+                          {display.lowBalance && (
+                            <span className="text-xs text-status-warning">
+                              <span aria-hidden="true">⚠</span> Solde bas
+                            </span>
+                          )}
+                          {display.usageText !== null && (
+                            <span className="font-mono text-xs text-text-secondary">{display.usageText}</span>
+                          )}
+                        </span>
+                      );
+                    })()}
 
                     <span className="ml-auto flex items-center gap-1">
                       {renamingId === row.id ? (

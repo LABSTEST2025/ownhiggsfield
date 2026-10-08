@@ -19,6 +19,7 @@ import {
   providerError,
 } from "../../core/errors";
 import { microsFromUsd } from "../../core/shared/micro-usd";
+import type { MicroUsdInt } from "../../core/shared/micro-usd";
 import type {
   BalanceReport,
   BillingRecord,
@@ -44,9 +45,25 @@ type OpenRouterKeyResponse = {
     label?: string;
     limit?: number | null;
     usage?: number | null;
+    /** Story 6.1 (live-verified 2026-10-05): remaining credit AS-IS; null = unlimited. */
+    limit_remaining?: number | null;
+    usage_daily?: number | null;
+    usage_weekly?: number | null;
+    usage_monthly?: number | null;
     disabled?: boolean;
   };
 };
+
+/**
+ * One OpenRouter usage figure → micro-USD, converted exactly once (AD-2).
+ * Absent, non-finite or negative → null — a counter is never fabricated
+ * (never 0 when the provider response lacks it) and a bad figure never
+ * throws past the money path.
+ */
+function counterFromUsd(value: unknown): MicroUsdInt | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return microsFromUsd(value);
+}
 
 /** POST /api/v1/images (synchronous) — pinned by fixtures/openrouter/images-200.json. */
 type OpenRouterImagesResponse = {
@@ -317,12 +334,25 @@ async function getBalance(key: string): Promise<BalanceReport> {
     throw providerError({ code: "key_invalid", provider: CATALOG_ID });
   }
 
-  const limit = body.data?.limit ?? null;
-  const usage = body.data?.usage ?? 0;
-  // Remaining credit: null limit means an uncapped key — no balance to show.
-  const remaining = limit === null ? null : Math.max(limit - usage, 0);
+  // Story 6.1 — `limit_remaining` is read AS-IS (live contract 2026-10-05):
+  // the retired `limit − usage` computation collapsed an uncapped key (null
+  // limit) into "no balance exposed". null → UNLIMITED (a distinct money
+  // state); a finite non-negative figure is the remaining credit converted
+  // exactly once; absent/not-finite/negative → not-exposed upstream.
+  const limitRemaining = body.data?.limit_remaining;
+  const remaining =
+    typeof limitRemaining === "number" && Number.isFinite(limitRemaining) && limitRemaining >= 0
+      ? microsFromUsd(limitRemaining)
+      : null;
   return {
-    balanceMicroUsd: remaining === null ? null : microsFromUsd(remaining),
+    balanceMicroUsd: remaining,
+    unlimited: limitRemaining === null,
+    usage: {
+      allTime: counterFromUsd(body.data?.usage),
+      daily: counterFromUsd(body.data?.usage_daily),
+      weekly: counterFromUsd(body.data?.usage_weekly),
+      monthly: counterFromUsd(body.data?.usage_monthly),
+    },
   };
 }
 

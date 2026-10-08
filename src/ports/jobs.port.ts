@@ -19,6 +19,7 @@
  */
 import type { ProviderErrorCode } from "../core/errors";
 import type { MicroUsdInt } from "../core/shared/micro-usd";
+import type { UsageCounters } from "./provider.port";
 
 export interface KeyIngestMessage {
   jobId: string;
@@ -70,7 +71,18 @@ export type TestJobHandler = (batch: KeyTestMessage[]) => Promise<void>;
  * only in, closed vocabulary out — never key material, never a raw body.
  */
 export type BalanceJobOutput =
-  | { kind: "balance"; balanceMicroUsd: MicroUsdInt | null }
+  | {
+      kind: "balance";
+      balanceMicroUsd: MicroUsdInt | null;
+      /**
+       * Story 6.1: explicit unlimited flag (REQUIRED, not optional) — the
+       * adapters state it, so an absent field can never silently re-collapse
+       * an uncapped key into "no balance exposed".
+       */
+      unlimited: boolean;
+      /** Rolling usage counters (key panel only); null when not reported. */
+      usage: UsageCounters | null;
+    }
   | { kind: "error"; code: ProviderErrorCode }
   | { kind: "deleted" };
 

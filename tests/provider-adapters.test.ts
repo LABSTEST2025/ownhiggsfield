@@ -48,16 +48,78 @@ afterEach(() => {
 });
 
 describe("openrouter adapter (key-test primitive)", () => {
-  it("200 with a capped key → valid, balance = limit − usage in micro-USD (round half-even)", async () => {
+  it("200 with a capped key → the EXACT limit_remaining (7,50 $), never limit − usage (Story 6.1)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const body = await fixture(join("openrouter", "key-test-200.json"));
     const fetchMock = stubFetch(200, body);
     const adapter = createOpenRouterAdapter();
     const report = await adapter.getBalance(OPENROUTER_KEY);
-    // limit 10 − usage 2.5 = 7.5 USD → 7,500,000 micro-USD
+    // limit_remaining 7.5 USD read AS-IS → 7,500,000 micro-USD (the fixture
+    // keeps limit 10 / usage 2.5 — no recomputation may occur on the path).
     expect(report.balanceMicroUsd).toBe(7_500_000);
     expect(microsToUsd(report.balanceMicroUsd!)).toBe(7.5);
+    expect(report.unlimited).toBe(false);
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({ Authorization: `Bearer ${OPENROUTER_KEY}` });
+  });
+
+  it("pins the DIRECT limit_remaining read: balance ≠ limit − usage when they disagree (Story 6.1)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    // limit − usage would give 7.5; limit_remaining is 9 — the read must
+    // carry 9 (the retired computation is gone from the read path).
+    stubFetch(200, JSON.stringify({ data: { label: "nova-fixture-key", limit: 10, usage: 2.5, limit_remaining: 9, disabled: false } }));
+    const adapter = createOpenRouterAdapter();
+    const report = await adapter.getBalance(OPENROUTER_KEY);
+    expect(report.balanceMicroUsd).toBe(9_000_000);
+    expect(report.unlimited).toBe(false);
+  });
+
+  it("200 with limit_remaining: null (uncapped) → unlimited: true, no balance value (new fixture)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(200, await fixture(join("openrouter", "key-balance-unlimited-200.json")));
+    const adapter = createOpenRouterAdapter();
+    const report = await adapter.getBalance(OPENROUTER_KEY);
+    expect(report.balanceMicroUsd).toBe(null);
+    expect(report.unlimited).toBe(true);
+  });
+
+  it("200 without limit_remaining (absent/not-finite/negative) → unlimited: false, null balance (not-exposed upstream)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(200, JSON.stringify({ data: { label: "nova-fixture-key", limit: 10, usage: 2.5, disabled: false } }));
+    const adapter = createOpenRouterAdapter();
+    const absent = await adapter.getBalance(OPENROUTER_KEY);
+    expect(absent.balanceMicroUsd).toBe(null);
+    expect(absent.unlimited).toBe(false);
+
+    stubFetch(200, JSON.stringify({ data: { limit: 10, usage: 2.5, limit_remaining: -1 } }));
+    const negative = await adapter.getBalance(OPENROUTER_KEY);
+    expect(negative.balanceMicroUsd).toBe(null);
+    expect(negative.unlimited).toBe(false);
+  });
+
+  it("200 with limit_remaining: 0 → the real zero value (never absence)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(200, JSON.stringify({ data: { label: "nova-fixture-key", limit_remaining: 0 } }));
+    const adapter = createOpenRouterAdapter();
+    const report = await adapter.getBalance(OPENROUTER_KEY);
+    expect(report.balanceMicroUsd).toBe(0);
+    expect(report.unlimited).toBe(false);
+  });
+
+  it("carries the usage counters converted exactly once; absent fields stay null (never 0)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    stubFetch(200, await fixture(join("openrouter", "key-test-200.json")));
+    const adapter = createOpenRouterAdapter();
+    const report = await adapter.getBalance(OPENROUTER_KEY);
+    expect(report.usage).toEqual({
+      allTime: 2_500_000,
+      daily: 800_000,
+      weekly: 1_900_000,
+      monthly: 2_500_000,
+    });
+
+    stubFetch(200, JSON.stringify({ data: { label: "nova-fixture-key", limit_remaining: 7.5 } }));
+    const bare = await adapter.getBalance(OPENROUTER_KEY);
+    expect(bare.usage).toEqual({ allTime: null, daily: null, weekly: null, monthly: null });
   });
 
   it("401 → classified key_invalid with the French copy, no raw body", async () => {
@@ -132,13 +194,17 @@ describe("openrouter adapter (key-test primitive)", () => {
 });
 
 describe("wavespeed adapter (key-test primitive)", () => {
-  it("200 envelope with a balance → valid, converted once to micro-USD", async () => {
+  it("200 envelope with a balance → valid, converted once to micro-USD, closed Story 6.1 fields", async () => {
     const { createWaveSpeedAdapter } = await import("../src/adapters/wavespeed/adapter");
     stubFetch(200, await fixture(join("wavespeed", "balance-200.json")));
     const adapter = createWaveSpeedAdapter();
     const report = await adapter.getBalance(WAVESPEED_KEY);
     // 42.5 USD → 42,500,000 micro-USD (round half-even)
     expect(report.balanceMicroUsd).toBe(42_500_000);
+    // The closed DTO (Story 6.1) is stated explicitly — WaveSpeed exposes no
+    // uncapped-key state and no usage counters (never fabricated).
+    expect(report.unlimited).toBe(false);
+    expect(report.usage).toBeNull();
   });
 
   it("200 without a balance value → valid, balance null", async () => {
@@ -196,7 +262,7 @@ describe("wavespeed adapter (key-test primitive)", () => {
     // Identical DTO instantiations from the single port definition.
     const request: GenerationRequest = { kind: "image", providerModelId: "wavespeed-ai/z-image/turbo", prompt: "un chat (fixture)", params: {} };
     const pollResult: ProviderPollResult = { status: "completed", outputs: { outputs: [] }, usageCost: null };
-    const report: BalanceReport = { balanceMicroUsd: null };
+    const report: BalanceReport = { balanceMicroUsd: null, unlimited: false, usage: null };
     const billing: BillingRecord = { taskId: "t", recordedAt: "2026-10-01", costMicroUsd: null, rawCostUsd: null };
     expect([request, pollResult, report, billing]).toBeDefined();
   });

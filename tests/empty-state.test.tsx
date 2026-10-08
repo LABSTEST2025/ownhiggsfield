@@ -211,7 +211,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     registerProvider("openrouter", {
       port: {
         id: "openrouter",
-        getBalance: async () => ({ balanceMicroUsd: null }),
+        getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
         submit: async () => "task",
         poll: async () => ({ status: "completed" as const, outputs: { outputs: [] }, usageCost: null }),
         cancel: async () => {},
@@ -355,7 +355,7 @@ describe("Créer first-launch decision (Story 1.5, UX-DR13)", () => {
     registerProvider("openrouter", {
       port: {
         id: "openrouter",
-        getBalance: async () => ({ balanceMicroUsd: null }),
+        getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
         submit: async () => "task",
         poll: async () => ({ status: "completed" as const, outputs: { outputs: [] }, usageCost: null }),
         cancel: async () => {},

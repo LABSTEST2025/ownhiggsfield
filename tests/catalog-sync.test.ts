@@ -53,7 +53,7 @@ function makeModule(overrides: {
 } = {}): ProviderModule {
   const port: ProviderPort = {
     id: "stub",
-    getBalance: async () => ({ balanceMicroUsd: null }),
+    getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
     submit: async () => "task",
     poll: async () => ({ status: "completed", outputs: { outputs: [] }, usageCost: null }),
     cancel: async () => {},

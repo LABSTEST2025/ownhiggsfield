@@ -461,7 +461,7 @@ function registerProviderModule(
   registerProvider("openrouter", {
     port: {
       id: "openrouter",
-      getBalance: async () => ({ balanceMicroUsd: null }),
+      getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
       submit: async () => "task-1",
       poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
       cancel: async () => {},
@@ -2225,7 +2225,7 @@ describe("Story 5.2 — launch/relaunch/vary consume the surface-driven schema",
     registerProvider("openrouter", {
       port: {
         id: "openrouter",
-        getBalance: async () => ({ balanceMicroUsd: null }),
+        getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
         submit: async () => "task-1",
         poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
         cancel: async () => {},
@@ -2261,7 +2261,7 @@ describe("Story 5.2 — the resolve seam's drift tolerance (never a raw throw)",
     registerProvider("openrouter", {
       port: {
         id: "openrouter",
-        getBalance: async () => ({ balanceMicroUsd: null }),
+        getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
         submit: async () => "task-1",
         poll: async () => ({ status: "queued", outputs: { outputs: [] }, usageCost: null }),
         cancel: async () => {},

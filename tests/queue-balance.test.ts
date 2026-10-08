@@ -84,7 +84,21 @@ describe("key-balance queue adapter (Story 1.4)", () => {
   });
 
   it("maps a completed job to done with its output", async () => {
-    const output = { kind: "balance", balanceMicroUsd: 12_400_000 };
+    const output = { kind: "balance", balanceMicroUsd: 12_400_000, unlimited: false, usage: null };
+    bossMocks.getJobById.mockResolvedValue({ id: "job-1", state: "completed", output });
+    const queue = createPgBossQueue();
+
+    await expect(queue.getBalanceJobResult("job-1")).resolves.toEqual({ state: "done", output });
+    expect(bossMocks.getJobById).toHaveBeenCalledWith(KEY_BALANCE_QUEUE, "job-1");
+  });
+
+  it("maps a completed unlimited job (Story 6.1) to done with its output — flag + counters ride pgboss.job.output", async () => {
+    const output = {
+      kind: "balance",
+      balanceMicroUsd: null,
+      unlimited: true,
+      usage: { allTime: 2_500_000, daily: 800_000, weekly: 1_900_000, monthly: 2_500_000 },
+    };
     bossMocks.getJobById.mockResolvedValue({ id: "job-1", state: "completed", output });
     const queue = createPgBossQueue();
 
@@ -113,8 +127,15 @@ describe("key-balance queue adapter (Story 1.4)", () => {
     { label: "undefined output", output: undefined },
     { label: "null output", output: null },
     { label: "unknown kind", output: { kind: "surprise" } },
-    { label: "non-integer micros", output: { kind: "balance", balanceMicroUsd: 12.5 } },
+    { label: "non-integer micros", output: { kind: "balance", balanceMicroUsd: 12.5, unlimited: false, usage: null } },
     { label: "error without a code", output: { kind: "error" } },
+    // Story 6.1: the unlimited flag is REQUIRED on the closed output — a
+    // pre-6.1 output (flag absent) degrades to lost (retryable), never a
+    // silent re-collapse of an uncapped key into "no balance exposed".
+    { label: "missing unlimited flag", output: { kind: "balance", balanceMicroUsd: null, usage: null } },
+    { label: "non-boolean unlimited", output: { kind: "balance", balanceMicroUsd: null, unlimited: "yes", usage: null } },
+    { label: "usage without all fields", output: { kind: "balance", balanceMicroUsd: 1, unlimited: false, usage: { allTime: 1, daily: null } } },
+    { label: "non-integer counter", output: { kind: "balance", balanceMicroUsd: 1, unlimited: false, usage: { allTime: 1.5, daily: null, weekly: null, monthly: null } } },
   ])("maps a completed job with a malformed output ($label) to lost", async ({ output }) => {
     bossMocks.getJobById.mockResolvedValue({ id: "job-1", state: "completed", output });
     const queue = createPgBossQueue();
@@ -123,7 +144,7 @@ describe("key-balance queue adapter (Story 1.4)", () => {
   });
 
   it("registers the balance work handler with batchSize 1 and RETURNS its outcome", async () => {
-    const handler = vi.fn(async () => ({ kind: "balance", balanceMicroUsd: null }) as const);
+    const handler = vi.fn(async () => ({ kind: "balance", balanceMicroUsd: null, unlimited: false, usage: null }) as const);
     await startKeyJobsWorker({
       ingest: vi.fn(async () => {}),
       test: vi.fn(async () => {}),
@@ -139,6 +160,8 @@ describe("key-balance queue adapter (Story 1.4)", () => {
     await expect(workHandler([{ id: "job-1", data: { keyId: "key-1" } }])).resolves.toEqual({
       kind: "balance",
       balanceMicroUsd: null,
+      unlimited: false,
+      usage: null,
     });
     expect(handler).toHaveBeenCalledWith([{ jobId: "job-1", payload: { keyId: "key-1" } }]);
   });

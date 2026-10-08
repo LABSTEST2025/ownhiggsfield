@@ -114,6 +114,10 @@ async function getBalance(key: string): Promise<BalanceReport> {
     // A negative balance (overdraft-style response) must not reach
     // microsFromUsd — it throws on negatives. The key itself is valid.
     balanceMicroUsd: balance === null || balance < 0 ? null : microsFromUsd(balance),
+    // WaveSpeed never reports an uncapped key nor usage counters — the closed
+    // DTO (Story 6.1) is stated explicitly.
+    unlimited: false,
+    usage: null,
   };
 }
 

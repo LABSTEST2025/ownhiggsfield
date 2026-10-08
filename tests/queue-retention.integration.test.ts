@@ -103,12 +103,12 @@ describe.skipIf(!TEST_DATABASE_URL)("pg-boss key queues (integration, TEST_DATAB
         `UPDATE pgboss.job SET state = 'completed', completed_on = now(),
             output = $3::jsonb
           WHERE name = $1 AND data->>'keyId' = $2`,
-        [g!.KEY_BALANCE_QUEUE, keyId, JSON.stringify({ kind: "balance", balanceMicroUsd: 12_400_000 })],
+        [g!.KEY_BALANCE_QUEUE, keyId, JSON.stringify({ kind: "balance", balanceMicroUsd: 12_400_000, unlimited: false, usage: null })],
       );
 
       await expect(g!.queue.getBalanceJobResult(jobId!)).resolves.toEqual({
         state: "done",
-        output: { kind: "balance", balanceMicroUsd: 12_400_000 },
+        output: { kind: "balance", balanceMicroUsd: 12_400_000, unlimited: false, usage: null },
       });
 
       // The result row is swept by the 30 s retention (5 s maintenance) —

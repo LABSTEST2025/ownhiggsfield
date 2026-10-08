@@ -42,6 +42,7 @@ import type {
   KeyTestMessage,
   TestJobHandler,
 } from "../../ports/jobs.port";
+import type { UsageCounters } from "../../ports/provider.port";
 
 import { getPool } from "../persistence/db";
 
@@ -307,12 +308,29 @@ function isBalanceJobOutput(value: unknown): value is BalanceJobOutput {
   const kind = (value as { kind?: unknown }).kind;
   if (kind === "balance") {
     const micros = (value as { balanceMicroUsd?: unknown }).balanceMicroUsd;
-    return micros === null || (typeof micros === "number" && Number.isInteger(micros));
+    if (!(micros === null || (typeof micros === "number" && Number.isInteger(micros)))) return false;
+    // Story 6.1: the unlimited flag is REQUIRED on the closed output — a
+    // pre-6.1 output (flag absent) degrades to `lost` (retryable) instead of
+    // silently re-collapsing an uncapped key into "no balance exposed".
+    if (typeof (value as { unlimited?: unknown }).unlimited !== "boolean") return false;
+    const usage = (value as { usage?: unknown }).usage;
+    return usage === null || isUsageCounters(usage);
   }
   if (kind === "error") {
     return typeof (value as { code?: unknown }).code === "string";
   }
   return kind === "deleted";
+}
+
+/** Runtime shape guard for the Story 6.1 usage counters (each field null or an integer micro-USD count). */
+function isUsageCounters(value: unknown): value is UsageCounters {
+  if (typeof value !== "object" || value === null) return false;
+  const counters = value as Record<string, unknown>;
+  // A missing key reads as undefined, which fails the predicate — the guard
+  // still requires all four fields to be present (null or integer micros).
+  return [counters.allTime, counters.daily, counters.weekly, counters.monthly].every(
+    (field) => field === null || (typeof field === "number" && Number.isInteger(field)),
+  );
 }
 
 /**

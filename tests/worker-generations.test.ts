@@ -164,7 +164,7 @@ function registerFakeProvider(scripted: Partial<ProviderPort>) {
   registerProvider("openrouter", {
     port: {
       id: "openrouter",
-      getBalance: async () => ({ balanceMicroUsd: null }),
+      getBalance: async () => ({ balanceMicroUsd: null, unlimited: false, usage: null }),
       submit: async () => "task-1",
       poll: async (): Promise<ProviderPollResult> => ({
         status: "queued",

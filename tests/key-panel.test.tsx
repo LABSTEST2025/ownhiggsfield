@@ -21,10 +21,13 @@ vi.mock("../src/app/actions/keys", () => ({
   renameKeyAction: vi.fn(),
   deleteKeyAction: vi.fn(),
   keysSnapshotAction: vi.fn(),
+  keyMoneySnapshotAction: vi.fn(async () => ({ ok: true, data: [] })),
 }));
 
-const { KeyPanel } = await import("../src/components/key-panel");
+const { KeyPanel, usageCountersText, keyMoneyRowDisplay } = await import("../src/components/key-panel");
 const { ToastViewport } = await import("../src/components/toast");
+const { microUsd } = await import("../src/core/shared/micro-usd");
+const { NOT_EXPOSED_TOOLTIP, UNAVAILABLE_TOOLTIP } = await import("../src/components/balance-pill");
 
 const ACTIVE_KEY: SafeKeyRecord = {
   id: "key-1",
@@ -82,6 +85,135 @@ describe("KeyPanel (Story 1.3)", () => {
   it("shows the French empty state when no key is connected", () => {
     const html = renderToString(<KeyPanel initialKeys={[]} />);
     expect(html).toContain("Aucune clé connectée");
+  });
+
+  it("renders the money placeholder segment on active rows only (Story 6.1 — the client refines it)", () => {
+    const html = renderToString(<KeyPanel initialKeys={[ACTIVE_KEY, PENDING_KEY]} />);
+    // The active row carries the money segment with the quiet « — "
+    // placeholder (no read has landed at SSR time); the pending row gets
+    // none (no valid key material).
+    const activeRow = html.slice(html.indexOf(ACTIVE_KEY.label));
+    expect(activeRow).toContain(">—</span>");
+    const pendingRow = html.slice(html.indexOf(PENDING_KEY.label), html.indexOf(ACTIVE_KEY.label));
+    expect(pendingRow).not.toContain(">—</span>");
+  });
+});
+
+describe("usageCountersText (Story 6.1 — key panel ONLY)", () => {
+  it("formats the full counters line in mono French (« Usage : 2,50 $ · jour 0,80 $ / semaine 1,90 $ / mois 2,50 $ »)", () => {
+    expect(
+      usageCountersText({
+        allTime: microUsd(2_500_000),
+        daily: microUsd(800_000),
+        weekly: microUsd(1_900_000),
+        monthly: microUsd(2_500_000),
+      }),
+    ).toBe("Usage : 2,50\u00A0$ · jour 0,80\u00A0$ / semaine 1,90\u00A0$ / mois 2,50\u00A0$");
+  });
+
+  it("renders « — » for absent fields (never a fabricated 0)", () => {
+    expect(usageCountersText({ allTime: null, daily: microUsd(800_000), weekly: null, monthly: null })).toBe(
+      "Usage : — · jour 0,80\u00A0$ / semaine — / mois —",
+    );
+  });
+
+  it("returns null when the provider reports no counters at all (no line rendered)", () => {
+    expect(usageCountersText(null)).toBeNull();
+  });
+});
+
+describe("keyMoneyRowDisplay (Story 6.1 — per-row money mapping)", () => {
+  const FIXED_TIME = (ms: number): string => `T+${ms}`;
+  const VALUE_MONEY = {
+    state: "value" as const,
+    micros: microUsd(12_400_000),
+    lowBalance: false,
+    usage: null,
+  };
+  const USAGE = {
+    allTime: microUsd(2_500_000),
+    daily: microUsd(800_000),
+    weekly: microUsd(1_900_000),
+    monthly: microUsd(2_500_000),
+  };
+
+  it("maps a value view: exact French balance, counters line, no staleness", () => {
+    expect(keyMoneyRowDisplay({ ...VALUE_MONEY, usage: USAGE }, null)).toEqual({
+      balanceText: "12,40\u00A0$",
+      lowBalance: false,
+      stale: false,
+      asOfMs: null,
+      usageText: "Usage : 2,50\u00A0$ · jour 0,80\u00A0$ / semaine 1,90\u00A0$ / mois 2,50\u00A0$",
+      tooltip: null,
+    });
+  });
+
+  it("flags the low-balance treatment below the threshold (never color-only)", () => {
+    expect(keyMoneyRowDisplay({ ...VALUE_MONEY, micros: microUsd(950_000), lowBalance: true }, null)).toMatchObject({
+      balanceText: "0,95\u00A0$",
+      lowBalance: true,
+    });
+  });
+
+  it("maps unlimited: « illimité » + its counters (Story 6.1 — never empty, never « 0 »)", () => {
+    expect(keyMoneyRowDisplay({ state: "unlimited", usage: USAGE }, null)).toEqual({
+      balanceText: "illimité",
+      lowBalance: false,
+      stale: false,
+      asOfMs: null,
+      usageText: "Usage : 2,50\u00A0$ · jour 0,80\u00A0$ / semaine 1,90\u00A0$ / mois 2,50\u00A0$",
+      tooltip: null,
+    });
+  });
+
+  it("maps not-exposed to the distinct « — » state with its own tooltip", () => {
+    expect(keyMoneyRowDisplay({ state: "not-exposed" }, null)).toEqual({
+      balanceText: "—",
+      lowBalance: false,
+      stale: false,
+      asOfMs: null,
+      usageText: null,
+      tooltip: NOT_EXPOSED_TOOLTIP,
+    });
+  });
+
+  it("maps unavailable without a prior known value to the plain unavailable state", () => {
+    expect(keyMoneyRowDisplay({ state: "unavailable" }, null)).toEqual({
+      balanceText: "—",
+      lowBalance: false,
+      stale: false,
+      asOfMs: null,
+      usageText: null,
+      tooltip: UNAVAILABLE_TOOLTIP,
+    });
+  });
+
+  it("an unavailable read keeps the LAST KNOWN value displayed with its as-of timestamp (never blanked)", () => {
+    const state = keyMoneyRowDisplay({ state: "unavailable" }, { view: VALUE_MONEY, at: 1_760_000_000_000 }, FIXED_TIME);
+    expect(state).toEqual({
+      balanceText: "12,40\u00A0$",
+      lowBalance: false,
+      stale: true,
+      asOfMs: 1_760_000_000_000,
+      usageText: null,
+      tooltip: `Dernier relevé · à ${FIXED_TIME(1_760_000_000_000)} — ${UNAVAILABLE_TOOLTIP}`,
+    });
+  });
+
+  it("an unavailable read keeps the LAST KNOWN « illimité » too", () => {
+    const state = keyMoneyRowDisplay({ state: "unavailable" }, { view: { state: "unlimited", usage: null }, at: 42 }, FIXED_TIME);
+    expect(state).toMatchObject({ balanceText: "illimité", stale: true, asOfMs: 42 });
+  });
+
+  it("a not-yet-landed read is a quiet placeholder (no tooltip, no staleness)", () => {
+    expect(keyMoneyRowDisplay(undefined, null)).toEqual({
+      balanceText: "—",
+      lowBalance: false,
+      stale: false,
+      asOfMs: null,
+      usageText: null,
+      tooltip: null,
+    });
   });
 });
 

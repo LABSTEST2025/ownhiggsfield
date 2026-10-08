@@ -92,24 +92,47 @@ describe("balance handler (keyId only in, closed outcome out)", () => {
   it("decrypts (worker-only), calls getBalance, returns the balance as the job output", async () => {
     const store = makeStore(makeVaultedRecord());
     registerProviderPort({
-      getBalance: vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: microUsd(12_400_000) })),
+      getBalance: vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: microUsd(12_400_000), unlimited: false, usage: null })),
     });
     const handler = createBalanceHandler({ masterKey: MASTER_KEY, store });
 
     await expect(handler([MESSAGE])).resolves.toEqual({
       kind: "balance",
       balanceMicroUsd: microUsd(12_400_000),
+      unlimited: false,
+      usage: null,
     });
   });
 
   it("passes a null balanceMicroUsd through (not-exposed is the core's call)", async () => {
     const store = makeStore(makeVaultedRecord());
-    const getBalance = vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: null }));
+    const getBalance = vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: null, unlimited: false, usage: null }));
     registerProviderPort({ getBalance });
     const handler = createBalanceHandler({ masterKey: MASTER_KEY, store });
 
-    await expect(handler([MESSAGE])).resolves.toEqual({ kind: "balance", balanceMicroUsd: null });
+    await expect(handler([MESSAGE])).resolves.toEqual({
+      kind: "balance",
+      balanceMicroUsd: null,
+      unlimited: false,
+      usage: null,
+    });
     expect(getBalance).toHaveBeenCalledWith(FAKE_KEY);
+  });
+
+  it("passes the unlimited flag and usage counters through verbatim (Story 6.1 — the job output is the only carrier)", async () => {
+    const store = makeStore(makeVaultedRecord());
+    const usage = { allTime: microUsd(2_500_000), daily: microUsd(800_000), weekly: microUsd(1_900_000), monthly: microUsd(2_500_000) };
+    registerProviderPort({
+      getBalance: vi.fn(async (): Promise<BalanceReport> => ({ balanceMicroUsd: null, unlimited: true, usage })),
+    });
+    const handler = createBalanceHandler({ masterKey: MASTER_KEY, store });
+
+    await expect(handler([MESSAGE])).resolves.toEqual({
+      kind: "balance",
+      balanceMicroUsd: null,
+      unlimited: true,
+      usage,
+    });
   });
 
   it("aborts as deleted when the row no longer exists (deleted mid-flight)", async () => {
@@ -174,7 +197,7 @@ describe("balance handler (keyId only in, closed outcome out)", () => {
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((l: string) => lines.push(l));
     const store = makeStore(makeVaultedRecord());
-    registerProviderPort({ getBalance: vi.fn(async () => ({ balanceMicroUsd: microUsd(1) })) });
+    registerProviderPort({ getBalance: vi.fn(async () => ({ balanceMicroUsd: microUsd(1), unlimited: false, usage: null })) });
     const handler = createBalanceHandler({ masterKey: MASTER_KEY, store });
 
     await handler([MESSAGE]);
