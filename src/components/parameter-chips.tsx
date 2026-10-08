@@ -10,7 +10,12 @@ import {
   effectiveParams,
   validateAgainstSchema,
 } from "@/core/providers/validate";
-import { acceptReference, REFERENCE_SLOTS, type ReferenceSlotId } from "@/core/references/slots";
+import {
+  acceptReference,
+  modelSlotSet,
+  REFERENCE_SLOTS,
+  type ReferenceSlotId,
+} from "@/core/references/slots";
 
 import {
   launchGenerationAction,
@@ -26,6 +31,7 @@ import type {
   ParameterField,
   ParameterSchema,
 } from "@/ports/catalog.port";
+import { isUserParamField } from "@/ports/catalog.port";
 
 /**
  * Parameter chips row (Story 2.2, UX-DR9 / DESIGN.md §4.2): one row —
@@ -43,11 +49,13 @@ import type {
  * never color-only, never removed.
  *
  * Story 2.3 mounts the Generate button with the live estimate; Story 2.4
- * mounts the PromptBar as Créer's last element — the four typed reference
- * slots (drag-drop AND paste AND « + Ajouter » picker, UX-DR8), the
- * multi-line prompt textarea, and the button INSIDE the bar (passed as the
- * bar's `children`) so DOM/tab order becomes chips → slots → textarea →
- * Generate (UX-DR18).
+ * mounts the PromptBar as Créer's last element — the typed reference slots
+ * (drag-drop AND paste AND « + Ajouter » picker, UX-DR8), the multi-line
+ * prompt textarea, and the button INSIDE the bar (passed as the bar's
+ * `children`) so DOM/tab order becomes chips → slots → textarea →
+ * Generate (UX-DR18). Story 5.5: the slot set and the counter bound derive
+ * from the SELECTED model's stored surface (`modelSlotSet`) — model-driven,
+ * no slot on a model whose surface lacks the capacity.
  *
  * Story 2.5: the chips row OWNS the launch — prompt + references are lifted
  * from the PromptBar (now controlled), the object URLs are created/revoked
@@ -106,7 +114,13 @@ export function providerLabel(provider: string): string {
  * value — the validator flags it (never silently removed or reset).
  */
 export function chipOptions(field: ParameterField, keptValue: unknown): string[] {
-  const options = field.kind === "select" ? [...field.options] : rangeOptions(field.min, field.max);
+  // Story 5.5: only the user-param kinds carry a control — the capacity kinds
+  // (reference_capacity / frame_slots) are descriptors, never rendered.
+  const options = isUserParamField(field)
+    ? field.kind === "select"
+      ? [...field.options]
+      : rangeOptions(field.min, field.max)
+    : [];
   const value = keptValue === undefined || keptValue === null ? null : String(keptValue);
   if (value !== null && !options.includes(value)) options.push(value);
   return options;
@@ -206,6 +220,12 @@ export function ParameterChips({
   const validation = schema ? validateAgainstSchema(schema, params) : ({ ok: true } as const);
   const messages = validation.ok ? {} : errorsByParameter(validation.errors);
 
+  // Story 5.5: the selected model's slot set derives from ITS stored surface
+  // (reference_capacity / frame_slots descriptors) — the bar renders exactly
+  // these slots with the surface's exact counter max; a model without the
+  // capacity renders no slot (AC 3).
+  const slotSet = modelSlotSet(schema);
+
   // Story 2.3: the live estimate — the selected row's per-output price × the
   // effective output count, recomputed synchronously on every chip change
   // (pure core call, no network). No selected row (empty model list) or an
@@ -252,15 +272,16 @@ export function ParameterChips({
   /**
    * Untargeted routing (the bar delegates): the mirror sees the just-assigned
    * slots within one multi-file event. The pure core decision decides: wrong
-   * type → type rejection at the first empty slot; no free slot → count
-   * rejection near the slots; otherwise assign.
+   * type → type rejection at the first empty MODEL slot; no free slot → count
+   * rejection near the slots; otherwise assign. Story 5.5: the routing walks
+   * the model's slot set — a capacity-less model rejects as full (count).
    */
   const acceptUntargeted = (
     file: File,
   ):
     | { assigned: true }
     | { assigned: false; target: ReferenceSlotId | "bar"; reason: "type" | "count" } => {
-    const empty = REFERENCE_SLOTS.find((slot) => referencesRef.current[slot.id] === null);
+    const empty = slotSet.slots.find((slot) => referencesRef.current[slot.id] === null);
     const decision = acceptReference({ contentType: file.type }, empty === undefined);
     if (decision.kind === "reject") {
       return {
@@ -368,38 +389,42 @@ export function ParameterChips({
           </select>
         </label>
 
-        {/* One chip per schema field, in schema order. */}
+        {/* One chip per USER-PARAM schema field, in schema order — the 5.5
+            capacity kinds (reference_capacity / frame_slots) are descriptors:
+            never a control (chipOptions already returns [] for them). */}
         {schema !== null &&
-          fields.map((field) => {
-            const value = params[field.id];
-            const invalid = messages[field.id] !== undefined;
-            return (
-              <label
-                key={field.id}
-                className={invalid ? CHIP_INVALID_CLASS : CHIP_CLASS}
-              >
-                <span className="text-xs text-text-secondary">{field.label}</span>
-                {invalid && <span aria-hidden="true" className="text-xs text-status-warning">⚠</span>}
-                <select
-                  aria-label={field.label}
-                  aria-invalid={invalid || undefined}
-                  aria-describedby={invalid ? CHIPS_MESSAGES_ID : undefined}
-                  className={SELECT_CLASS}
-                  value={value === undefined || value === null ? "" : String(value)}
-                  onChange={(event) => {
-                    const raw = event.target.value;
-                    setValues((current) => onFieldChange(current, field, raw));
-                  }}
+          fields
+            .filter(isUserParamField)
+            .map((field) => {
+              const value = params[field.id];
+              const invalid = messages[field.id] !== undefined;
+              return (
+                <label
+                  key={field.id}
+                  className={invalid ? CHIP_INVALID_CLASS : CHIP_CLASS}
                 >
-                  {chipOptions(field, value).map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            );
-          })}
+                  <span className="text-xs text-text-secondary">{field.label}</span>
+                  {invalid && <span aria-hidden="true" className="text-xs text-status-warning">⚠</span>}
+                  <select
+                    aria-label={field.label}
+                    aria-invalid={invalid || undefined}
+                    aria-describedby={invalid ? CHIPS_MESSAGES_ID : undefined}
+                    className={SELECT_CLASS}
+                    value={value === undefined || value === null ? "" : String(value)}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      setValues((current) => onFieldChange(current, field, raw));
+                    }}
+                  >
+                    {chipOptions(field, value).map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
       </div>
 
       {/* French explanations under the row — icon + text, never color-only.
@@ -423,6 +448,8 @@ export function ParameterChips({
         prompt={prompt}
         onPromptChange={setPrompt}
         references={references}
+        slots={slotSet.slots}
+        maxSlots={slotSet.max}
         onAssign={assignReference}
         onAccept={acceptUntargeted}
       >

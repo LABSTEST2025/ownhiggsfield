@@ -12,8 +12,7 @@ import {
 
 import {
   acceptReference,
-  MAX_REFERENCES,
-  REFERENCE_SLOTS,
+  type ReferenceSlot,
   type ReferenceSlotId,
 } from "@/core/references/slots";
 import { PROMPT_MAX_LENGTH } from "@/core/jobs/generation";
@@ -21,9 +20,9 @@ import { PROMPT_MAX_LENGTH } from "@/core/jobs/generation";
 /**
  * Prompt bar (Story 2.4, UX-DR8 / DESIGN.md §Prompt bar): Créer's last
  * element — {colors.surface} band, 1 px top border, inside the locked
- * 1200 px content column — holding the four typed reference slots, the
- * multi-line prompt textarea and the Generate button (passed as `children`
- * so DOM/tab order becomes chips → slots → textarea → Generate, UX-DR18).
+ * 1200 px content column — holding the typed reference slots, the multi-line
+ * prompt textarea and the Generate button (passed as `children` so DOM/tab
+ * order becomes chips → slots → textarea → Generate, UX-DR18).
  *
  * Story 2.5: the bar is CONTROLLED — prompt + references are lifted to the
  * chips row (the launch needs to collect them); the bar receives the state
@@ -31,6 +30,13 @@ import { PROMPT_MAX_LENGTH } from "@/core/jobs/generation";
  * Rejections stay LOCAL (type at the slot, count near the slots — the pure
  * core decision `acceptReference`); the byte cap and duplicate-slot rules are
  * enforced server-side at launch (core, French errors).
+ *
+ * Story 5.5: the slot set is MODEL-DRIVEN — the bar renders exactly the
+ * `slots` the selected model's stored surface exposes (`modelSlotSet`, the
+ * four typed ones only, no invented slot) with the mono counter at that
+ * surface's exact max (« N / {max} références »). A model without the
+ * capacity renders NO slot (AC 3 — the deliberate change from the
+ * always-4-slot bar) and attaching is impossible in the UI.
  *
  * Slots accept an image through ALL three paths: drag-drop, paste and the
  * « + Ajouter » file picker (the keyboard path). An explicitly targeted
@@ -69,7 +75,16 @@ const EMPTY_REFERENCES: PromptBarReferences = {
 };
 
 const TYPE_REJECTION_TEXT = "Seules les images sont acceptées.";
-const COUNT_REJECTION_TEXT = `Aucun emplacement libre : les ${MAX_REFERENCES} références sont déjà utilisées.`;
+/**
+ * The count-rejection copy (Story 5.5): names the MODEL max (the surface's
+ * exact bound, possibly above 4); a max-0 model gets its own line (no slot
+ * exists — attaching is impossible in the UI, paste included).
+ */
+function countRejectionText(maxSlots: number): string {
+  return maxSlots === 0
+    ? "Ce modèle n'accepte pas de référence."
+    : `Aucun emplacement libre : les ${maxSlots} références sont déjà utilisées.`;
+}
 
 /** Shared id of the count-rejection explanation (aria-describedby target). */
 const BAR_REJECTION_ID = "prompt-bar-rejection";
@@ -106,6 +121,13 @@ export interface PromptBarProps {
   onPromptChange: (prompt: string) => void;
   /** Lifted references (chips-row state, object URLs owned by the parent). */
   references: PromptBarReferences;
+  /**
+   * Story 5.5 — the model-driven slot set (`modelSlotSet` over the selected
+   * model's schema): the typed slots this model exposes, in pinned order,
+   * and the counter's max (the surface's exact bound). Empty = no slot.
+   */
+  slots: readonly ReferenceSlot[];
+  maxSlots: number;
   /** Targeted assign/replace (drop/paste/pick on a slot — targeting wins). */
   onAssign: (slotId: ReferenceSlotId, file: File) => void;
   /**
@@ -128,6 +150,8 @@ export function PromptBar({
   prompt,
   onPromptChange,
   references,
+  slots,
+  maxSlots,
   onAssign,
   onAccept,
 }: PromptBarProps) {
@@ -173,7 +197,7 @@ export function PromptBar({
     setRejection(outcome.assigned ? null : { target: outcome.target, reason: outcome.reason });
   };
 
-  const filledCount = REFERENCE_SLOTS.filter((slot) => references[slot.id] !== null).length;
+  const filledCount = slots.filter((slot) => references[slot.id] !== null).length;
 
   const slotRejection = (slotId: ReferenceSlotId): Rejection | null =>
     rejection !== null && rejection.target === slotId ? rejection : null;
@@ -194,9 +218,12 @@ export function PromptBar({
     >
       <div className="flex flex-col gap-3">
         <div className={SLOT_ROW_CLASS}>
-          {/* The four typed slots, rendered from core data in pinned order
-              (Départ → Fin → Personnage → Style — the DOM/tab order). */}
-          {REFERENCE_SLOTS.map((slot) => {
+          {/* The model-driven typed slots, rendered from core data: the
+              TYPED slots render in pinned order (Départ → Fin → Personnage →
+              Style — the DOM/tab order), the FRAME slots follow the surface's
+              own order (modelSlotSet). Story 5.5: only the slots the model's
+              surface exposes. */}
+          {slots.map((slot) => {
             const reference = references[slot.id];
             // Story 3.4: a reused entry has no File — « réutilisée » stands in
             // for the filename in both the alt and the name span.
@@ -315,10 +342,10 @@ export function PromptBar({
             );
           })}
 
-          {/* Reference limit counter — mono tertiary, MAX_REFERENCES only
-              (one literal so the text is plain, never fragmented). */}
+          {/* Reference limit counter — mono tertiary, the MODEL's exact max
+              only (one literal so the text is plain, never fragmented). */}
           <span className={COUNTER_CLASS} aria-live="polite">
-            {`${filledCount} / ${MAX_REFERENCES} références`}
+            {`${filledCount} / ${maxSlots} références`}
           </span>
         </div>
 
@@ -328,7 +355,7 @@ export function PromptBar({
         {rejection !== null && rejection.target === "bar" && (
           <p id={BAR_REJECTION_ID} className={SLOT_REJECTION_CLASS}>
             <span aria-hidden="true">⚠</span>
-            <span>{rejection.reason === "type" ? TYPE_REJECTION_TEXT : COUNT_REJECTION_TEXT}</span>
+            <span>{rejection.reason === "type" ? TYPE_REJECTION_TEXT : countRejectionText(maxSlots)}</span>
           </p>
         )}
 

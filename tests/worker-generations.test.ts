@@ -24,7 +24,7 @@ const MASTER_KEY = decodeMasterKey(Buffer.from(new Uint8Array(32).fill(7)).toStr
 const { createGenerationHandler, createGenerationCancelHandler, GENERATION_INTERNAL_FAILURE_MESSAGE } = await import(
   "../src/worker/handlers"
 );
-const { GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE, GENERATION_TIMEOUT_MESSAGE } = await import(
+const { GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE, GENERATION_REFERENCE_RESOLVE_FAILURE_MESSAGE, GENERATION_TIMEOUT_MESSAGE } = await import(
   "../src/core/jobs/generation"
 );
 const { registerProvider } = await import("../src/core/providers/registry");
@@ -286,6 +286,88 @@ describe("createGenerationHandler", () => {
     );
     // Every pending poll touches the row (the stale sweeper's alive contract).
     expect(port.touched).toBeGreaterThan(0);
+  });
+
+  it("references resolve BEFORE submit (5.5): the submit request carries the storage bytes, in row order", async () => {
+    const record = makeKeyRecord();
+    registerKeyStore(await makeStore(record));
+    const port = makePort(
+      row({
+        references: [
+          { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+        ],
+      }),
+    );
+    registerGenerations(port);
+    const storedBytes = new Uint8Array([9, 8, 7]);
+    const storage = makeStorage({
+      async get(key) {
+        return key === "references/user-1/gen-1/depart.png"
+          ? { contentType: "image/png", bytes: storedBytes }
+          : null;
+      },
+    });
+    registerStorage(storage);
+    const submit = vi.fn(async () => "task-refs-1");
+    registerFakeProvider({
+      submit,
+      // Completed immediately — the pin ends at the submit boundary.
+      poll: async () => ({ status: "completed", outputs: { outputs: [] }, usageCost: null }),
+    });
+    const handler = createGenerationHandler({
+      masterKey: MASTER_KEY,
+      pollIntervalImageMs: 1,
+      timeBoundMs: 50,
+    });
+
+    await handler(message());
+
+    expect(submit).toHaveBeenCalledTimes(1);
+    // The neutral carriage (5.5): {slot, contentType, bytes} resolved from
+    // storage — never a key, never the row's recorded byte COUNT.
+    expect(submit).toHaveBeenCalledWith(
+      {
+        kind: "image",
+        providerModelId: "openrouter/test-image",
+        prompt: "un chat",
+        params: { ratio: "1:1" },
+        references: [{ slot: "depart", contentType: "image/png", bytes: storedBytes }],
+      },
+      FAKE_KEY,
+    );
+    // The normal lifecycle continues after the resolved submit.
+    expect(port.events.map((entry) => entry.event.kind)).toEqual(["running", "succeeded"]);
+  });
+
+  it("a reference missing from storage fails the row with the French copy — the provider is never called (5.5)", async () => {
+    const record = makeKeyRecord();
+    registerKeyStore(await makeStore(record));
+    const port = makePort(
+      row({
+        references: [
+          { slot: "depart", key: "references/user-1/gen-1/gone.png", contentType: "image/png", bytes: 3 },
+        ],
+      }),
+    );
+    registerGenerations(port);
+    const storage = makeStorage(); // get() → null (default fake)
+    registerStorage(storage);
+    const submit = vi.fn(async () => "task-never");
+    registerFakeProvider({ submit });
+    const handler = createGenerationHandler({ masterKey: MASTER_KEY });
+
+    await handler(message());
+
+    // The storage miss is an internal failure — code null, the dedicated
+    // French copy, no usage; submit is never reached (never a partial set).
+    expect(port.events).toHaveLength(1);
+    expect(port.events[0]!.event).toEqual({
+      kind: "failed",
+      code: null,
+      plainMessage: GENERATION_REFERENCE_RESOLVE_FAILURE_MESSAGE,
+      usage: null,
+    });
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it("a queued/running poll touches the row, then the next poll completes", async () => {

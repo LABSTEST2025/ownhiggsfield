@@ -9,8 +9,15 @@
  * Messages are French (UX register): « Paramètre invalide : … », one per
  * offending parameter, value quoted — the operator keeps the value, the flag
  * explains why it is invalid.
+ *
+ * Story 5.5: the reference/frame capacity kinds (`reference_capacity`,
+ * `frame_slots`) are NON-scalar descriptors — no user parameter rides them.
+ * They validate as always-absent (no error at any value — a stray client
+ * value is simply not a launch param) and `effectiveParams` never emits them,
+ * so the capacity descriptors cannot leak into the transport payload.
  */
 import type { ParameterField, ParameterSchema } from "../../ports/catalog.port";
+import { isUserParamField } from "../../ports/catalog.port";
 
 export interface ParameterError {
   /** The offending field id ("ratio", "duration", "output_count", "aspect_ratio", "resolution", "n"). */
@@ -27,6 +34,11 @@ function fieldLabel(field: ParameterField): string {
 }
 
 function validateField(field: ParameterField, value: unknown): ParameterError | null {
+  if (!isUserParamField(field)) {
+    // Story 5.5: a capacity descriptor is not a launch parameter — any value
+    // (there is none: effectiveParams never emits one) validates as absent.
+    return null;
+  }
   if (value === undefined || value === null) {
     // Not selected yet — the control shows the schema default; not an error.
     return null;
@@ -91,6 +103,9 @@ export function effectiveParams(
 ): Record<string, unknown> {
   const params: Record<string, unknown> = {};
   for (const field of schema.fields) {
+    // Story 5.5: the capacity descriptors are NOT parameters — the transport
+    // payload (and the estimator's `n` read) never sees them.
+    if (!isUserParamField(field)) continue;
     params[field.id] = values[field.id] ?? field.default;
   }
   return params;

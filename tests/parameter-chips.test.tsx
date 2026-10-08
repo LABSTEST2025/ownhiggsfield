@@ -41,6 +41,10 @@ const IMAGE_SCHEMA: ParameterSchema = {
   fields: [
     { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9", "21:9"], default: "1:1" },
     { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+    // Story 5.5: the reference capacity rides the schema as a NON-scalar
+    // descriptor — the bar renders 4 typed slots with « N / 4 références »,
+    // and NO chip is rendered for it (isUserParamField filter).
+    { id: "input_references", label: "Références", kind: "reference_capacity", min: 0, max: 4 },
   ],
 };
 
@@ -282,6 +286,22 @@ describe("ParameterChips — Story 2.4: the mounted Prompt bar (UX-DR8/DR18)", (
     expect(html).toContain("text-sm text-text caret-accent");
     expect(html).toContain('aria-label="Prompt"');
     expect(html.indexOf("<textarea")).toBeGreaterThan(html.indexOf("Référence Style"));
+  });
+
+  it("a capacity-less schema renders NO slot — the model-driven AC 3 (deliberate change)", () => {
+    // The same schema minus the reference_capacity descriptor: the chips row
+    // derives an EMPTY slot set — no slot, nothing attachable.
+    const bareSchema: ParameterSchema = {
+      fields: [
+        { id: "ratio", label: "Ratio", kind: "select", options: ["1:1"], default: "1:1" },
+      ],
+    };
+    const html = render({ models: [MODEL_OR], schemas: { [MODEL_OR.providerModelId]: bareSchema } });
+    expect(html).not.toContain("Référence Départ");
+    expect(html).not.toContain("+ Ajouter");
+    expect(html).toContain("0 / 0 références");
+    // The capacity descriptor NEVER renders a chip (the non-scalar filter).
+    expect(html).not.toContain(">Références</span>");
   });
 });
 

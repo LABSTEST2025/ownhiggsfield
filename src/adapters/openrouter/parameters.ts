@@ -17,18 +17,24 @@
  *   videos : top-level `supported_aspect_ratios` / `supported_durations` /
  *            `supported_resolutions` arrays → selects.
  * Only the CLOSED vocabulary ids (`aspect_ratio`, `resolution`, `n`,
- * `duration`) are ever emitted, in the pinned canonical order (images
- * aspect_ratio → resolution → n; videos aspect_ratio → duration →
- * resolution). Keys outside it (`seed`, `input_references`,
- * `allowed_passthrough_parameters`, `supported_frame_images`, …) are
- * silently skipped — the closed validator/estimator/transport cannot
- * interpret them (S2FR-1); so are unbounded ranges (no finite `maximum`).
- * Defaults fall back to the first option (select) / the minimum (number)
- * when the surface carries none. An empty mapping result → null → core's
- * `resolveParameterSchema` falls back to the static conservative schema
- * (CONSERVATIVE_IMAGE_SCHEMA below, unchanged).
+ * `duration`) are ever emitted as user parameters, in the pinned canonical
+ * order (images aspect_ratio → resolution → n; videos aspect_ratio →
+ * duration → resolution). Keys outside it (`seed`,
+ * `allowed_passthrough_parameters`, …) are silently skipped — the closed
+ * validator/estimator/transport cannot interpret them (S2FR-1); so are
+ * unbounded ranges (no finite `maximum`). Story 5.5: the reference/frame
+ * capacity keys ARE interpreted — `input_references` (image branch, after
+ * `n`) emits a `reference_capacity` descriptor bounded by the surface's
+ * exact maximum (the `minimum < 1` skip guard does NOT apply to it — a
+ * 0..14 range is the normal attaching shape), and `supported_frame_images`
+ * (video branch, after `resolution`) emits a `frame_slots` descriptor with
+ * exactly the surface's frame values in surface order. Defaults fall back to
+ * the first option (select) / the minimum (number) when the surface carries
+ * none. An empty mapping result → null → core's `resolveParameterSchema`
+ * falls back to the static conservative schema (CONSERVATIVE_IMAGE_SCHEMA
+ * below, unchanged — fallback models expose NO reference/frame slots, AC 3).
  */
-import type { ParameterField, ParameterSchema } from "../../ports/catalog.port";
+import type { FrameImage, ParameterField, ParameterSchema } from "../../ports/catalog.port";
 
 /**
  * Conservative image schema, shared by every OpenRouter model id (known and
@@ -70,6 +76,8 @@ const LABELS = {
   resolution: "Résolution",
   duration: "Durée",
   n: "Nombre d'images",
+  input_references: "Références",
+  supported_frame_images: "Images de cadrage",
 } as const;
 
 function selectField(
@@ -143,9 +151,55 @@ function stringOptions(value: unknown): string[] | null {
 }
 
 /**
+ * Story 5.5 — the image reference capacity (I/O matrix: `input_references`
+ * 0–14): `{type:"integer", minimum, maximum}` → a `reference_capacity`
+ * descriptor. Emitted ONLY when the model actually accepts references
+ * (`maximum` ≥ 1 — max 0 exposes no slots). The `minimum < 1` skip guard of
+ * `rangeEntryToNumber` deliberately does NOT apply here: a `minimum: 0`
+ * range is the normal attaching shape (references are optional); what
+ * matters is the exact max — the slot/counter/launch authority.
+ */
+function capacityEntryToField(entry: Record<string, unknown>): ParameterField | null {
+  const { minimum, maximum } = entry;
+  if (typeof minimum !== "number" || !Number.isFinite(minimum)) return null;
+  if (typeof maximum !== "number" || !Number.isFinite(maximum) || maximum < minimum) return null;
+  if (!Number.isInteger(minimum) || !Number.isInteger(maximum)) return null;
+  if (maximum < 1) return null;
+  return {
+    id: "input_references",
+    label: LABELS.input_references,
+    kind: "reference_capacity",
+    min: minimum,
+    max: maximum,
+  };
+}
+
+/**
+ * Story 5.5 — the video frame slots: `supported_frame_images` (surface
+ * order) → a `frame_slots` descriptor carrying EXACTLY the surface's known
+ * frame values (`first_frame`/`last_frame` — unknown values are skipped, no
+ * invented slot; duplicates deduped). null when the surface lists none.
+ */
+function frameImagesToField(value: unknown): ParameterField | null {
+  if (!Array.isArray(value)) return null;
+  const frames = value.filter(
+    (frame): frame is FrameImage => frame === "first_frame" || frame === "last_frame",
+  );
+  const unique = [...new Set(frames)];
+  if (unique.length === 0) return null;
+  return {
+    id: "supported_frame_images",
+    label: LABELS.supported_frame_images,
+    kind: "frame_slots",
+    frames: unique,
+  };
+}
+
+/**
  * Images shape: `supported_parameters` object keyed by param name → the
- * canonical image order `aspect_ratio → resolution → n` (unknown keys
- * skipped, never reordered by the surface's own key order).
+ * canonical image order `aspect_ratio → resolution → n → input_references`
+ * (unknown keys skipped, never reordered by the surface's own key order;
+ * Story 5.5 appends the reference-capacity descriptor after `n`).
  */
 function imageSurfaceFields(supportedParameters: Record<string, unknown>): ParameterField[] {
   const fields: ParameterField[] = [];
@@ -164,16 +218,21 @@ function imageSurfaceFields(supportedParameters: Record<string, unknown>): Param
     const field = rangeEntryToNumber("n", n as Record<string, unknown>);
     if (field) fields.push(field);
   }
+  const inputReferences = supportedParameters["input_references"];
+  if (inputReferences !== null && typeof inputReferences === "object") {
+    const field = capacityEntryToField(inputReferences as Record<string, unknown>);
+    if (field) fields.push(field);
+  }
   return fields;
 }
 
 /**
  * Videos shape: top-level `supported_aspect_ratios` / `supported_durations`
  * / `supported_resolutions` arrays → selects, canonical order
- * `aspect_ratio → duration → resolution` (durations are numbers on the
- * wire — the closed select vocabulary is string-only, stringified at this
- * one edge; `5`/`8` → `"5"`/`"8"`, matching the duration chip's mono
- * string values).
+ * `aspect_ratio → duration → resolution` then the Story 5.5 frame-slot
+ * descriptor (durations are numbers on the wire — the closed select
+ * vocabulary is string-only, stringified at this one edge; `5`/`8` →
+ * `"5"`/`"8"`, matching the duration chip's mono string values).
  */
 function videoSurfaceFields(surface: Record<string, unknown>): ParameterField[] {
   const fields: ParameterField[] = [];
@@ -186,6 +245,8 @@ function videoSurfaceFields(surface: Record<string, unknown>): ParameterField[] 
   const resolutions = stringOptions(surface["supported_resolutions"]);
   const resolution = resolutions && selectField("resolution", resolutions, undefined);
   if (resolution) fields.push(resolution);
+  const frameSlots = frameImagesToField(surface["supported_frame_images"]);
+  if (frameSlots) fields.push(frameSlots);
   return fields;
 }
 

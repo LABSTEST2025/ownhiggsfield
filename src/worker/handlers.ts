@@ -32,6 +32,7 @@
 import { ProviderError, PLAIN_LANGUAGE_ERRORS } from "../core/errors";
 import {
   GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE,
+  GENERATION_REFERENCE_RESOLVE_FAILURE_MESSAGE,
   GENERATION_TIMEOUT_MESSAGE,
   GENERATION_TIME_BOUND_MS,
   extensionFor,
@@ -50,7 +51,11 @@ import type {
   GenerationJobHandler,
   GenerationJobMessage,
 } from "../ports/jobs.port";
-import type { ProviderOutput, ProviderPollResult } from "../ports/provider.port";
+import type {
+  GenerationReference,
+  ProviderOutput,
+  ProviderPollResult,
+} from "../ports/provider.port";
 import { getJobs } from "../core/jobs/registry";
 import { createLogger } from "../core/observability/logger";
 import { getCatalogStore } from "../core/providers/catalog-registry";
@@ -633,6 +638,31 @@ async function pollUntilTerminal(
   });
 }
 
+/**
+ * Story 5.5 — the neutral reference carriage (Design Notes — "Why
+ * bytes-in-request over key-in-request"): the worker (which holds the
+ * storage port) resolves the row's recorded reference bucket keys into raw
+ * bytes and rides them on the request; the adapter composes the wire form
+ * (`data:` URL under `input_references` / the frame keys) and stays
+ * storage-blind. A missing/unreadable object throws — the caller fails the
+ * row (the reference was validated at launch; a vanished bucket object is
+ * an internal failure).
+ */
+async function resolveGenerationReferences(
+  row: GenerationRow,
+  storage: StoragePort,
+): Promise<GenerationReference[]> {
+  const resolved: GenerationReference[] = [];
+  for (const reference of row.references) {
+    const stored = await storage.get(reference.key);
+    if (stored === null) {
+      throw new Error(`generation reference object not found in storage: ${reference.key}`);
+    }
+    resolved.push({ slot: reference.slot, contentType: stored.contentType, bytes: stored.bytes });
+  }
+  return resolved;
+}
+
 export function createGenerationHandler(deps: GenerationHandlerDeps): GenerationJobHandler {
   const store = deps.store ?? getKeyStore();
   const port = deps.port ?? getGenerations();
@@ -672,9 +702,35 @@ export function createGenerationHandler(deps: GenerationHandlerDeps): Generation
             vaultAccessMeta({ kind: "unwrap", keyId: payload.keyId, userId: row.userId, jobId }),
           );
           let taskId: string;
+          // Story 5.5: the launch's references resolve to bytes BEFORE submit
+          // (the row recorded the bucket keys at launch). A storage failure
+          // is an internal failure — the row fails with the French copy, the
+          // provider is never called with a partial reference set.
+          const references = await resolveGenerationReferences(row, storage).catch((error) => {
+            jobLog.error("Reference resolution failed — row failed, provider not called", {
+              generationId: row.id,
+              error,
+            });
+            return null;
+          });
+          if (references === null) {
+            await port.transition(row.id, {
+              kind: "failed",
+              code: null,
+              plainMessage: GENERATION_REFERENCE_RESOLVE_FAILURE_MESSAGE,
+              usage: null,
+            });
+            continue;
+          }
           try {
             taskId = await getProviderPort(row.provider).submit(
-              { kind: row.kind, providerModelId: row.providerModelId, prompt: row.prompt, params: row.params },
+              {
+                kind: row.kind,
+                providerModelId: row.providerModelId,
+                prompt: row.prompt,
+                params: row.params,
+                ...(references.length > 0 ? { references } : {}),
+              },
               key,
             );
           } catch (error) {

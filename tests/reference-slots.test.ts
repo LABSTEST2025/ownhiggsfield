@@ -1,14 +1,16 @@
 /**
- * Story 2.4 — the reference-slot contract (src/core/references/slots.ts):
+ * Story 2.4 (+5.5) — the reference-slot contract (src/core/references/slots.ts):
  * the closed slot vocabulary (order pinned — the DOM/tab order derives from
- * it), the MAX_REFERENCES limit, and the pure acceptReference matrix.
- * Fixture-free, no DOM: the module is pure data + a pure decision.
+ * it), the legacy MAX_REFERENCES bound, the pure acceptReference matrix, and
+ * the Story 5.5 per-model slot derivation (`modelSlotSet` — the stored
+ * surface decides). Fixture-free, no DOM: the module is pure data + pure
+ * decisions over schema DATA.
  */
 import { describe, expect, it } from "vitest";
+import type { ParameterSchema } from "../src/ports/catalog.port";
 
-const { acceptReference, MAX_REFERENCES, REFERENCE_SLOTS } = await import(
-  "../src/core/references/slots"
-);
+const { acceptReference, MAX_REFERENCES, REFERENCE_SLOTS, modelSlotSet, NO_MODEL_SLOTS } =
+  await import("../src/core/references/slots");
 
 const IMAGE = { contentType: "image/png" };
 
@@ -22,8 +24,83 @@ describe("REFERENCE_SLOTS (Story 2.4, UX-DR8)", () => {
     ]);
   });
 
-  it("the limit is the named constant 4 — no per-model limit is fabricated", () => {
+  it("the limit is the named constant 4 — the legacy bar bound (Story 5.5: the model max supersedes)", () => {
     expect(MAX_REFERENCES).toBe(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Story 5.5 — the per-model slot derivation (the stored surface is authority)
+// ---------------------------------------------------------------------------
+
+describe("modelSlotSet (Story 5.5 — per-model derivation)", () => {
+  const capacity = (max: number): ParameterSchema => ({
+    fields: [
+      { id: "aspect_ratio", label: "Format", kind: "select", options: ["1:1"], default: "1:1" },
+      { id: "n", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+      { id: "input_references", label: "Références", kind: "reference_capacity", min: 0, max },
+    ],
+  });
+  const frames = (...values: ("first_frame" | "last_frame")[]): ParameterSchema => ({
+    fields: [
+      { id: "aspect_ratio", label: "Format", kind: "select", options: ["16:9"], default: "16:9" },
+      { id: "supported_frame_images", label: "Images de cadrage", kind: "frame_slots", frames: values },
+    ],
+  });
+
+  it("a null schema, a descriptor-free schema, or a max-0 capacity resolve to NO slots (AC 3)", () => {
+    expect(modelSlotSet(null)).toBe(NO_MODEL_SLOTS);
+    expect(modelSlotSet({ fields: [] })).toBe(NO_MODEL_SLOTS);
+    expect(
+      modelSlotSet({
+        fields: [
+          { id: "aspect_ratio", label: "Format", kind: "select", options: ["1:1"], default: "1:1" },
+        ],
+      }),
+    ).toBe(NO_MODEL_SLOTS);
+    // max 0 → the surface declares the model accepts no reference.
+    expect(modelSlotSet(capacity(0))).toBe(NO_MODEL_SLOTS);
+  });
+
+  it("an image model's capacity bounds the TYPED slots — no invented generic slot", () => {
+    // max 2 → Départ·Fin only, counter « N / 2 ».
+    expect(modelSlotSet(capacity(2))).toEqual({
+      slots: [
+        { id: "depart", label: "Départ" },
+        { id: "fin", label: "Fin" },
+      ],
+      max: 2,
+    });
+    // max 4 → all four typed slots.
+    expect(modelSlotSet(capacity(4)).slots).toEqual([...REFERENCE_SLOTS]);
+    // max 14 > 4: EXACTLY the 4 typed slots visible, counter at the TRUE max
+    // (« N / 14 ») — the surface's exact bound, never a 5th invented slot.
+    expect(modelSlotSet(capacity(14))).toEqual({ slots: [...REFERENCE_SLOTS], max: 14 });
+  });
+
+  it("a video model's frame values map onto Départ/Fin in SURFACE order (closed map)", () => {
+    expect(modelSlotSet(frames("first_frame", "last_frame"))).toEqual({
+      slots: [
+        { id: "depart", label: "Départ" },
+        { id: "fin", label: "Fin" },
+      ],
+      max: 2,
+    });
+    // Partial surface (first_frame only): the Fin slot must NOT appear.
+    expect(modelSlotSet(frames("first_frame"))).toEqual({
+      slots: [{ id: "depart", label: "Départ" }],
+      max: 1,
+    });
+    // Surface order first (last_frame listed before first_frame).
+    expect(modelSlotSet(frames("last_frame", "first_frame"))).toEqual({
+      slots: [
+        { id: "fin", label: "Fin" },
+        { id: "depart", label: "Départ" },
+      ],
+      max: 2,
+    });
+    // Personnage/Style are reference-typed, never frames — no frame maps them.
+    expect(modelSlotSet(frames("first_frame", "last_frame")).slots.some((s) => s.id === "personnage")).toBe(false);
   });
 });
 

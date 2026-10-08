@@ -22,6 +22,7 @@ import { microsFromUsd } from "../../core/shared/micro-usd";
 import type {
   BalanceReport,
   BillingRecord,
+  GenerationReference,
   GenerationRequest,
   ProviderPollResult,
   ProviderPort,
@@ -111,6 +112,60 @@ const IMAGE_SUBMIT_TIMEOUT_MS = 120_000;
  *  120 s with margin, still strictly under the generation queue's 40 min
  *  pg-boss job expiry (expireInSeconds: 2400). */
 const VIDEO_SUBMIT_TIMEOUT_MS = 120_000;
+
+/**
+ * Reference wire form (spec 5.5, live-verified shape): `data:<contentType>;
+ * base64,<b64>` — new tiny helper, adapter-side (the worker already parses
+ * the reverse direction in `downloadOutput` over the data:-URL idiom).
+ */
+function dataUrl(bytes: Uint8Array, contentType: string): string {
+  return `data:${contentType};base64,${Buffer.from(bytes).toString("base64")}`;
+}
+
+/** One `{type:"image_url", image_url:{url}}` entry (spec 5.5 wire sketch). */
+interface ImageUrlWireEntry {
+  type: "image_url";
+  image_url: { url: string };
+}
+
+/**
+ * Closed slot → wire mapping (spec 5.5 Design Notes): on /images EVERY
+ * attached reference rides `input_references` — one
+ * `{type:"image_url", image_url:{url}}` entry per reference, in the
+ * request's reference order (the worker resolves slots in REFERENCE_SLOTS
+ * order). No reference → no key (the schema seam adds nothing).
+ */
+function imageReferenceWire(references: readonly GenerationReference[]): ImageUrlWireEntry[] {
+  return references.map((reference) => ({
+    type: "image_url" as const,
+    image_url: { url: dataUrl(reference.bytes, reference.contentType) },
+  }));
+}
+
+/**
+ * Closed slot → wire mapping on /videos (spec 5.5 Design Notes):
+ * depart → first_frame, fin → last_frame — TOP-LEVEL frame keys, each
+ * carrying one `{type:"image_url", image_url:{url}}`; only SUPPLIED keys
+ * are added. Personnage/Style never map to video frames (they are
+ * reference-typed, not frames) — a vary carrying them onto a video model is
+ * rejected at core launch validation, so an unmapped slot can never reach
+ * this compose (defensive: silently filtered, never sent under a shape the
+ * provider has not verified).
+ */
+function videoFrameWire(references: readonly GenerationReference[]): Partial<Record<"first_frame" | "last_frame", ImageUrlWireEntry>> {
+  const frame = (slot: "depart" | "fin"): ImageUrlWireEntry | undefined => {
+    const reference = references.find((r) => r.slot === slot);
+    return reference
+      ? { type: "image_url", image_url: { url: dataUrl(reference.bytes, reference.contentType) } }
+      : undefined;
+  };
+  const firstFrame = frame("depart");
+  const lastFrame = frame("fin");
+  return {
+    ...(firstFrame ? { first_frame: firstFrame } : {}),
+    ...(lastFrame ? { last_frame: lastFrame } : {}),
+  };
+}
 
 /**
  * Closed numeric-typed wire map (spec 5.3, live-contract-arbitrated): the
@@ -297,6 +352,8 @@ async function fetchGenerationMetadata(
 }
 
 async function submitImage(request: GenerationRequest, key: string): Promise<string> {
+  // Composed ONCE (the data-URL base64 walk must not run twice per reference).
+  const inputReferences = imageReferenceWire(request.references ?? []);
   const response = await openRouterFetch(
     `${API_BASE}/images`,
     {
@@ -305,8 +362,16 @@ async function submitImage(request: GenerationRequest, key: string): Promise<str
       // The /images contract needs model + prompt at transport level — composed
       // here from the request fields (never caller-baked into params; verified
       // live 2026-10-04: a params-only body fails OpenRouter's Zod validation
-      // with `path: ["model"]`).
-      body: JSON.stringify({ ...request.params, model: request.providerModelId, prompt: request.prompt }),
+      // with `path: ["model"]`). Story 5.5: attached references ride
+      // `input_references` (image_url entries, request order — live-verified
+      // shape) — only the supplied key; no reference → the body stays
+      // byte-identical to the no-reference compose.
+      body: JSON.stringify({
+        ...request.params,
+        model: request.providerModelId,
+        prompt: request.prompt,
+        ...(inputReferences.length ? { input_references: inputReferences } : {}),
+      }),
     },
     IMAGE_SUBMIT_TIMEOUT_MS,
   );
@@ -352,10 +417,19 @@ async function submitVideo(request: GenerationRequest, key: string): Promise<str
       // verified live 2026-10-05: the composed body answers 202 with
       // {id, polling_url, status: "pending"}). Numeric-typed surface params
       // are coerced back to the wire type at this same seam (closed map).
+      // Story 5.5: video frame images ride ONLY the supplied keys — depart →
+      // first_frame, fin → last_frame (image_url entries — 202-accepted live
+      // 2026-10-05; provider consumption unproven: the /videos endpoint
+      // tolerates the keys without validating them, see the learnings doc).
+      // No frame → the body stays byte-identical to the no-frame compose.
+      // Personnage/Style never map to frames (rejected core-side
+      // at validation — the closed slot-to-frame map is image-typed slots
+      // only).
       body: JSON.stringify({
         ...coerceNumericParams(request.params),
         model: request.providerModelId,
         prompt: request.prompt,
+        ...videoFrameWire(request.references ?? []),
       }),
     },
     VIDEO_SUBMIT_TIMEOUT_MS,

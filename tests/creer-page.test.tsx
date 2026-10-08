@@ -37,14 +37,26 @@ const { registerProvider } = await import("../src/core/providers/registry");
 const { registerKeyStore } = await import("../src/core/keys/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
+const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
 
+// Story 5.5 fixture update: the Story 3.4 prefill paths need slots to exercise,
+// so the fixture model carries a STORED surface exposing `input_references`
+// (max 4) — the surface-built schema (aspect_ratio + n + capacity) drives both
+// chips and slots. AC-3's deliberate surface-less-0-slot change is pinned in
+// the Story 5.5 block below (and the static fallback stays asserted there).
 const MODEL: CatalogModelRow = {
   provider: "openrouter",
   providerModelId: "openrouter/z-image-fixture",
   label: "Z-Image Fixture",
   modality: "image",
   priceMicroUsd: microUsd(10_000),
-  parameterSurface: null,
+  parameterSurface: {
+    supported_parameters: {
+      aspect_ratio: { type: "string", enum: ["1:1"], default: "1:1" },
+      n: { type: "integer", minimum: 1, maximum: 4, default: 1 },
+      input_references: { type: "integer", minimum: 0, maximum: 4, default: 4 },
+    },
+  },
 };
 
 const SCHEMA: ParameterSchema = {
@@ -63,7 +75,10 @@ function row(overrides: Partial<GenerationRow> = {}): GenerationRow {
     modelLabel: MODEL.label,
     kind: "image",
     prompt: "un chat astronaute",
-    params: { output_count: 2 },
+    // Story 5.5 update: the restored params ride the surface-built schema ids
+    // (`n`, not the WaveSpeed-style `output_count`) — the estimate recomputes
+    // identically (2 × microUsd(10 000)).
+    params: { n: 2 },
     references: [
       { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
     ],
@@ -133,7 +148,9 @@ beforeEach(() => {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
-    schemaFromSurface: () => null,
+    // The fixture surface (Story 5.5 update) is interpreted by the REAL
+    // surface builder — the prefill slots resolve like production.
+    schemaFromSurface: schemaFromOpenRouterSurface,
   });
   registerGenerations({
     async launch() {
@@ -439,6 +456,12 @@ describe("Créer video models (Story 5.4 — merged modalities)", () => {
     expect(html).toMatch(/<option[^>]*>16:9<\/option>/);
     expect(html).toMatch(/<option[^>]*>720p<\/option>/);
     expect(html).toMatch(/<option[^>]*>1080p<\/option>/);
+    // Story 5.5: the frame slots render from the SAME surface (the surface
+    // values, surface order) — the Prompt bar's typed slots.
+    expect(html).toContain("Référence Départ");
+    expect(html).toContain("Référence Fin");
+    expect(html).not.toContain("Référence Personnage");
+    expect(html).not.toContain("Référence Style");
   });
 
   it("a zero-field video surface gets NO static image schema — no schema authority, never the image chips (S2FR-1)", async () => {

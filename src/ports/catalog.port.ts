@@ -138,18 +138,55 @@ export interface CatalogStore {
  *
  * Story 5.2: this closed vocabulary is ALSO the ONLY field ids the surface
  * interpreter (`schemaFromSurface`) may ever emit — a surface key outside it
- * (`seed`, `input_references`, `supported_frame_images`, …) is silently
- * skipped (the closed validator/estimator/transport cannot interpret it,
- * S2FR-1). The `ratio`/`output_count` spellings exist for WaveSpeed parity
- * only; the OpenRouter surface emits the `aspect_ratio`/`resolution`/`n` ids.
+ * (`seed`, `allowed_passthrough_parameters`, …) is silently skipped (the
+ * closed validator/estimator/transport cannot interpret it, S2FR-1). The
+ * `ratio`/`output_count` spellings exist for WaveSpeed parity only; the
+ * OpenRouter surface emits the `aspect_ratio`/`resolution`/`n` ids.
+ *
+ * Story 5.5: the reference/frame capacity joins the vocabulary as NON-scalar
+ * field kinds — `input_references` (image models: the surface's exact max
+ * bounds the typed slots) and `supported_frame_images` (video models: the
+ * exact frame values). They are NOT user parameters: `effectiveParams` never
+ * emits them into params, the chips row never renders a control for them,
+ * and the validator accepts any (absent) value — they are consumed by the
+ * slot derivation (core/references/slots.ts `modelSlotSet`) and the launch
+ * validation, making the stored surface the single slot authority (AD-10).
  */
+
+/** Closed frame-image vocabulary (Story 5.5) — the provider's frame keys. */
+export type FrameImage = "first_frame" | "last_frame";
+
 export type ParameterField =
   | { id: "ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "duration"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "output_count"; label: string; kind: "number"; min: number; max: number; default: number }
   | { id: "aspect_ratio"; label: string; kind: "select"; options: readonly string[]; default: string }
   | { id: "resolution"; label: string; kind: "select"; options: readonly string[]; default: string }
-  | { id: "n"; label: string; kind: "number"; min: number; max: number; default: number };
+  | { id: "n"; label: string; kind: "number"; min: number; max: number; default: number }
+  | {
+      id: "input_references";
+      label: string;
+      kind: "reference_capacity";
+      /** Lower bound of the surface range (typically 0 — attaching is optional). */
+      min: number;
+      /** The model's EXACT reference maximum — the slot/counter authority. */
+      max: number;
+    }
+  | {
+      id: "supported_frame_images";
+      label: string;
+      kind: "frame_slots";
+      /** The surface's EXACT frame values, in surface order (no invented slot). */
+      frames: readonly FrameImage[];
+    };
+
+/** True for the kinds that render a user-facing chip control (select/number).
+ *  Story 5.5's capacity kinds are descriptors — never a control, never a param. */
+export function isUserParamField(
+  field: ParameterField,
+): field is Extract<ParameterField, { kind: "select" | "number" }> {
+  return field.kind === "select" || field.kind === "number";
+}
 
 /** A model's parameter schema — adapter-exported, closed, serializable. */
 export interface ParameterSchema {

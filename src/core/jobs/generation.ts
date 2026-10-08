@@ -34,7 +34,14 @@ import {
   effectiveParams,
   type ParameterError,
 } from "../providers/validate";
-import { MAX_REFERENCES, REFERENCE_SLOTS, type ReferenceSlotId } from "../references/slots";
+import {
+  MAX_REFERENCES,
+  modelSlotSet,
+  REFERENCE_SLOTS,
+  type ModelSlotSet,
+  type ReferenceSlot,
+  type ReferenceSlotId,
+} from "../references/slots";
 import type { ParameterSchema } from "../../ports/catalog.port";
 import { isProviderId, PROVIDER_CATALOG } from "../providers/catalog";
 import { getCatalogStore } from "../providers/catalog-registry";
@@ -340,14 +347,33 @@ export const LAUNCH_PROMPT_TOO_LONG_MESSAGE = `Votre prompt est trop long (${PRO
 export const LAUNCH_MODEL_UNKNOWN_MESSAGE = "Modèle inconnu ou inactif. Choisissez un modèle dans la liste.";
 export const LAUNCH_UNPRICED_MESSAGE = "Ce modèle n'a pas de prix connu : la génération est refusée.";
 export const LAUNCH_REFERENCE_TYPE_MESSAGE = "Seules les images sont acceptées en référence.";
-export const LAUNCH_REFERENCE_COUNT_MESSAGE = `Trop de références : ${MAX_REFERENCES} maximum.`;
 /** Dedicated duplicate-slot copy — distinct from the count copy (server-callable surface). */
 export const LAUNCH_REFERENCE_DUPLICATE_MESSAGE =
   "Chaque emplacement de référence accepte un seul fichier : retirez la référence existante avant d'en ajouter une autre.";
 export const LAUNCH_REFERENCE_SIZE_MESSAGE = `Référence trop lourde : ${Math.round(REFERENCE_MAX_BYTES / (1024 * 1024))} Mo maximum par image.`;
 export const LAUNCH_REFERENCE_SLOT_UNKNOWN_MESSAGE = "Emplacement de référence inconnu.";
+/**
+ * Story 5.5 — the model-driven French rejections. The count copy names the
+ * MODEL's exact max (the I/O matrix: « French count rejection naming the
+ * model max »); a max-0 model (no reference capacity in its surface) gets
+ * its own line; a carried reference whose slot the model does not expose
+ * (a vary carrying Personnage/Style onto a video model, Fin onto a
+ * first_frame-only model) is rejected with the slot named.
+ */
+export const LAUNCH_REFERENCE_MODEL_NONE_MESSAGE = "Ce modèle n'accepte pas de référence.";
+export function launchReferenceCountMessage(max: number): string {
+  return max <= 0
+    ? LAUNCH_REFERENCE_MODEL_NONE_MESSAGE
+    : `Trop de références : ${max} maximum pour ce modèle.`;
+}
+export function launchReferenceSlotModelMessage(slotLabel: string): string {
+  return `Ce modèle n'accepte pas de référence sur l'emplacement « ${slotLabel} ».`;
+}
 /** Worker-side copy. */
 export const GENERATION_OUTPUT_SAVE_FAILURE_MESSAGE = "Le résultat n'a pas pu être sauvegardé.";
+/** Story 5.5 — a stored reference object could not be read back at submit. */
+export const GENERATION_REFERENCE_RESOLVE_FAILURE_MESSAGE =
+  "Une référence n'a pas pu être lue depuis le stockage : la génération a été abandonnée.";
 export const GENERATION_TIMEOUT_MESSAGE = "La génération a pris trop de temps et a été abandonnée.";
 /** Crash-recovery copy — the stale rows the sweeper produces (distinct voices). */
 export const STALE_RUNNING_MESSAGE =
@@ -452,9 +478,21 @@ export interface LaunchInput {
   references: readonly LaunchReferenceInput[];
 }
 
-function validateLaunchReferences(references: readonly LaunchReferenceInput[]): void {
-  if (references.length > MAX_REFERENCES) {
-    throw new LaunchValidationError(LAUNCH_REFERENCE_COUNT_MESSAGE);
+/**
+ * THE reference validation over the MODEL's slot set (Story 5.5): the closed
+ * vocabulary, duplicate-slot and type/size checks keep their existing French
+ * copies; the COUNT and slot-membership checks run against the model's
+ * derived slot set (`modelSlotSet` over the schema — the stored surface is
+ * the single slot authority). A carried reference onto a model lacking the
+ * slot or over the model max is refused in French, nothing enqueued.
+ */
+function validateLaunchReferences(
+  references: readonly LaunchReferenceInput[],
+  slots: readonly ReferenceSlot[],
+  max: number,
+): void {
+  if (references.length > max) {
+    throw new LaunchValidationError(launchReferenceCountMessage(max));
   }
   const seen = new Set<string>();
   for (const reference of references) {
@@ -465,14 +503,56 @@ function validateLaunchReferences(references: readonly LaunchReferenceInput[]): 
       throw new LaunchValidationError(LAUNCH_REFERENCE_DUPLICATE_MESSAGE);
     }
     seen.add(reference.slot);
+    const modelSlot = slots.find((slot) => slot.id === reference.slot);
+    if (modelSlot === undefined) {
+      // The slot exists in the vocabulary but the model's surface does not
+      // expose it (e.g. Personnage/Style carried onto a video model, Fin onto
+      // a first_frame-only model) — French rejection, nothing enqueued.
+      throw new LaunchValidationError(launchReferenceSlotModelMessage(modelSlotLabel(reference.slot)));
+    }
     if (!reference.contentType.startsWith("image/")) {
       throw new LaunchValidationError(LAUNCH_REFERENCE_TYPE_MESSAGE);
     }
-    // The byte cap is kind-agnostic in intent but a reused entry carries no
-    // bytes yet — its cap is enforced at resolution time (the source record's
-    // recorded byte count, below in launchGeneration).
-    if (reference.kind === "upload" && reference.bytes.byteLength > REFERENCE_MAX_BYTES) {
+    // The byte bounds are kind-agnostic in intent but a reused entry carries
+    // no bytes yet — its cap is enforced at resolution time (the source
+    // record's recorded byte count, below in launchGeneration). A ZERO-byte
+    // upload is rejected too: it would reach the provider as an empty data:
+    // URL the model cannot interpret.
+    if (
+      reference.kind === "upload" &&
+      (reference.bytes.byteLength === 0 || reference.bytes.byteLength > REFERENCE_MAX_BYTES)
+    ) {
       throw new LaunchValidationError(LAUNCH_REFERENCE_SIZE_MESSAGE);
+    }
+  }
+}
+
+/** The pinned slot label for a reference (REFERENCE_SLOTS vocabulary). */
+function modelSlotLabel(slot: ReferenceSlotId): string {
+  return REFERENCE_SLOTS.find((candidate) => candidate.id === slot)?.label ?? slot;
+}
+
+/**
+ * Story 5.5 — the carried-reference re-validation (relaunch/vary): the row's
+ * recorded references run against the model's CURRENT slot set (`modelSlotSet`
+ * over the re-resolved schema). A carried reference onto a model lacking the
+ * slot or over the model's max is refused in French, nothing enqueued —
+ * never a queued row the worker cannot submit. The recorded type/size were
+ * already validated at the original launch (and the reuse claim re-checks
+ * the size at relaunch-record time).
+ */
+function validateCarriedGenerationReferences(
+  references: readonly GenerationReferenceRecord[],
+  slotSet: ModelSlotSet,
+): void {
+  if (references.length > slotSet.max) {
+    throw new LaunchValidationError(launchReferenceCountMessage(slotSet.max));
+  }
+  for (const reference of references) {
+    if (!slotSet.slots.some((slot) => slot.id === reference.slot)) {
+      throw new LaunchValidationError(
+        launchReferenceSlotModelMessage(modelSlotLabel(reference.slot)),
+      );
     }
   }
 }
@@ -512,7 +592,10 @@ export function validateLaunchInput(
   if (parameterErrors.length > 0) {
     throw new LaunchParametersError(parameterErrors[0]!.message, parameterErrors);
   }
-  validateLaunchReferences(input.references);
+  // Story 5.5: the model's slot set derives from the SAME schema — the
+  // validation authority for both the params and the reference slots.
+  const slotSet = modelSlotSet(schema);
+  validateLaunchReferences(input.references, slotSet.slots, slotSet.max);
 }
 
 // ---------------------------------------------------------------------------
@@ -930,6 +1013,10 @@ export async function relaunchGeneration(userId: string, id: string): Promise<{ 
   if (row.params.seed !== undefined) {
     params.seed = row.params.seed;
   }
+  // Story 5.5: the carried references are re-validated against the model's
+  // CURRENT slot set (the re-resolved schema) — a surface drift that dropped
+  // the slot/capacity refuses the relaunch in French, nothing enqueued.
+  validateCarriedGenerationReferences(row.references, modelSlotSet(schema));
   const estimate = estimateGeneration(model, params);
   if (estimate.kind === "unpriced") {
     throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);
@@ -987,6 +1074,10 @@ export async function varyGeneration(userId: string, id: string): Promise<{ id: 
   const params = effectiveParams(schema, row.params);
   // THE variation semantics: identical parameters, NEW seed — core-owned.
   params.seed = uuidv7();
+  // Story 5.5: the carried references are re-validated against the model's
+  // CURRENT slot set (the re-resolved schema) — a surface drift that dropped
+  // the slot/capacity refuses the vary in French, nothing enqueued.
+  validateCarriedGenerationReferences(row.references, modelSlotSet(schema));
   const estimate = estimateGeneration(model, params);
   if (estimate.kind === "unpriced") {
     throw new LaunchValidationError(LAUNCH_UNPRICED_MESSAGE);

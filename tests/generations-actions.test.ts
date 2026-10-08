@@ -4,6 +4,11 @@
  * their French copy (never the generic line), unexpected failures kept
  * generic, success returning data (+ revalidatePath), and cancel mapping
  * GenerationAccessError (keys-actions idiom).
+ *
+ * Story 5.5 (AC-2): the MODEL fixture carries a STORED image surface
+ * (interacted with through the REAL `schemaFromOpenRouterSurface`) — the
+ * launches with a `depart` reference ride the model-slot gate. The
+ * surface-less AC-3 change has its own pinned tests (slots suite).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +36,7 @@ const { registerKeyStore } = await import("../src/core/keys/registry");
 const { registerProjects } = await import("../src/core/projects/registry");
 const { registerGenerations } = await import("../src/core/jobs/registry");
 const { registerStorage } = await import("../src/core/storage/registry");
+const { schemaFromOpenRouterSurface } = await import("../src/adapters/openrouter/parameters");
 const { microUsd } = await import("../src/core/shared/micro-usd");
 
 const MODEL = {
@@ -39,7 +45,20 @@ const MODEL = {
   label: "Test Image",
   modality: "image" as const,
   priceMicroUsd: microUsd(5_000_000),
-  parameterSurface: null,
+  // Story 5.5 (AC-2): the fixture carries a STORED surface — the launch path
+  // resolves the row schema through the registered adapter's real
+  // `schemaFromSurface`, so the depart slot is launchable here (and a
+  // surface-less model would expose NO slots — AC-3 has its own suite).
+  parameterSurface: {
+    supported_parameters: {
+      aspect_ratio: { type: "string", enum: ["1:1", "16:9"], default: "1:1" },
+      n: { type: "integer", minimum: 1, maximum: 1, default: 1 },
+      // Story 5.5: the four slots this suite launches with must exist on the
+      // surface — the model capacity field (AC-1's exact-max idiom) restores
+      // the reference-carrying launches (upload + reuse) these tests pin.
+      input_references: { type: "integer", minimum: 0, maximum: 4, default: 0 },
+    },
+  },
 };
 
 const SCHEMA: import("../src/ports/catalog.port").ParameterSchema = {
@@ -54,8 +73,11 @@ function registerHappyPorts() {
     async listActiveModels(modality) {
       return modality === "image" ? [MODEL] : [];
     },
-    async getActiveModel() {
-      return null;
+    async getActiveModel(_provider, providerModelId) {
+      // Story 5.5 (AC-2): the launch path resolves the row schema through
+      // this point read — the MODEL row's STORED surface makes the depart
+      // slot launchable here (AC-3's surface-less change has its own suite).
+      return providerModelId === MODEL.providerModelId ? MODEL : null;
     },
     async isCatalogStale() {
       return false;
@@ -72,7 +94,9 @@ function registerHappyPorts() {
     },
     fetchCatalog: async () => ({ provider: "openrouter", models: [], modalities: [], fetchedAt: new Date() }),
     getParameterSchema: () => SCHEMA,
-    schemaFromSurface: () => null,
+    // Story 5.5: the real interpreter — capability derives from the STORED
+    // surface, not from a stub (AC-2).
+    schemaFromSurface: schemaFromOpenRouterSurface,
   });
   registerKeyStore({
     async findActiveKeyIdByProvider() {

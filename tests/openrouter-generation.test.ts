@@ -113,6 +113,71 @@ describe("openrouter adapter — image submit (synchronous, in-process handoff)"
     expect(result.usageCost).toEqual({ costMicroUsd: 3_100, rawCostUsd: 0.0031, isByok: null });
   });
 
+  it("references ride the wire (5.5): request references compose the input_references image_url entries in order", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(200, await fixture(join("openrouter", "images-200.json")));
+    const adapter = createOpenRouterAdapter();
+    const pngBytes = Buffer.from("png-reference-bytes-1");
+    const jpgBytes = Buffer.from("jpg-reference-bytes-2");
+    const taskId = await adapter.submit(
+      {
+        kind: "image",
+        providerModelId: "openrouter/test-image-model",
+        prompt: "un chat (fixture)",
+        params: {},
+        references: [
+          { slot: "depart", contentType: "image/png", bytes: pngBytes },
+          { slot: "style", contentType: "image/jpeg", bytes: jpgBytes },
+        ],
+      },
+      OPENROUTER_KEY,
+    );
+    expect(taskId).toBe("fixture-generation-id");
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // Story 5.5 (live-verified 2026-10-05): the attached references reach the
+    // wire as `{type:"image_url", image_url:{url: data:}}` entries under the
+    // top-level `input_references` key, in request order; the no-reference
+    // bodies above stay byte-identical.
+    expect(init.body).toBe(JSON.stringify({
+      model: "openrouter/test-image-model",
+      prompt: "un chat (fixture)",
+      input_references: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${pngBytes.toString("base64")}` } },
+        { type: "image_url", image_url: { url: `data:image/jpeg;base64,${jpgBytes.toString("base64")}` } },
+      ],
+    }));
+  });
+
+  it("references compose WITH non-empty params (5.5): the exact body spreads params then appends input_references", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(200, await fixture(join("openrouter", "images-200.json")));
+    const adapter = createOpenRouterAdapter();
+    const pngBytes = Buffer.from("param-ref-bytes");
+    const taskId = await adapter.submit(
+      {
+        kind: "image",
+        providerModelId: "openrouter/test-image-model",
+        prompt: "un chat (fixture)",
+        params: { aspect_ratio: "16:9", n: 2 },
+        references: [{ slot: "depart", contentType: "image/png", bytes: pngBytes }],
+      },
+      OPENROUTER_KEY,
+    );
+    expect(taskId).toBe("fixture-generation-id");
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // Pinned FULL body: the surface params spread first (never clobbered),
+    // then model/prompt at transport level, then the input_references entries.
+    expect(init.body).toBe(JSON.stringify({
+      aspect_ratio: "16:9",
+      n: 2,
+      model: "openrouter/test-image-model",
+      prompt: "un chat (fixture)",
+      input_references: [
+        { type: "image_url", image_url: { url: `data:image/png;base64,${pngBytes.toString("base64")}` } },
+      ],
+    }));
+  });
+
   it("no provider id in the response → orimg- synthetic taskId, no follow-up fetch, usage.cost fallback (isByok null)", async () => {
     const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
     const fetchMock = stubFetch(200, JSON.stringify({
@@ -304,6 +369,66 @@ describe("openrouter adapter — video submit/poll (closed status vocabulary)", 
     await adapter.poll("fixture-video-id", OPENROUTER_KEY);
     expect(timeoutSpy).toHaveBeenCalledWith(10_000);
     timeoutSpy.mockRestore();
+  });
+
+  it("video frame references ride the wire (5.5): depart/fin compose the top-level first_frame/last_frame image_url keys", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
+    const adapter = createOpenRouterAdapter();
+    const firstBytes = Buffer.from("first-frame-bytes");
+    const lastBytes = Buffer.from("last-frame-bytes");
+    await adapter.submit(
+      {
+        kind: "video",
+        providerModelId: "openrouter/test-video-model",
+        prompt: "vague (fixture)",
+        params: { duration: "5", aspect_ratio: "16:9" },
+        references: [
+          { slot: "depart", contentType: "image/png", bytes: firstBytes },
+          { slot: "fin", contentType: "image/png", bytes: lastBytes },
+        ],
+      },
+      OPENROUTER_KEY,
+    );
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // Story 5.5 (202-accepted live 2026-10-05; provider consumption unproven —
+    // the /videos endpoint tolerates the keys without validating them): video
+    // frame references are top-level `first_frame`/`last_frame` keys each
+    // carrying the image_url object; the duration coercion and the
+    // params-spread are unchanged.
+    expect(init.body).toBe(JSON.stringify({
+      duration: 5,
+      aspect_ratio: "16:9",
+      model: "openrouter/test-video-model",
+      prompt: "vague (fixture)",
+      first_frame: { type: "image_url", image_url: { url: `data:image/png;base64,${firstBytes.toString("base64")}` } },
+      last_frame: { type: "image_url", image_url: { url: `data:image/png;base64,${lastBytes.toString("base64")}` } },
+    }));
+  });
+
+  it("video references other than depart/fin (personnage/style) never map to a wire key (5.5 defensive filter)", async () => {
+    const { createOpenRouterAdapter } = await import("../src/adapters/openrouter/adapter");
+    const fetchMock = stubFetch(202, await fixture(join("openrouter", "videos-submit-202.json")));
+    const adapter = createOpenRouterAdapter();
+    await adapter.submit(
+      {
+        kind: "video",
+        providerModelId: "openrouter/test-video-model",
+        prompt: "vague (fixture)",
+        params: { duration: "5" },
+        references: [{ slot: "personnage", contentType: "image/png", bytes: Buffer.from("png") }],
+      },
+      OPENROUTER_KEY,
+    );
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    // The closed mapping (depart → first_frame, fin → last_frame) filters
+    // every non-frame slot — no personnage key, no first/last key: the body
+    // stays the no-reference wire shape (core validation rejects the vary).
+    expect(init.body).toBe(JSON.stringify({
+      duration: 5,
+      model: "openrouter/test-video-model",
+      prompt: "vague (fixture)",
+    }));
   });
 
   it("videos 202 without an id → provider_error (retryable) — the no-id guard is unchanged (spec 5.3 matrix)", async () => {

@@ -26,6 +26,13 @@ function imageSurface(supportedParameters: Record<string, unknown>): unknown {
   return { supported_parameters: supportedParameters };
 }
 
+/** The union `default` — `undefined` on the 5.5 capacity/frame descriptors. */
+function defaultOf(field: unknown): unknown {
+  return typeof field === "object" && field !== null && "default" in field
+    ? (field as { readonly default?: unknown }).default
+    : undefined;
+}
+
 const ASPECT_RATIO_ENTRY = {
   type: "string",
   enum: ["1:1", "4:3", "3:4", "16:9", "9:16"],
@@ -100,8 +107,8 @@ describe("schemaFromOpenRouterSurface — images shape", () => {
         n: { type: "integer", minimum: 2, maximum: 8 },
       }),
     );
-    expect(schema!.fields[0]!.default).toBe("9:16");
-    expect(schema!.fields[1]!.default).toBe(2);
+    expect(defaultOf(schema!.fields[0]!)).toBe("9:16");
+    expect(defaultOf(schema!.fields[1]!)).toBe(2);
   });
 
   it("ignores a surface default that is not one of the enum options / out of the range bounds", () => {
@@ -111,11 +118,11 @@ describe("schemaFromOpenRouterSurface — images shape", () => {
         n: { type: "integer", minimum: 1, maximum: 4, default: 99 },
       }),
     );
-    expect(schema!.fields[0]!.default).toBe("1:1");
-    expect(schema!.fields[1]!.default).toBe(1);
+    expect(defaultOf(schema!.fields[0]!)).toBe("1:1");
+    expect(defaultOf(schema!.fields[1]!)).toBe(1);
   });
 
-  it("skips keys outside the closed vocabulary (seed, input_references, …) and non-enum/non-range entries", () => {
+  it("skips keys outside the closed vocabulary (seed, prompt) — but INTERPRETS input_references (Story 5.5)", () => {
     const schema = schemaFromOpenRouterSurface(
       imageSurface({
         seed: { type: "integer", minimum: 0, maximum: 2 ** 53 },
@@ -124,7 +131,54 @@ describe("schemaFromOpenRouterSurface — images shape", () => {
         prompt: { type: "string" },
       }),
     );
-    expect(schema!.fields.map((field) => field.id)).toEqual(["aspect_ratio"]);
+    expect(schema!.fields.map((field) => field.id)).toEqual(["aspect_ratio", "input_references"]);
+    // The capacity descriptor carries the surface's EXACT max (the slot
+    // authority) and is NOT a user param (no default, never a chip).
+    expect(schema!.fields[1]).toEqual({
+      id: "input_references",
+      label: "Références",
+      kind: "reference_capacity",
+      min: 0,
+      max: 14,
+    });
+  });
+
+  it("emits the reference capacity after n, in the pinned canonical order (Story 5.5)", () => {
+    const schema = schemaFromOpenRouterSurface(
+      imageSurface({
+        input_references: { type: "integer", minimum: 0, maximum: 2 },
+        n: N_ENTRY,
+        resolution: RESOLUTION_ENTRY,
+        aspect_ratio: ASPECT_RATIO_ENTRY,
+      }),
+    );
+    // Pinned order: aspect_ratio → resolution → n → input_references.
+    expect(schema!.fields.map((field) => field.id)).toEqual([
+      "aspect_ratio",
+      "resolution",
+      "n",
+      "input_references",
+    ]);
+  });
+
+  it("a max-0 input_references exposes NO capacity (no slots) — but an uninterpretable entry is skipped", () => {
+    // max 0 → the model accepts no references — no descriptor.
+    expect(
+      schemaFromOpenRouterSurface(
+        imageSurface({ aspect_ratio: ASPECT_RATIO_ENTRY, input_references: { type: "integer", minimum: 0, maximum: 0 } }),
+      )!.fields.map((field) => field.id),
+    ).toEqual(["aspect_ratio"]);
+    // Uninterpretable entry (unbounded, fractional, non-integer bounds) — skipped.
+    expect(
+      schemaFromOpenRouterSurface(
+        imageSurface({ aspect_ratio: ASPECT_RATIO_ENTRY, input_references: { type: "integer", minimum: 0 } }),
+      )!.fields.map((field) => field.id),
+    ).toEqual(["aspect_ratio"]);
+    expect(
+      schemaFromOpenRouterSurface(
+        imageSurface({ aspect_ratio: ASPECT_RATIO_ENTRY, input_references: { type: "integer", minimum: 0.5, maximum: 9.5 } }),
+      )!.fields.map((field) => field.id),
+    ).toEqual(["aspect_ratio"]);
   });
 
   it("skips an unbounded range (n without a finite maximum) — the closed validator needs both ends", () => {
@@ -169,7 +223,7 @@ describe("schemaFromOpenRouterSurface — images shape", () => {
 });
 
 describe("schemaFromOpenRouterSurface — videos shape", () => {
-  it("maps the top-level video arrays into selects, canonical order aspect_ratio → duration → resolution", () => {
+  it("maps the top-level video arrays into selects + the frame-slot descriptor, canonical order aspect_ratio → duration → resolution → supported_frame_images", () => {
     const schema = schemaFromOpenRouterSurface({
       supported_aspect_ratios: ["16:9", "9:16"],
       supported_durations: [5, 8],
@@ -181,8 +235,9 @@ describe("schemaFromOpenRouterSurface — videos shape", () => {
       "aspect_ratio",
       "duration",
       "resolution",
+      "supported_frame_images",
     ]);
-    const [ratio, duration, resolution] = schema!.fields;
+    const [ratio, duration, resolution, frameSlots] = schema!.fields;
     expect(ratio).toMatchObject({
       id: "aspect_ratio",
       label: "Format",
@@ -205,27 +260,49 @@ describe("schemaFromOpenRouterSurface — videos shape", () => {
       options: ["720p", "1080p"],
       default: "720p",
     });
+    // Story 5.5: EXACTLY the surface's frame values, in surface order — no
+    // invented frame, no user param (no default).
+    expect(frameSlots).toEqual({
+      id: "supported_frame_images",
+      label: "Images de cadrage",
+      kind: "frame_slots",
+      frames: ["first_frame", "last_frame"],
+    });
   });
 
-  it("maps the recorded videos-models fixture shape end to end (supported_frame_images skipped)", () => {
+  it("maps the recorded videos-models fixture shape end to end (supported_frame_images NOW emitted)", () => {
     const fixture = JSON.parse(
       readFileSync("fixtures/openrouter/videos-models-200.json", "utf8"),
     ) as { data: Record<string, unknown>[] };
     const schema = schemaFromOpenRouterSurface(fixture.data[0]);
     expect(schema).not.toBeNull();
-    // Story 5.5 owns frame images at the schema level — never emitted here.
+    // Story 5.5 owns frame images at the schema level — emitted after the
+    // resolution chip, with the fixture's exact frame values in order.
     expect(schema!.fields.map((field) => field.id)).toEqual([
       "aspect_ratio",
       "duration",
       "resolution",
+      "supported_frame_images",
     ]);
+    expect(schema!.fields[3]).toMatchObject({ kind: "frame_slots" });
   });
 
-  it("maps a partial video surface (durations only) and skips empty arrays", () => {
+  it("maps a partial video surface (durations only) and skips empty/unknown frame arrays", () => {
     expect(schemaFromOpenRouterSurface({ supported_durations: [8] })!.fields.map((f) => f.id)).toEqual([
       "duration",
     ]);
+    // An empty or unknown-value frame array emits NO descriptor (no invented
+    // slot — the closed frame vocabulary is first_frame/last_frame only).
     expect(schemaFromOpenRouterSurface({ supported_aspect_ratios: [] })).toBeNull();
+    expect(schemaFromOpenRouterSurface({ supported_frame_images: [] })).toBeNull();
+    expect(
+      schemaFromOpenRouterSurface({ supported_frame_images: ["mystery_frame"] }),
+    ).toBeNull();
+    // Surface order preserved; duplicates deduped.
+    expect(
+      schemaFromOpenRouterSurface({
+        supported_frame_images: ["last_frame", "first_frame", "last_frame"],
+      })!.fields[0]).toMatchObject({ frames: ["last_frame", "first_frame"] });
     expect(schemaFromOpenRouterSurface({})).toBeNull();
   });
 });

@@ -23,6 +23,26 @@ import type { MicroUsdInt } from "../core/shared/micro-usd";
  */
 export type GenerationKind = "image" | "video" | "audio";
 
+/**
+ * One resolved reference the worker carries alongside the request (Story 5.5,
+ * additive-optional): the storage-key has ALREADY been resolved into raw bytes
+ * by the worker (which holds the storage port) — the adapter stays
+ * storage-blind (hexagonal) and composes the provider wire form (`data:` URL
+ * under `input_references` / the video frame keys) at submit time. Absent
+ * when the launch carried no reference.
+ */
+export interface GenerationReference {
+  /** Closed slot vocabulary id — the adapter maps slot → wire key (image:
+   *  all slots ride `input_references` in REFERENCE_SLOTS order; video:
+   *  depart → first_frame, fin → last_frame; Personnage/Style never map —
+   *  core validation rejects a vary carrying them onto a video model). */
+  slot: "depart" | "fin" | "personnage" | "style";
+  /** The image content type as stored (always `image/*` — validated at launch). */
+  contentType: string;
+  /** Raw image bytes (the referenced generation's stored output). */
+  bytes: Uint8Array;
+}
+
 /** Neutral generation request (AD-2): modality + provider model + open params. */
 export interface GenerationRequest {
   /** Closed modality decided by the caller (Story 2.5 worker, catalog-driven). */
@@ -34,6 +54,13 @@ export interface GenerationRequest {
   prompt: string;
   /** Neutral parameter container — never validated here (adapter schemas are Story 2.2). */
   params: Record<string, unknown>;
+  /**
+   * Story 5.5 (additive, optional): references the launch attached, resolved
+   * to bytes by the worker before `submit`. The adapters compose the wire
+   * form; no reference ever rides `params` (the params schema stays
+   * parameter-only).
+   */
+  references?: readonly GenerationReference[];
 }
 
 /** Closed provider status vocabulary, mapped onto the DB state machine (AD-2). */

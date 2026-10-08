@@ -18,7 +18,7 @@ const { PromptBar, filesFromTransfer } = await import(
   "../src/components/prompt-bar"
 );
 type PromptBarReferences = import("../src/components/prompt-bar").PromptBarReferences;
-import { acceptReference, REFERENCE_SLOTS, type ReferenceSlotId } from "../src/core/references/slots";
+import { acceptReference, MAX_REFERENCES, REFERENCE_SLOTS, type ReferenceSlotId } from "../src/core/references/slots";
 
 const EMPTY_REFERENCES: PromptBarReferences = {
   depart: null,
@@ -27,8 +27,18 @@ const EMPTY_REFERENCES: PromptBarReferences = {
   style: null,
 };
 
-/** The parent-side lift (parameter-chips idiom): Files + object URLs owned here. */
-function ControlledBar() {
+/**
+ * The parent-side lift (parameter-chips idiom): Files + object URLs owned here.
+ * Story 5.5: the slot set is model-driven — the wrapper mirrors the chips
+ * row's routing over the PASSED slots (default = the legacy four at max 4).
+ */
+function ControlledBar({
+  slots = REFERENCE_SLOTS,
+  maxSlots = MAX_REFERENCES,
+}: {
+  slots?: typeof REFERENCE_SLOTS;
+  maxSlots?: number;
+} = {}) {
   const [prompt, setPrompt] = useState("");
   const [references, setReferences] = useState<PromptBarReferences>(EMPTY_REFERENCES);
   const urlsRef = useRef<Partial<Record<ReferenceSlotId, string>>>({});
@@ -58,7 +68,7 @@ function ControlledBar() {
   ):
     | { assigned: true }
     | { assigned: false; target: ReferenceSlotId | "bar"; reason: "type" | "count" } => {
-    const empty = REFERENCE_SLOTS.find((slot) => referencesRef.current[slot.id] === null);
+    const empty = slots.find((slot) => referencesRef.current[slot.id] === null);
     const decision = acceptReference({ contentType: file.type }, empty === undefined);
     if (decision.kind === "reject") {
       return {
@@ -72,7 +82,15 @@ function ControlledBar() {
   };
 
   return (
-    <PromptBar prompt={prompt} onPromptChange={setPrompt} references={references} onAssign={assign} onAccept={accept}>
+    <PromptBar
+      prompt={prompt}
+      onPromptChange={setPrompt}
+      references={references}
+      slots={slots}
+      maxSlots={maxSlots}
+      onAssign={assign}
+      onAccept={accept}
+    >
       <button type="button">Générer</button>
     </PromptBar>
   );
@@ -110,10 +128,10 @@ afterEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 });
 
-function mount() {
+function mount(props: Parameters<typeof ControlledBar>[0] = {}) {
   return act(async () => {
     root = createRoot(host);
-    root.render(<ControlledBar />);
+    root.render(<ControlledBar {...props} />);
   });
 }
 
@@ -204,6 +222,20 @@ describe("PromptBar mounted (the event wiring, happy-dom)", () => {
     );
     expect(counterText()).toContain("4 / 4 références");
     expect(createdUrls).toHaveLength(createdBefore);
+  });
+
+  it("a max-0 model (no slots): paste routes to the count rejection naming the model (5.5)", async () => {
+    await mount({ slots: [], maxSlots: 0 });
+
+    fire(host.querySelector("textarea")!, "paste", { files: [PNG()] });
+
+    // The dedicated max-0 copy — not the « les N références » line.
+    expect(host.querySelector("#prompt-bar-rejection")?.textContent).toContain(
+      "Ce modèle n'accepte pas de référence.",
+    );
+    // Nothing was assigned (no slot exists), no object URL created.
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(counterText()).toContain("0 / 0 références");
   });
 
   it("the « + Ajouter » picker fills its slot through the file input change", async () => {

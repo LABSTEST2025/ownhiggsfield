@@ -29,10 +29,21 @@ const SCHEMA: ParameterSchema = {
   fields: [
     { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
     { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+    // Story 5.5: the reference capacity rides the schema — the slot set and
+    // the count bound derive from THIS descriptor (model-driven authority).
+    { id: "input_references", label: "Références", kind: "reference_capacity", min: 0, max: 4 },
   ],
 };
 
-function pngReference(slot: "depart" | "fin" = "depart") {
+/** A schema WITHOUT the reference capacity — the model accepts no reference. */
+const SCHEMA_WITHOUT_REFS: ParameterSchema = {
+  fields: [
+    { id: "ratio", label: "Ratio", kind: "select", options: ["1:1", "16:9"], default: "1:1" },
+    { id: "output_count", label: "Nombre d'images", kind: "number", min: 1, max: 4, default: 1 },
+  ],
+};
+
+function pngReference(slot: "depart" | "fin" | "personnage" | "style" = "depart") {
   return {
     kind: "upload" as const,
     slot,
@@ -68,7 +79,10 @@ const {
   STALE_QUEUED_MESSAGE,
   LAUNCH_UNPRICED_MESSAGE,
   LAUNCH_REFERENCE_DUPLICATE_MESSAGE,
-  LAUNCH_REFERENCE_COUNT_MESSAGE,
+  launchReferenceCountMessage,
+  LAUNCH_REFERENCE_MODEL_NONE_MESSAGE,
+  launchReferenceSlotModelMessage,
+  LAUNCH_REFERENCE_SIZE_MESSAGE,
   UI_POLL_INTERVAL_MS,
   JOB_STRIP_MAX_ROWS,
   CARD_HIGHLIGHT_MS,
@@ -217,7 +231,7 @@ describe("launch validation (French, pre-write)", () => {
 
   it.each([
     { label: "wrong type", reference: { slot: "depart", fileName: "x.txt", contentType: "text/plain", bytes: new Uint8Array([1]) }, message: "Seules les images sont acceptées" },
-    { label: "too many", references: [pngReference("depart"), pngReference("fin"), { ...pngReference(), slot: "personnage" as const }, { ...pngReference(), slot: "style" as const }, pngReference()], message: LAUNCH_REFERENCE_COUNT_MESSAGE },
+    { label: "too many", references: [pngReference("depart"), pngReference("fin"), { ...pngReference(), slot: "personnage" as const }, { ...pngReference(), slot: "style" as const }, pngReference()], message: launchReferenceCountMessage(4) },
   ])("rejects $label references in French", ({ reference, references, message }) => {
     const input = {
       prompt: "x",
@@ -225,6 +239,49 @@ describe("launch validation (French, pre-write)", () => {
       references: (references ?? [reference]) as never,
     };
     expect(() => validateLaunchInput(input, MODEL, SCHEMA)).toThrow(message);
+  });
+
+  it("the count copy names the MODEL max (Story 5.5 — not the legacy bar bound)", () => {
+    const max2: ParameterSchema = {
+      fields: [
+        ...SCHEMA.fields.filter((field) => field.id !== "input_references"),
+        { id: "input_references", label: "Références", kind: "reference_capacity", min: 0, max: 2 },
+      ],
+    };
+    const input = {
+      prompt: "x",
+      params: {},
+      references: [pngReference("depart"), pngReference("fin"), pngReference("personnage")] as never,
+    };
+    expect(() => validateLaunchInput(input, MODEL, max2)).toThrow(
+      "Trop de références : 2 maximum pour ce modèle.",
+    );
+  });
+
+  it("rejects a carried reference on a slot the model does not expose — with the slot named", () => {
+    // input_references max 2 → Départ·Fin only; Personnage is a valid
+    // vocabulary slot the MODEL refuses (French, slot named).
+    const max2: ParameterSchema = {
+      fields: [
+        ...SCHEMA.fields.filter((field) => field.id !== "input_references"),
+        { id: "input_references", label: "Références", kind: "reference_capacity", min: 0, max: 2 },
+      ],
+    };
+    const input = { prompt: "x", params: {}, references: [pngReference("personnage")] as never };
+    expect(() => validateLaunchInput(input, MODEL, max2)).toThrow(
+      launchReferenceSlotModelMessage("Personnage"),
+    );
+  });
+
+  it("a model without reference capacity accepts NO reference — the model-none copy (AC 3)", () => {
+    const input = { prompt: "x", params: {}, references: [pngReference()] as never };
+    expect(() => validateLaunchInput(input, MODEL, SCHEMA_WITHOUT_REFS)).toThrow(
+      LAUNCH_REFERENCE_MODEL_NONE_MESSAGE,
+    );
+    // The capacity descriptor is NOT a user param — a stray client value is
+    // silently ignored (no unknown-param error, never emitted into params).
+    const stray = { prompt: "x", params: { input_references: 5 }, references: [] as never };
+    expect(() => validateLaunchInput(stray, MODEL, SCHEMA)).not.toThrow();
   });
 
   it("rejects a duplicate slot with the DEDICATED copy (distinct from the count copy)", () => {
@@ -235,7 +292,20 @@ describe("launch validation (French, pre-write)", () => {
         SCHEMA,
       );
     expect(run).toThrow(LAUNCH_REFERENCE_DUPLICATE_MESSAGE);
-    expect(LAUNCH_REFERENCE_DUPLICATE_MESSAGE).not.toBe(LAUNCH_REFERENCE_COUNT_MESSAGE);
+    expect(LAUNCH_REFERENCE_DUPLICATE_MESSAGE).not.toBe(launchReferenceCountMessage(4));
+  });
+
+  it("rejects a ZERO-byte upload with the size copy — an empty data: URL never reaches the provider", () => {
+    const empty = {
+      kind: "upload" as const,
+      slot: "depart" as const,
+      fileName: "empty.png",
+      contentType: "image/png",
+      bytes: new Uint8Array(0),
+    };
+    expect(() => validateLaunchInput({ prompt: "x", params: {}, references: [empty] }, MODEL, SCHEMA)).toThrow(
+      LAUNCH_REFERENCE_SIZE_MESSAGE,
+    );
   });
 
   it("rejects a reference over the named byte cap", () => {
@@ -2017,6 +2087,69 @@ describe("Story 5.2 — launch/relaunch/vary consume the surface-driven schema",
       seed: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(port.commands[0]!.estimatedCost).toBe(microUsd(20_000_000));
+  });
+
+  it("relaunch with carried references onto a model whose surface lacks the capacity is REFUSED in French — nothing enqueued (Story 5.5, matrix row 8)", async () => {
+    registerSurfaceCatalog(); // SURFACE carries no input_references → no slot authority
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set(
+      "gen-1",
+      row({
+        status: "failed",
+        references: [
+          { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+        ],
+      }),
+    );
+    registerGenerations(port);
+
+    await expect(relaunchGeneration("user-1", "gen-1")).rejects.toThrow(
+      "Ce modèle n'accepte pas de référence.",
+    );
+    expect(port.commands).toHaveLength(0);
+  });
+
+  it("vary with carried references over the model's slot max is REFUSED with the model max named — nothing enqueued (Story 5.5, matrix row 8)", async () => {
+    const capped = {
+      supported_parameters: {
+        ...SURFACE.supported_parameters,
+        input_references: { type: "integer", minimum: 0, maximum: 1 },
+      },
+    };
+    registerCatalogStore({
+      async replaceProviderCatalog() {},
+      async listActiveModels(modality) {
+        return modality === "image" ? [{ ...MODEL, parameterSurface: capped }] : [];
+      },
+      async getActiveModel() {
+        return { ...MODEL, parameterSurface: capped };
+      },
+      async isCatalogStale() {
+        return false;
+      },
+    });
+    registerProviderModule(schemaFromOpenRouterSurface);
+    registerKeyStore({ async findActiveKeyIdByProvider() { return "key-1"; } } as never);
+    registerStorage(makeStorage().storage);
+    const port = makeGenerationsPort();
+    port.rows.set(
+      "gen-1",
+      row({
+        status: "completed",
+        references: [
+          { slot: "depart", key: "references/user-1/gen-1/depart.png", contentType: "image/png", bytes: 3 },
+          { slot: "fin", key: "references/user-1/gen-1/fin.png", contentType: "image/png", bytes: 3 },
+        ],
+      }),
+    );
+    registerGenerations(port);
+
+    await expect(varyGeneration("user-1", "gen-1")).rejects.toThrow(
+      "Trop de références : 1 maximum pour ce modèle.",
+    );
+    expect(port.commands).toHaveLength(0);
   });
 
   it("a null surface keeps the STATIC fallback: n stays unknown and a static param still launches", async () => {
