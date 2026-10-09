@@ -60,3 +60,45 @@ context: ['_bmad-output/implementation-artifacts/epic-7-context.md']
 | Spec `status: 'in-progress'` stale during review | false | Workflow-defined sequencing: step-oneshot sets `done` only at Finalize, which happens now. |
 | Verification numbers cited without exact commands | low | Real bookkeeping gap. PATCHED: exact commands recorded in Implementation Notes. |
 | Spec + epic-context files untracked (durable record at risk) | false | Resolved by the commit step of this workflow: spec, epic-7-context, source and test are committed together; `sprint-status.yaml` is excluded (orchestrator-owned). |
+
+## Auto Run Result
+
+Status: done
+
+### Summary of implemented change
+
+Story 7.1 — the GALLERY generation card's meta row (model · params summary · cost · ★ · project select · Delete chip) now wraps (`flex-wrap` via a new `GALLERY_META_CLASS`, scoped to `variant === "gallery"`) instead of clipping: at the 3-column Bibliothèque grid's narrowest card (~380 px) the non-shrinking cost and the gallery-only controls flow onto a following line, `paramsSummary` keeps its `min-w-0 truncate` ellipsis, and the `ml-auto shrink-0` cost can never be clipped (UX-DR21). The Créer strip keeps its original single-line meta row — byte-identical rendering, so NO pinned assertion needed re-pinning (NFR-4); a new Story 7.1 SSR pin now guards the wrap (gallery carries the wrapped class, strip does not and contains no `flex-wrap` anywhere).
+
+### Files changed
+
+- `src/components/generation-grid.tsx` — new `GALLERY_META_CLASS` constant (`${META_CLASS} flex-wrap`) with a Story 7.1 comment; the meta-row div selects it for `variant === "gallery"` only; Story 7.1 paragraph added to the top docblock.
+- `tests/generation-grid.test.tsx` — new `GenerationCard Story 7.1 pins (UX-DR21 meta-row wrap)` describe: gallery meta row contains `flex min-w-0 items-center gap-2 text-xs text-text-tertiary flex-wrap`; strip contains the original class and no `flex-wrap`.
+- `_bmad-output/implementation-artifacts/epic-7-context.md` — compiled via the compile-epic-context subagent (new file).
+- `_bmad-output/implementation-artifacts/spec-7-1-ligne-meta-des-cartes-sans-debordement.md` — this spec (new file).
+- `_bmad-output/implementation-artifacts/deferred-work.md` — one new deferred entry (re-verify wrap after Story 5.2's longer paramsSummary values land).
+
+### Review findings breakdown
+
+- 10 findings triaged (blind-hunter only): high 1, low 6, false 2, deferred 1.
+- Patched (4 groups): missing Story 7.1 wrap pin (high — silent-regression guard); overstated `GALLERY_META_CLASS` comment (low); missing Story 7.1 docblock paragraph (low); exact verification commands unrecorded (low).
+- Deferred: 1 — re-verify the wrap behavior once Story 5.2's longer params summaries land (deferred-work.md, low/unverified).
+- Rejected: ternary-vs-helper style nit (single call site; `mediaClassFor` is multi-use).
+- False: stale `status: 'in-progress'` (workflow-defined sequencing; `done` set at Finalize); untracked artifacts (resolved by the commit step).
+
+### Follow-up review recommendation
+
+`true` — one high finding was patched (the missing wrap pin, now passing) and the ~380 px layout behavior has never been visually confirmed (headless run). A cheap human walkthrough (or `bmad-walkthrough`) of a Bibliothèque card at minimum grid width closes the residual.
+
+### Verification performed
+
+- `npx vitest run tests/generation-grid.test.tsx tests/generation-live.test.tsx tests/generation-viewer.test.tsx tests/bibliotheque-page.test.tsx tests/creer-page.test.tsx` — 151 passed (pre-pin).
+- `npx vitest run tests/generation-grid.test.tsx` — 62 passed (post-pin, including the new Story 7.1 pin).
+- `npx vitest run` — 983 passed, 10 skipped (post-pin full suite).
+- `npm run lint` — clean. `npx tsc --noEmit -p tsconfig.json` — clean.
+- Committed as `9c09a11` on `pi_branch` (baseline `19bd988`); `_bmad-output/implementation-artifacts/sprint-status.yaml` untouched (orchestrator-owned).
+
+### Residual risks
+
+- The ~380 px minimum-card-width behavior rests on CSS mechanics (flex-wrap + `shrink-0` cost + `min-w-0 truncate` params) and the SSR wrap pin — no browser-level visual check was performed; the exact wrapped-line count depends on content length.
+- The Créer strip meta row still cannot wrap: at very narrow strip widths it retains the clipping hazard this story deliberately does NOT fix (frozen AC, NFR-4) — any future strip fix requires deliberate re-pinning.
+- Story 5.2 will make `paramsSummary` longer and more varied; the wrap tolerance against those values is unverified until 5.2 lands (deferred-work entry).
