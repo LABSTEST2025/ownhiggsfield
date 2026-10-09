@@ -5,7 +5,8 @@ created: '2026-10-09'
 status: 'done' # draft | ready-for-dev | in-progress | in-review | done
 baseline_revision: 'c9c5a4e766983f388a3d325f9ab8b60c5aed8f93'
 review_loop_iteration: 0 # incremented by step-04 before each review loopback
-followup_review_recommended: false # set by step-04 on status: done — true if the LLM decided another review pass is worthwhilecontext: ['_bmad-output/implementation-artifacts/epic-7-context.md']
+followup_review_recommended: false # set by step-04 on status: done — true if the LLM decided another review pass is worthwhile
+context: ['_bmad-output/implementation-artifacts/epic-7-context.md']
 warnings: []
 deferred: # append-only machine-readable deferred review findings
   - summary: >-
