@@ -70,6 +70,18 @@
  * — the record is never silently lost. When the last visible card hides,
  * the « Bibliothèque vide » empty state renders client-side with the SAME
  * copy/CTA as the page's pinned server state (UX-DR13).
+ *
+ * Story 7.2 clamps the record panel's fixed width with `max-w-full`: below
+ * the ~412 px viewport threshold (380 px panel + 2×16 px `p-4`) the panel
+ * overflowed the vertically-scrolling `p-4 sm:p-6` container's content box
+ * and the right edge — the action bar's rightmost actions — was clipped
+ * (UX-DR22). CSS `max-width` beats `width`, so every width that affords
+ * 380 px renders identically (no existing pin needs re-pinning, NFR-4);
+ * `shrink-0` stays because in the `lg:` flex-row the media pane's
+ * `min-w-0 flex-1` already absorbs pressure. The action bar itself is
+ * untouched — it already wraps (`flex flex-wrap justify-center gap-2`), and
+ * its widest action fits even the ~256 px content width it gets at a 320 px
+ * viewport (288 px clamped panel minus the panel's own 2×16 px `p-4`).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -334,7 +346,7 @@ function ViewerOverlay({
           ),
         )}
       </div>
-      <aside className="flex w-[380px] shrink-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4">
+      <aside className="flex w-[380px] max-w-full shrink-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4">
         {/* The pointer close affordance (review pass): Escape alone leaves a
             mouse-only operator trapped in the fullscreen overlay. */}
         <div className="flex justify-end">

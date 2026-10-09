@@ -1179,3 +1179,71 @@ describe("GenerationGallery deletion (Story 3.7)", () => {
     expect(supprimer.getAttribute("aria-disabled")).toBeNull();
   });
 });
+
+describe("GenerationViewer Story 7.2 pins (UX-DR22 panel width clamp — class-level NFR-4 pin)", () => {
+  let host: HTMLElement;
+  let root: Root | null = null;
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => detail() });
+    vi.stubGlobal("fetch", fetchMock);
+    document.querySelectorAll("iframe").forEach((frame) => frame.remove());
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    host.remove();
+    vi.unstubAllGlobals();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  async function mountGallery(views: GenerationView[]) {
+    await act(async () => {
+      root = createRoot(host);
+      root!.render(<GenerationGallery views={views} />);
+    });
+  }
+
+  async function openViewer() {
+    await act(async () => {
+      const voir = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "Voir",
+      )!;
+      voir.click();
+    });
+    // Flush the fetch promise chain into the rendered state.
+    await act(async () => {});
+  }
+
+  it("pins the record panel's FULL clamped class string and the action bar's wrap layout", async () => {
+    await mountGallery([view()]);
+    await openViewer();
+
+    const dialog = host.querySelector('[role="dialog"]')!;
+    // Story 7.2 (UX-DR22): below ~412 px viewport the fixed 380 px panel
+    // overflowed the vertically-scrolling container and clipped the bar's
+    // rightmost actions. `max-w-full` beats `width` in CSS, so the panel
+    // clamps at the minimum width. This is a CLASS-level NFR-4 pin: the full
+    // exact class string guards BOTH halves — the added `max-w-full` clamp
+    // AND the unchanged rendering above the threshold (browser-level
+    // reachability itself needs a human walkthrough, not this test).
+    const panel = dialog.querySelector("aside")!;
+    expect(panel.className).toBe(
+      "flex w-[380px] max-w-full shrink-0 flex-col gap-3 rounded-panel border border-border bg-surface p-4",
+    );
+    // The action bar container is NOT part of the fix: it already wraps, so
+    // once the panel fits, every action stays fully clickable. Its wrap
+    // layout must never be converted away.
+    expect(
+      [...panel.querySelectorAll("div")].some((node) =>
+        node.className.includes("flex flex-wrap justify-center gap-2"),
+      ),
+    ).toBe(true);
+  });
+});
