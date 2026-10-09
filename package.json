@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:arch": "vitest run tests/architecture.test.ts",
+    "storage:purge": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f scripts/maintenance/purge-orphans.sql",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push"
   },
