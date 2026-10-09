@@ -2,7 +2,7 @@
 title: 'Story 8.1 — Purge des orphans à la suppression'
 type: 'feature'
 created: '2026-10-08'
-status: 'ready-for-dev' # draft | ready-for-dev | in-progress | in-review | done # draft | ready-for-dev | in-progress | in-review | done
+status: 'ready-for-dev' # draft | ready-for-dev | in-progress | in-review | done
 route: 'oneshot' # oneshot | dispatch — set by step-02's route gate after design
 review_loop_iteration: 0 # incremented by step-04 before each review loopback
 context: ['_bmad-output/implementation-artifacts/epic-8-context.md']
