@@ -80,8 +80,8 @@ development_status:
   6-1-solde-de-clé-exact-limit_remaining-illimité-compteurs: done
   epic-6-retrospective: optional
 
-  epic-7: backlog
-  7-1-ligne-meta-des-cartes-sans-débordement: backlog
+  epic-7: in-progress
+  7-1-ligne-meta-des-cartes-sans-débordement: done
   7-2-barre-d-actions-de-l-overlay-sans-débordement: backlog
   epic-7-retrospective: optional
 
