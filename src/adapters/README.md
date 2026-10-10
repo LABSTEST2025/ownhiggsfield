@@ -5,6 +5,10 @@ and ports, plus the concrete technology they wrap (drizzle, Neon/Scaleway
 clients, provider SDKs). Route handlers, components and the worker must go
 through core — never import from here directly (lint-enforced).
 
+Backend selection (dev Neon Postgres vs prod Scaleway bucket, AWS rejected
+this sprint, key compatibility across backends) is recorded in the ADR:
+`docs/adr/0001-storage-backend-selection.md` (repo-root relative).
+
 ## Maintenance scripts (Story 8.1)
 
 `scripts/maintenance/purge-orphans.sql` is OPERATOR-ONLY maintenance: the
