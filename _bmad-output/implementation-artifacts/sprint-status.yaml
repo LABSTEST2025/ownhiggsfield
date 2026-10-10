@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 10-02-2026 14:10
-last_updated: 10-10-2026 06:40
+last_updated: 10-10-2026 06:45
 project: ownhiggsfield-pi
 project_key: NOKEY
 tracking_system: file-system
@@ -85,7 +85,7 @@ development_status:
   7-2-barre-d-actions-de-l-overlay-sans-débordement: done
   epic-7-retrospective: optional
 
-  epic-8: in-progress
+  epic-8: done
   8-1-purge-des-orphans-à-la-suppression: done
-  8-2-tests-d-intégration-et-adr-du-backend-stockage: review
+  8-2-tests-d-intégration-et-adr-du-backend-stockage: done
   epic-8-retrospective: optional
