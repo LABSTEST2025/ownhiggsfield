@@ -103,9 +103,6 @@ tourne avec du vieux code (catalogue incomplet, syncs manquées).
 Clés fournisseur de dev : comptes **sandbox** uniquement. Ne jamais committer
 de vraies valeurs (le CI grep les chaînes en forme de clé, `fixtures/` inclus).
 
-## Déploiement
-
-Enveloppe UE versionnée dans `deploy/` : unités systemd (`nova-web` +
-`nova-worker`, utilisateurs distincts, `LimitCORE=0`, `PrivateTmp=yes`,
-EnvironmentFile root:root 0600), Neon Postgres UE (`sslmode=require`),
-Scaleway Object Storage UE (bucket privé). Procédure : `deploy/README.md`.
+## Résultat
+![IHM de génération ](screenshot/01.png)
+.
