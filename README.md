@@ -105,4 +105,10 @@ de vraies valeurs (le CI grep les chaînes en forme de clé, `fixtures/` inclus)
 
 ## Résultat
 ![IHM de génération ](screenshot/01.png)
+
+
+![IHM de génération ](screenshot/02.png)
+
+
+![IHM de génération ](screenshot/03.png)
 .
