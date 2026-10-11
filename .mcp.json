@@ -4,6 +4,11 @@
       "url": "https://mcp.neon.tech/mcp",
       "auth": "bearer",
       "bearerTokenStore": true
+    },
+    "rea": {
+      "command": "npx",
+      "args": ["-y", "rea-agents@6.3.0", "mcp"]
     }
   }
+  
 }
